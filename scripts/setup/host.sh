@@ -61,6 +61,29 @@ install_missing() {
         printf '必要なパッケージは導入済みです。\n'
     fi
 }
+install_jetson_uv() (
+    local task_target="${task_root}/usr/local/bin" task_binary task_temp
+    if command -v uv >/dev/null 2>&1 || [[ -x "$task_target/uv" ]]; then
+        printf '既存の uv を使用します。\n'
+        return
+    fi
+    if [[ -e "$task_target/uv" || -L "$task_target/uv" ]]; then
+        fail "既存の $task_target/uv を確認してください"
+    fi
+    if $task_dry_run; then
+        printf '[dry-run] 公式 uv と uvx を取得して %s に配置\n' "$task_target"
+        return
+    fi
+    source "$(dirname -- "${BASH_SOURCE[0]}")/uv.sh"
+    task_temp="$(mktemp -d)"
+    trap 'rm -rf -- "$task_temp"' EXIT
+    atd_download_jetson_uv "$task_temp" || return $?
+    for task_binary in uvx uv; do
+        if [[ ! -e "$task_target/$task_binary" && ! -L "$task_target/$task_binary" ]]; then
+            privileged install -D -m 0755 "$task_temp/$task_binary" "$task_target/$task_binary" || return $?
+        fi
+    done
+)
 write_config() {
     local task_path="$1" task_content="$2" task_temp
     if [[ -r "$task_path" ]] && [[ "$(cat "$task_path")" == "$task_content" ]]; then return; fi
@@ -140,6 +163,7 @@ case "$task_action" in
         task_packages=(ca-certificates curl gnupg git git-lfs python3 fzf rsync openssh-client usbutils)
         if [[ "$task_host" == jetson ]]; then task_packages+=(bluez openssh-server); fi
         install_missing "${task_packages[@]}"
+        if [[ "$task_host" == jetson ]]; then install_jetson_uv; fi
         ;;
     docker)
         if command -v docker >/dev/null 2>&1; then

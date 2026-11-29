@@ -404,6 +404,19 @@ class DevScriptTests(unittest.TestCase):
     def reset_calls(self):
         self.log.unlink(missing_ok=True)
 
+    def test_jetson_jtop_requires_group_to_be_active_in_current_login(self):
+        for name, source in (
+                ("uname", 'if [ "$1" = -s ]; then echo Linux; else echo aarch64; fi'),
+                ("timeout", "exit 1"),
+                ("id", 'case "$*" in -un) echo tester ;; "-nG tester") echo "tester jtop" ;; *) echo tester ;; esac')):
+            command = self.bin / name
+            command.write_text("#!/bin/sh\n" + source + "\n")
+            command.chmod(0o755)
+        result = self.invoke("jetson", "--build")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("現在のシェルに jtop グループが反映されていません", result.stderr)
+        self.assertEqual(self.activations(), [])
+
     def detector_fixture(self, name, files):
         root = self.root / name
         root.mkdir()

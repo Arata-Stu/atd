@@ -61,7 +61,7 @@ Notebook・Jetson の開発コンテナでは `atd-shell` への再入室後か�
 | action | 用途 |
 | --- | --- |
 | `check` | OS、機種、GPU、Docker、CLI 等の現状確認 |
-| `tools` | ホスト用の基本ツール・fzf 等の準備と `atd` コマンドの登録 |
+| `tools` | ホスト用の基本ツール・fzf、Jetson ホスト用の uv、`atd` コマンドの登録 |
 | `launcher` | この checkout の `atd` コマンドをホストの通常ユーザーに登録 |
 | `docker` | Docker の準備。既存導入の状態を確認して扱う |
 | `runtime` | NVIDIA Container Toolkit と Docker runtime の準備 |

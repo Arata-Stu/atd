@@ -41,7 +41,7 @@ runtime の設定変更で Docker の再起動が必要な場合は、既存の�
 
 Jetson ホストの `jtop.service` が統計を収集し、Docker の `jtop` は Isaac ROS CLI が共有する `/run/jtop.sock` に接続する。両方とも `docker/jetson-stats.env` の **7.2.0** とコミットに固定し、ATD が導入する場合は共通のパッチを適用する。[jetson-stats の構成](https://github.com/rbonghi/jetson_stats/blob/master/docs/jtop/how_is_it_works.rst)
 
-Jetson ホストで通常ユーザーから実行する。`all` でも同じ操作を行う。新規導入時はインターネット接続が必要。`uv` が `PATH` にあれば使い、なければ公式の固定版を取得して SHA-256 を照合し、一時ディレクトリで使う。[uv 公式リリース](https://github.com/astral-sh/uv/releases/tag/0.13.8)
+Jetson ホストで通常ユーザーから実行する。`all` でも同じ操作を行う。初回の `tools` 段階で、既存の `uv` がなければ公式の固定版を SHA-256 で照合し、`uv` と `uvx` を `/usr/local/bin` に導入する。 `jtop` だけを実行する場合も、`uv` がなければ同じ固定版を一時取得して進める。新規導入時はインターネット接続が必要になる。[uv 公式リリース](https://github.com/astral-sh/uv/releases/tag/0.13.8)
 
 ```bash
 ./scripts/setup.sh --action jtop

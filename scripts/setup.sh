@@ -10,7 +10,7 @@ usage() {
 ACTION: menu, check, tools, launcher, docker, runtime, isaac, storage, workspace, devices,
         jtop, verify, build, start, web, all
   check       ホスト・GPU・Docker 等の状態を表示
-  tools       ホストの基本ツール・fzf を準備し、atd コマンドを登録
+  tools       ホストの基本ツール・fzf と Jetson の uv を準備し、atd コマンドを登録
   launcher    この checkout の atd コマンドを ~/.local/bin/atd に登録
   docker      Docker を準備（既存導入は維持）
   runtime     NVIDIA Container Toolkit / Docker runtime を準備

@@ -224,8 +224,12 @@ if [[ "$task_host" = jetson && "$(uname -s)" = Linux && "$(uname -m)" = aarch64 
     task_check_jtop=true
     task_jtop_python=/opt/atd/jtop/bin/python
     if [[ ! -x "$task_jtop_python" ]]; then task_jtop_python=/usr/bin/python3; fi
-    timeout 15s "$task_jtop_python" -I "${task_project_dir}/docker/scripts/check-jtop.py" \
-        || fail 'ホストの jtop に接続できません。./scripts/setup.sh --action jtop と再ログインを確認してください'
+    if ! timeout 15s "$task_jtop_python" -I "${task_project_dir}/docker/scripts/check-jtop.py"; then
+        if [[ " $(id -nG "$(id -un)") " == *" jtop "* && " $(id -nG) " != *" jtop "* ]]; then
+            fail '現在のシェルに jtop グループが反映されていません。SSH を接続し直すか、newgrp jtop で新しいシェルを開いて再実行してください'
+        fi
+        fail 'ホストの jtop に接続できません。./scripts/setup.sh --action jtop と再ログインを確認してください'
+    fi
 fi
 
 # 任意の workspace でも公式 CLI が ATD 設定を発見できるようにする。

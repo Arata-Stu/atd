@@ -123,6 +123,23 @@ class HostSetupTests(unittest.TestCase):
             ["apt-get", "install", "-y", "--no-install-recommends", "git-lfs", "fzf", "rsync"],
         ])
 
+    def test_jetson_tools_plan_uv_install_and_reuse_existing_binary(self):
+        result = self.invoke("tools", host="jetson", dry=True, env={"ATD_TEST_ARCH": "aarch64"})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("uv と uvx", result.stdout)
+        self.assertEqual(self.calls("curl"), [])
+        self.assertEqual(self.calls("sudo"), [])
+
+        existing = self.root / "usr/local/bin/uv"
+        existing.parent.mkdir(parents=True)
+        existing.write_text("#!/bin/sh\nexit 0\n")
+        existing.chmod(0o755)
+        result = self.invoke("tools", host="jetson", env={"ATD_TEST_ARCH": "aarch64"})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("既存の uv", result.stdout)
+        self.assertEqual(self.calls("curl"), [])
+        self.assertEqual(self.calls("install"), [])
+
     def test_dry_run_does_not_call_sudo_network_or_write_configuration(self):
         for action in ("tools", "docker", "runtime", "isaac", "devices"):
             with self.subTest(action=action):

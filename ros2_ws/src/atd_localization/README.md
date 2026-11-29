@@ -62,7 +62,7 @@ atd-shell env ROS_DOMAIN_ID=95 ros2 service call /localization/request_hint std_
 
 ## ROS 出力
 
-既定の構成では cuVSLAM が `map → odom → base_link` の動的 TF を発行する。`/localization/pose_hint` は VGL の初期位置候補。`localization_monitor` は診断、同じ観測時刻の `map → odom`・VO odometry、CameraInfo から `/localization/status`（`atd_interfaces/msg/LocalizationStatus`）を配信する。
+既定の構成では cuVSLAM が `map → odom → base_link` の動的 TF を発行する。`/localization/pose_hint` は VGL の初期位置候補。C++ の `localization_monitor` は診断、同じ観測時刻の `map → odom`・VO odometry、CameraInfo から `/localization/status`（`atd_interfaces/msg/LocalizationStatus`）を配信する。
 
 追跡中は新しい画像時刻の観測が揃った時点で、その姿勢を1回配信する。計画・制御の更新はこの入力に従い、ステレオ30 Hz・90 Hzの切り替えにモニター側の設定変更は不要。Gazebo の閉ループでは同じ追跡区間内で観測済みの直近の地図補正 TF を使える。追跡喪失は診断の受信時に通知し、入力途絶の検査・有効な姿勢を待つ間の状態通知は100 ms周期で行う。
 

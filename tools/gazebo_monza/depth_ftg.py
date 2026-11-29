@@ -1,15 +1,16 @@
 """Gazebo native Depth を atd_ftg の ROS 入力へ渡す。"""
 from array import array
 import math
-from pathlib import Path
+from dataclasses import dataclass
 import sys
 from threading import Lock
 
-# The Gazebo image mounts the checkout without a ROS workspace overlay.
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ros2_ws/src/atd_ftg"))
-from atd_ftg.planner import BODY_HEIGHT_M, COMMAND_AGE_NS, FAR_M, NEAR_M, DepthProjection, GapPlanner
 from sensor_profile import REAR_AXLE_HEIGHT_M
 
+BODY_HEIGHT_M = .17
+COMMAND_AGE_NS = 150_000_000
+NEAR_M = .025
+FAR_M = 5.
 OPTICAL_FRAME = "camera_depth_optical_frame"
 FTG_NAMESPACE = "/depth_ftg"
 
@@ -35,6 +36,25 @@ def actuator_values(speed, yaw_rate, current_steering, wheelbase, steering_limit
     return angle, speed / full_speed, 1.
 
 
+@dataclass(frozen=True)
+class CameraGeometry:
+    width: int
+    height: int
+    fx: float
+    fy: float
+    cx: float
+    cy: float
+    origin: tuple[float, float, float]
+
+    @classmethod
+    def from_scene(cls, camera):
+        width, height = camera["width"], camera["height"]
+        hfov = math.radians(camera["horizontal_fov_deg"])
+        focal = width / (2 * math.tan(hfov / 2))
+        return cls(width, height, focal, focal, (width - 1) / 2, (height - 1) / 2,
+                   (camera["midpoint_forward_from_rear_axle_m"], 0., camera["height_above_floor_m"]))
+
+
 class DepthPublisher:
     def __init__(self, course, camera, ros_node, wheelbase):
         from gz.msgs.image_pb2 import Image, R_FLOAT32
@@ -46,9 +66,7 @@ class DepthPublisher:
         from tf2_ros import StaticTransformBroadcaster
 
         pitch = math.radians(camera["pitch_down_deg"])
-        self.projection = DepthProjection.simulated(
-            camera["width"], camera["height"], math.radians(camera["horizontal_fov_deg"]),
-            camera["midpoint_forward_from_rear_axle_m"], camera["height_above_floor_m"], pitch)
+        self.projection = CameraGeometry.from_scene(camera)
         p = self.projection
         self.float32 = R_FLOAT32
         self.lock = Lock()

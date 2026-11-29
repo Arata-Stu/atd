@@ -71,6 +71,11 @@ class FrameTrace:
                 and self.last_processed_stamp is not None
                 and self.last_processed_stamp >= stereo['last_stamp_ns'] - 5_000_000)
 
+    @staticmethod
+    def receipt_time(info):
+        native = (info or {}).get('received_monotonic_ns')
+        return time.monotonic_ns() if native is None else native
+
     def subscribe(self, node, sensor_source, *, vgl_corrections=False):
         from geometry_msgs.msg import PoseWithCovarianceStamped
         from isaac_ros_visual_slam_interfaces.msg import VisualSlamStatus
@@ -83,15 +88,15 @@ class FrameTrace:
         qos = QoSProfile(depth=20, reliability=ReliabilityPolicy.BEST_EFFORT)
 
         def header_callback(stream):
-            def collect(message):
-                self.events.append(Event(stream, time.monotonic_ns(), stamp_ns(message.header.stamp)))
+            def collect(message, info):
+                self.events.append(Event(stream, self.receipt_time(info), stamp_ns(message.header.stamp)))
             return collect
 
         def publication_callback(side):
             def collect(header, info):
                 self.notices[side] += 1
                 source = info.get('source_timestamp') or 0
-                self.events.append(Event(side + '_published', time.monotonic_ns(), stamp_ns(header.stamp),
+                self.events.append(Event(side + '_published', self.receipt_time(info), stamp_ns(header.stamp),
                                          source_ns=source if source > 0 else None,
                                          publication_sequence=info.get('publication_sequence_number')))
             return collect
@@ -106,19 +111,19 @@ class FrameTrace:
             from tf2_msgs.msg import TFMessage
             node.create_subscription(TFMessage, '/tf', self._map_correction, qos)
 
-    def _map_correction(self, message):
+    def _map_correction(self, message, info=None):
         for tf in message.transforms:
             if tf.header.frame_id == 'map' and tf.child_frame_id == 'odom':
-                self.events.append(Event('map_to_odom', time.monotonic_ns(), stamp_ns(tf.header.stamp)))
+                self.events.append(Event('map_to_odom', self.receipt_time(info), stamp_ns(tf.header.stamp)))
 
-    def _status(self, message):
+    def _status(self, message, info=None):
         stamp = stamp_ns(message.header.stamp)
         self.last_processed_stamp = stamp
-        self.events.append(Event('processed', time.monotonic_ns(), stamp,
+        self.events.append(Event('processed', self.receipt_time(info), stamp,
                                  str(message.vo_state), _duration(message.node_callback_execution_time),
                                  _duration(message.track_execution_time)))
 
-    def _log(self, message):
+    def _log(self, message, info=None):
         if message.name.split('.')[-1] != 'visual_slam':
             return
         text = message.msg
@@ -129,12 +134,12 @@ class FrameTrace:
         elif text.startswith('Failed to localize in map'):
             stream = 'localize_failure'
         elif match := re.match(r'Delta between current and previous frame \[([\d.]+) ms\]', text):
-            self.events.append(Event('frame_warning', time.monotonic_ns(), detail=text,
+            self.events.append(Event('frame_warning', self.receipt_time(info), detail=text,
                                      warning_ms=float(match.group(1))))
             return
         else:
             return
-        self.events.append(Event(stream, time.monotonic_ns(), detail=text))
+        self.events.append(Event(stream, self.receipt_time(info), detail=text))
 
     def summary(self, recorded_stamps):
         left, right = recorded_stamps['left'], recorded_stamps['right']

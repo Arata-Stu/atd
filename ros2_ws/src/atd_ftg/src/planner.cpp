@@ -1,0 +1,536 @@
+#include "atd_ftg/planner.hpp"
+
+#include <algorithm>
+#include <bit>
+#include <cmath>
+#include <cstring>
+#include <limits>
+#include <numbers>
+#include <ranges>
+#include <set>
+#include <stdexcept>
+
+namespace atd_ftg
+{
+namespace
+{
+constexpr double NEAR_M = .025;
+constexpr double FAR_M = 5.;
+constexpr double VOXEL_M = .025;
+constexpr double GROUND_TOLERANCE_M = .012;
+constexpr double LOOKAHEAD_M = 1.25;
+constexpr double STEP_M = .035;
+constexpr double NEAR_FIELD_M = .21;
+constexpr double VERTICAL_PADDING_M = .025;
+constexpr double FOOTPRINT_PADDING_M = .055;
+constexpr double CENTER_SLICE_M = .15;
+constexpr double CENTER_FIRST_X_M = .45;
+constexpr std::size_t CENTER_SLICE_COUNT = 10;
+constexpr double CENTER_MAX_EXTRAPOLATION_M = .55;
+constexpr double CENTER_WEIGHT = 3.;
+constexpr double BOUNDARY_BEARING_BIN_RAD = 2. * std::numbers::pi / 180.;
+constexpr double BOUNDARY_RANGE_THICKNESS_M = .15;
+constexpr double WALL_MARGIN_M = .35;
+constexpr double INF = std::numeric_limits<double>::infinity();
+constexpr int BEARING_BINS = 90;
+
+double dot(const XYZ & a, const XYZ & b)
+{
+  return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+}
+
+bool positive_finite(double value)
+{
+  return std::isfinite(value) && value > 0.;
+}
+
+std::vector<XYZ> foreground_boundaries(const std::vector<XYZ> & obstacles, XY camera)
+{
+  struct Sample {std::size_t bearing; double radial;};
+  std::array<double, 2 * BEARING_BINS + 1> nearest;
+  nearest.fill(INF);
+  std::vector<Sample> samples;
+  samples.reserve(obstacles.size());
+  for (const auto & point : obstacles) {
+    const auto dx = point[0] - camera[0];
+    const auto dy = point[1] - camera[1];
+    const auto radial = std::hypot(dx, dy);
+    const auto bin = static_cast<int>(std::floor(std::atan2(dy, dx) / BOUNDARY_BEARING_BIN_RAD));
+    const auto bearing = static_cast<std::size_t>(std::clamp(bin, -BEARING_BINS, BEARING_BINS) +
+      BEARING_BINS);
+    nearest[bearing] = std::min(nearest[bearing], radial);
+    samples.push_back({bearing, radial});
+  }
+  std::vector<XYZ> foreground;
+  foreground.reserve(obstacles.size());
+  for (std::size_t i = 0; i < samples.size(); ++i) {
+    const auto [bearing, radial] = samples[i];
+    if (radial <= nearest[bearing] + BOUNDARY_RANGE_THICKNESS_M) {
+      foreground.push_back(obstacles[i]);
+    }
+  }
+  return foreground;
+}
+}  // namespace
+
+DepthView::DepthView(
+  uint32_t width, uint32_t height, uint32_t step, DepthEncoding encoding, bool big_endian,
+  std::span<const uint8_t> bytes)
+: step_(step), encoding_(encoding), swap_(big_endian != (std::endian::native == std::endian::big)),
+  bytes_(bytes)
+{
+  const auto pixel_size = encoding == DepthEncoding::Float32Metres ? 4UL : 2UL;
+  if (width == 0 || height == 0 || step < pixel_size * width ||
+    bytes.size() != static_cast<uint64_t>(height) * step)
+  {
+    throw std::invalid_argument("Depth の寸法・step・データ長が一致しません");
+  }
+}
+
+double DepthView::at(uint32_t column, uint32_t row) const
+{
+  const auto * line = bytes_.data() + static_cast<std::size_t>(row) * step_;
+  if (encoding_ == DepthEncoding::UInt16Millimetres) {
+    uint16_t bits;
+    std::memcpy(&bits, line + static_cast<std::size_t>(column) * 2, 2);
+    if (swap_) {
+      bits = static_cast<uint16_t>((bits >> 8) | (bits << 8));
+    }
+    return static_cast<float>(bits * .001);
+  }
+  uint32_t bits;
+  std::memcpy(&bits, line + static_cast<std::size_t>(column) * 4, 4);
+  if (swap_) {
+    bits = (bits >> 24) | ((bits >> 8) & 0x0000ff00U) |
+      ((bits << 8) & 0x00ff0000U) | (bits << 24);
+  }
+  return std::bit_cast<float>(bits);
+}
+
+Axes optical_axes(const std::array<double, 4> & rotation)
+{
+  const auto [qx, qy, qz, qw] = rotation;
+  const auto norm = std::hypot(std::hypot(qx, qy), std::hypot(qz, qw));
+  if (!positive_finite(norm)) {
+    throw std::invalid_argument("Depth optical frame の回転が不正です");
+  }
+  const auto x = qx / norm;
+  const auto y = qy / norm;
+  const auto z = qz / norm;
+  const auto w = qw / norm;
+  return {{
+    {1 - 2 * (y * y + z * z), 2 * (x * y + z * w), 2 * (x * z - y * w)},
+    {2 * (x * y - z * w), 1 - 2 * (x * x + z * z), 2 * (y * z + x * w)},
+    {2 * (x * z + y * w), 2 * (y * z - x * w), 1 - 2 * (x * x + y * y)}
+  }};
+}
+
+DepthProjection::DepthProjection(CameraModel model, double body_height, bool allow_far_clip)
+: model_(model), max_height_(body_height + VERTICAL_PADDING_M + VOXEL_M / 2),
+  allow_far_clip_(allow_far_clip)
+{
+  if (model.width == 0 || model.height == 0 || !positive_finite(model.fx) ||
+    !positive_finite(model.fy) || !std::isfinite(model.cx) || !std::isfinite(model.cy) ||
+    !std::ranges::all_of(model.origin, [](double v) {return std::isfinite(v);}))
+  {
+    throw std::invalid_argument("整列済み Depth の CameraInfo または取付位置が不正です");
+  }
+  const auto & [right, down, forward] = model.axes;
+  for (uint32_t u = 0; u < model.width; u += 2) {
+    const auto offset = u - model.cx;
+    columns_.push_back({
+      right[0] * offset / model.fx, right[1] * offset / model.fx, right[2] * offset / model.fx});
+  }
+  for (uint32_t v = 0; v < model.height; v += 2) {
+    const auto offset = v - model.cy;
+    rows_.push_back({
+      down[0] * offset / model.fy + forward[0], down[1] * offset / model.fy + forward[1],
+      down[2] * offset / model.fy + forward[2]});
+  }
+}
+
+std::vector<XYZ> DepthProjection::obstacles(const DepthView & image) const
+{
+  std::set<std::array<int, 3>> voxels;
+  for (std::size_t v = 0; v < rows_.size(); ++v) {
+    const auto & row = rows_[v];
+    for (std::size_t u = 0; u < columns_.size(); ++u) {
+      const auto d = image.at(u * 2, v * 2);
+      if (!(d >= NEAR_M && d < FAR_M)) {
+        continue;
+      }
+      const auto & column = columns_[u];
+      const auto z = model_.origin[2] + d * (row[2] + column[2]);
+      if (!(z > GROUND_TOLERANCE_M && z <= max_height_)) {
+        continue;
+      }
+      const auto x = model_.origin[0] + d * (row[0] + column[0]);
+      const auto y = model_.origin[1] + d * (row[1] + column[1]);
+      if (x >= -FAR_M && x < CENTER_FIRST_X_M + CENTER_SLICE_COUNT * CENTER_SLICE_M &&
+        std::abs(y) <= LOOKAHEAD_M + .4)
+      {
+        voxels.insert({static_cast<int>(std::floor(x / VOXEL_M)),
+          static_cast<int>(std::floor(y / VOXEL_M)), static_cast<int>(std::floor(z / VOXEL_M))});
+      }
+    }
+  }
+  std::vector<XYZ> points;
+  points.reserve(voxels.size());
+  for (const auto & [x, y, z] : voxels) {
+    points.push_back({(x + .5) * VOXEL_M, (y + .5) * VOXEL_M, (z + .5) * VOXEL_M});
+  }
+  return points;
+}
+
+bool DepthProjection::visible(const DepthView & image, double x, double y, double z) const
+{
+  const XYZ offset{x - model_.origin[0], y - model_.origin[1], z - model_.origin[2]};
+  const auto & [right, down, forward] = model_.axes;
+  const auto d = dot(forward, offset);
+  if (d < NEAR_M) {
+    return false;
+  }
+  const auto u = std::nearbyint(model_.cx + model_.fx * dot(right, offset) / d);
+  const auto v = std::nearbyint(model_.cy + model_.fy * dot(down, offset) / d);
+  if (!(0 <= u && u < model_.width && 0 <= v && v < model_.height)) {
+    return false;
+  }
+  const auto measured = image.at(static_cast<uint32_t>(u), static_cast<uint32_t>(v));
+  if (measured == INF && !allow_far_clip_) {
+    return false;
+  }
+  return d + VOXEL_M <= std::min(measured, FAR_M);
+}
+
+std::optional<double> RecentCorridorWidth::get(int64_t now_ns)
+{
+  if (sample_) {
+    const auto [stamp, width] = *sample_;
+    if (stamp <= now_ns && now_ns - stamp <= CORRIDOR_WIDTH_HOLD_NS) {
+      return width;
+    }
+    sample_.reset();
+  }
+  return std::nullopt;
+}
+
+void RecentCorridorWidth::observe(int64_t now_ns, double width)
+{
+  if (const auto previous = get(now_ns); previous && std::abs(*previous - width) <= .25) {
+    width = .75 * *previous + .25 * width;
+  }
+  sample_ = std::pair{now_ns, width};
+}
+
+GapPlanner::GapPlanner(Settings settings)
+: settings_(settings), rear_(settings.rear_axle_to_rear), front_(settings.vehicle_length - rear_),
+  half_width_(settings.vehicle_width / 2)
+{
+  const std::array positive{settings.wheelbase, settings.steering_limit, settings.speed_limit,
+    settings.speed_tau, settings.deceleration, settings.vehicle_length, settings.vehicle_width,
+    settings.rear_axle_to_rear, settings.body_height};
+  if (!std::ranges::all_of(positive, positive_finite) || front_ <= 0. ||
+    settings.steering_limit >= std::numbers::pi / 2)
+  {
+    throw std::invalid_argument("FTG の車体寸法・操舵・速度設定が不正です");
+  }
+  for (int index = -10; index <= 10; ++index) {
+    angles_[index + 10] = settings.steering_limit * index / 10;
+    arcs_[index + 10] = arc(angles_[index + 10]);
+  }
+}
+
+std::vector<ArcPose> GapPlanner::arc(double steering) const
+{
+  std::vector<ArcPose> poses;
+  const auto curvature = std::tan(steering) / settings_.wheelbase;
+  for (int step = 1; step * STEP_M <= LOOKAHEAD_M; ++step) {
+    const auto distance = step * STEP_M;
+    const auto yaw = distance * curvature;
+    const auto s = std::sin(yaw);
+    const auto c = std::cos(yaw);
+    poses.push_back({distance, curvature ? s / curvature : distance,
+      curvature ? (1 - c) / curvature : 0., c, s});
+  }
+  return poses;
+}
+
+double GapPlanner::clearance(
+  const std::vector<ArcPose> & poses, const std::vector<XYZ> & obstacles,
+  const Visibility & visible) const
+{
+  double clear = 0.;
+  for (const auto & [distance, x, y, c, s] : poses) {
+    for (const auto & [ox, oy, oz] : obstacles) {
+      const auto dx = ox - x;
+      const auto dy = oy - y;
+      const auto longitudinal = c * dx + s * dy;
+      if (oz <= settings_.body_height + VERTICAL_PADDING_M &&
+        longitudinal >= -rear_ - FOOTPRINT_PADDING_M &&
+        longitudinal <= front_ + FOOTPRINT_PADDING_M &&
+        std::abs(-s * dx + c * dy) <= half_width_ + FOOTPRINT_PADDING_M)
+      {
+        return clear;
+      }
+    }
+    if (distance < NEAR_FIELD_M) {
+      continue;
+    }
+    const auto front_x = x + c * front_;
+    const auto front_y = y + s * front_;
+    for (const auto side : {-half_width_, 0., half_width_}) {
+      for (const auto height : {std::min(.05, settings_.body_height / 2),
+        std::min(.15, settings_.body_height)})
+      {
+        if (!visible(front_x - s * side, front_y + c * side, height)) {
+          return clear;
+        }
+      }
+    }
+    clear = distance;
+  }
+  return clear;
+}
+
+double GapPlanner::stopping_distance(double speed) const
+{
+  const auto tail_speed = std::min(speed, settings_.deceleration * settings_.speed_tau);
+  const auto braking = (speed * speed - tail_speed * tail_speed) / (2 * settings_.deceleration);
+  return .04 + speed * (COMMAND_AGE_NS / 1e9) + braking + tail_speed * settings_.speed_tau;
+}
+
+struct GapPlanner::CorridorLine
+{
+  double first_x, last_x, mean_x, mean_y, slope;
+  std::optional<double> width;
+  int side;
+};
+
+auto GapPlanner::corridor_line(const std::vector<XYZ> & obstacles) const
+-> std::optional<CorridorLine>
+{
+  using Walls = std::array<std::optional<double>, 2>;
+  std::array<Walls, CENTER_SLICE_COUNT> slices{};
+  for (const auto & [x, y, z] : obstacles) {
+    if (x < CENTER_FIRST_X_M || z <= GROUND_TOLERANCE_M ||
+      z > settings_.body_height + VERTICAL_PADDING_M)
+    {
+      continue;
+    }
+    const auto index = static_cast<std::size_t>((x - CENTER_FIRST_X_M) / CENTER_SLICE_M);
+    if (index < slices.size() && std::abs(y) > half_width_) {
+      auto & current = slices[index][y < 0.];
+      if (!current || std::abs(y) < std::abs(*current)) {
+        current = y;
+      }
+    }
+  }
+
+  struct Sample {double x, y; double width;};
+  const auto longest_run = [&](int side) {
+      std::vector<Sample> longest, current;
+      double previous_left = 0., previous_right = 0.;
+      for (std::size_t i = 0; i < slices.size(); ++i) {
+        const auto & [left, right] = slices[i];
+        const auto primary = side < 0 ? right : left;
+        const auto secondary = side == 0 ? right : primary;
+        if (!primary || !secondary ||
+          (side == 0 && *primary - *secondary < 2 * (half_width_ + FOOTPRINT_PADDING_M)))
+        {
+          current.clear();
+          continue;
+        }
+        if (!current.empty() &&
+          std::max(std::abs(*primary - previous_left), std::abs(*secondary - previous_right)) >
+          2 * CENTER_SLICE_M)
+        {
+          current.clear();
+        }
+        current.push_back({CENTER_FIRST_X_M + (i + .5) * CENTER_SLICE_M,
+          (*primary + *secondary) / 2, *primary - *secondary});
+        if (current.size() > longest.size()) {
+          longest = current;
+        }
+        previous_left = *primary;
+        previous_right = *secondary;
+      }
+      return longest;
+    };
+
+  int side = 0;
+  auto samples = longest_run(side);
+  if (samples.size() < 3) {
+    auto left = longest_run(1);
+    auto right = longest_run(-1);
+    if ((left.size() >= 3) == (right.size() >= 3)) {
+      return std::nullopt;
+    }
+    side = left.size() >= 3 ? 1 : -1;
+    samples = side == 1 ? std::move(left) : std::move(right);
+  }
+
+  double mean_x = 0., mean_y = 0.;
+  for (const auto & sample : samples) {
+    mean_x += sample.x;
+    mean_y += sample.y;
+  }
+  mean_x /= samples.size();
+  mean_y /= samples.size();
+  double covariance = 0., variance = 0.;
+  for (const auto & sample : samples) {
+    covariance += (sample.x - mean_x) * (sample.y - mean_y);
+    variance += (sample.x - mean_x) * (sample.x - mean_x);
+  }
+  const auto slope = covariance / variance;
+  std::optional<double> width;
+  if (side == 0) {
+    std::vector<double> widths;
+    for (const auto & sample : samples) {
+      widths.push_back(sample.width);
+    }
+    std::ranges::sort(widths);
+    const auto mid = widths.size() / 2;
+    const auto median = widths.size() % 2 ? widths[mid] : (widths[mid - 1] + widths[mid]) / 2;
+    width = median / std::hypot(1., slope);
+  }
+  return CorridorLine{samples.front().x, samples.back().x, mean_x, mean_y, slope, width, side};
+}
+
+std::optional<double> GapPlanner::lateral_at(double angle, double forward, double clear) const
+{
+  const auto curvature = std::tan(angle) / settings_.wheelbase;
+  const auto offset = curvature * forward;
+  if (std::abs(offset) >= 1.) {
+    return std::nullopt;
+  }
+  const auto travel = curvature ? std::asin(offset) / curvature : forward;
+  if (travel > clear) {
+    return std::nullopt;
+  }
+  return forward * offset / (1 + std::sqrt(1 - offset * offset));
+}
+
+Plan GapPlanner::plan(
+  const std::vector<XYZ> & obstacles, const Visibility & visible, double speed, double steering,
+  std::optional<double> recent_width, std::optional<XY> camera_xy) const
+{
+  Plan result;
+  result.steering = steering;
+  const auto required = stopping_distance(speed);
+  std::vector<XYZ> collision_points;
+  for (const auto & point : obstacles) {
+    if (point[0] <= LOOKAHEAD_M + .4) {
+      collision_points.push_back(point);
+    }
+  }
+  std::array<double, 21> distances{};
+  using Gap = std::array<std::size_t, 2>;
+  std::vector<Gap> gaps;
+  for (std::size_t i = 0; i < arcs_.size(); ++i) {
+    const auto distance = clearance(arcs_[i], collision_points, visible);
+    distances[i] = distance;
+    if (distance <= required) {
+      continue;
+    }
+    if (!gaps.empty() && gaps.back()[1] + 1 == i) {
+      gaps.back()[1] = i;
+    } else {
+      gaps.push_back({i, i});
+    }
+  }
+  if (gaps.empty()) {
+    result.state = "blocked";
+    result.clearance = *std::ranges::max_element(distances);
+    return result;
+  }
+
+  const auto foreground = camera_xy ? foreground_boundaries(obstacles, *camera_xy) : std::vector<XYZ>{};
+  const auto & boundary_points = camera_xy ? foreground : obstacles;
+  result.boundary_foreground_rejected = obstacles.size() - boundary_points.size();
+  const auto corridor = corridor_line(boundary_points);
+  std::array<std::optional<double>, 21> center_errors;
+  std::optional<XY> target;
+  std::string mode;
+  if (corridor) {
+    result.corridor_width = corridor->width;
+    const auto preferred = std::max(
+      .95, corridor->first_x - CENTER_MAX_EXTRAPOLATION_M + CENTER_SLICE_M / 2);
+    const auto far_x = std::min({corridor->last_x, preferred, 1.10});
+    for (const auto x : {far_x, far_x - .15, far_x - .30}) {
+      if (x < .55 || x < corridor->first_x - CENTER_MAX_EXTRAPOLATION_M) {
+        continue;
+      }
+      auto y = corridor->mean_y + corridor->slope * (x - corridor->mean_x);
+      mode = "both_walls";
+      if (corridor->side) {
+        mode = recent_width ? "recent_width" : "wall_margin";
+        const auto normal_offset = recent_width ? *recent_width / 2 : half_width_ + WALL_MARGIN_M;
+        y -= corridor->side * normal_offset * std::hypot(1., corridor->slope);
+      }
+      for (const auto & [start, stop] : gaps) {
+        for (auto i = start; i <= stop; ++i) {
+          if (const auto lateral = lateral_at(angles_[i], x, distances[i])) {
+            center_errors[i] = mode == "wall_margin" ?
+              std::max(0., corridor->side * (*lateral - y)) : std::abs(*lateral - y);
+            target = XY{x, y};
+          }
+        }
+      }
+      if (target) {
+        break;
+      }
+    }
+  }
+
+  double best_score = -INF;
+  std::size_t chosen = 0;
+  for (const auto & [start, stop] : gaps) {
+    result.gaps.push_back({angles_[start], angles_[stop]});
+    for (auto i = start; i <= stop; ++i) {
+      auto progress = distances[i];
+      if (target) {
+        if (!center_errors[i]) {
+          continue;
+        }
+        if (mode != "wall_margin") {
+          progress = std::min(progress, (*target)[0] + .10);
+        }
+        progress -= CENTER_WEIGHT * *center_errors[i];
+      }
+      const auto edge = std::min(i - start, stop - i);
+      const auto score = progress + .025 * edge -
+        .12 * std::abs(angles_[i] - steering) / settings_.steering_limit -
+        .06 * std::abs(angles_[i]) / settings_.steering_limit;
+      if (score > best_score) {
+        best_score = score;
+        chosen = i;
+      }
+    }
+  }
+  result.state = "tracking_gap";
+  result.clearance = distances[chosen];
+  result.steering = angles_[chosen];
+  const auto speed_limit =
+    settings_.speed_limit * (1 - .35 * std::abs(result.steering) / settings_.steering_limit);
+  double low = 0., high = speed_limit;
+  for (int iteration = 0; iteration < 10; ++iteration) {
+    const auto candidate = (low + high) / 2;
+    if (stopping_distance(candidate) <= result.clearance) {
+      low = candidate;
+    } else {
+      high = candidate;
+    }
+  }
+  result.speed = low;
+  if (target) {
+    result.center_mode = mode;
+    if (mode == "wall_margin") {
+      result.wall_margin_deficit = center_errors[chosen];
+    } else {
+      result.center_target = target;
+      result.center_error = center_errors[chosen];
+    }
+  }
+  return result;
+}
+}  // namespace atd_ftg

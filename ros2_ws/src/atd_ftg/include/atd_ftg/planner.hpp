@@ -1,0 +1,141 @@
+#ifndef ATD_FTG__PLANNER_HPP_
+#define ATD_FTG__PLANNER_HPP_
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <functional>
+#include <optional>
+#include <span>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace atd_ftg
+{
+inline constexpr double BODY_HEIGHT_M = .17;
+inline constexpr int64_t COMMAND_AGE_NS = 150'000'000;
+inline constexpr int64_t CORRIDOR_WIDTH_HOLD_NS = 1'000'000'000;
+
+using XY = std::array<double, 2>;
+using XYZ = std::array<double, 3>;
+using Axes = std::array<XYZ, 3>;
+
+enum class DepthEncoding {Float32Metres, UInt16Millimetres};
+
+class DepthView
+{
+public:
+  DepthView(
+    uint32_t width, uint32_t height, uint32_t step, DepthEncoding encoding, bool big_endian,
+    std::span<const uint8_t> bytes);
+
+  double at(uint32_t column, uint32_t row) const;
+
+private:
+  uint32_t step_;
+  DepthEncoding encoding_;
+  bool swap_;
+  std::span<const uint8_t> bytes_;
+};
+
+Axes optical_axes(const std::array<double, 4> & rotation);
+
+struct CameraModel
+{
+  uint32_t width, height;
+  double fx, fy, cx, cy;
+  XYZ origin;
+  Axes axes;
+  bool operator==(const CameraModel &) const = default;
+};
+
+class DepthProjection
+{
+public:
+  DepthProjection(CameraModel model, double body_height, bool allow_far_clip);
+
+  std::vector<XYZ> obstacles(const DepthView & image) const;
+  bool visible(const DepthView & image, double x, double y, double z) const;
+  const XYZ & origin() const {return model_.origin;}
+
+private:
+  CameraModel model_;
+  double max_height_;
+  bool allow_far_clip_;
+  std::vector<XYZ> columns_, rows_;
+};
+
+class RecentCorridorWidth
+{
+public:
+  std::optional<double> get(int64_t now_ns);
+  void observe(int64_t now_ns, double width);
+
+private:
+  std::optional<std::pair<int64_t, double>> sample_;
+};
+
+struct Settings
+{
+  double wheelbase = .257;
+  double steering_limit = .4886921905584123;
+  double speed_limit = .5;
+  double speed_tau = .5;
+  double deceleration = 1.8;
+  double vehicle_length = .35;
+  double vehicle_width = .19;
+  double rear_axle_to_rear = .1065;
+  double body_height = BODY_HEIGHT_M;
+};
+
+struct ArcPose
+{
+  double distance, x, y, cos_yaw, sin_yaw;
+};
+
+struct Plan
+{
+  std::string state = "waiting_input";
+  double steering = 0.;
+  double speed = 0.;
+  double clearance = 0.;
+  std::vector<XY> gaps;
+  std::string center_mode = "gap_only";
+  std::optional<std::size_t> boundary_foreground_rejected;
+  std::optional<double> corridor_width;
+  std::optional<XY> center_target;
+  std::optional<double> center_error;
+  std::optional<double> wall_margin_deficit;
+};
+
+class GapPlanner
+{
+public:
+  explicit GapPlanner(Settings settings);
+
+  using Visibility = std::function<bool(double, double, double)>;
+  Plan plan(
+    const std::vector<XYZ> & obstacles, const Visibility & visible, double speed, double steering,
+    std::optional<double> recent_width = std::nullopt,
+    std::optional<XY> camera_xy = std::nullopt) const;
+
+  std::vector<ArcPose> arc(double steering) const;
+  double stopping_distance(double speed) const;
+  const Settings & settings() const {return settings_;}
+
+private:
+  struct CorridorLine;
+  std::optional<CorridorLine> corridor_line(const std::vector<XYZ> & obstacles) const;
+  double clearance(
+    const std::vector<ArcPose> & arc, const std::vector<XYZ> & obstacles,
+    const Visibility & visible) const;
+  std::optional<double> lateral_at(double angle, double forward, double clearance) const;
+
+  Settings settings_;
+  double rear_, front_, half_width_;
+  std::array<double, 21> angles_;
+  std::array<std::vector<ArcPose>, 21> arcs_;
+};
+}  // namespace atd_ftg
+#endif  // ATD_FTG__PLANNER_HPP_

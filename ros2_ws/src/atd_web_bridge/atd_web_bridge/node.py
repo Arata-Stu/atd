@@ -6,16 +6,14 @@ import math
 import os
 import re
 import socket
+import sys
 import threading
 import time
 import uuid
 from collections import Counter
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-import rclpy
-from rclpy.node import Node
 from rclpy.parameter import Parameter
-from rclpy.parameter_client import AsyncParameterClient
 from rclpy.qos import qos_profile_sensor_data
 from rcl_interfaces.msg import ParameterDescriptor
 from nav_msgs.msg import Odometry
@@ -25,6 +23,7 @@ from std_msgs.msg import String
 from std_srvs.srv import SetBool, Trigger
 import yaml
 from atd_teleop_tools import profile as teleop_profiles
+from atd_localization.observation_node import ObservationNode
 
 from .auto_drive import AutoDriveWindow
 from .localization import live_observations, observation
@@ -63,13 +62,34 @@ def parameter_value(value):
     return list(result) if value.type >= 5 else result
 
 
-class BridgeNode(Node):
+class ParameterServices:
+    def __init__(self, observer, node_name):
+        from rcl_interfaces.srv import DescribeParameters, GetParameters, ListParameters, SetParametersAtomically
+
+        self.clients = {}
+        for name, service in (
+            ('list_parameters', ListParameters), ('describe_parameters', DescribeParameters),
+            ('get_parameters', GetParameters), ('set_parameters_atomically', SetParametersAtomically),
+        ):
+            self.clients[name] = observer.create_client(service, node_name + '/' + name)
+
+    def wait_for_services(self, timeout_sec):
+        deadline = time.monotonic() + timeout_sec
+        return all(client.wait_for_service(timeout_sec=max(0., deadline - time.monotonic()))
+                   for client in self.clients.values())
+
+    def call(self, name, **fields):
+        client = self.clients[name]
+        return client.call_async(client.srv_type.Request(**fields))
+
+
+class BridgeNode(ObservationNode):
     def __init__(self):
         from atd_interfaces.msg import ControlStatus, DriveCommand, JoyDriveStatus, LocalizationStatus, PlanningStatus, SpeedControlStatus
         from atd_interfaces.srv import SetSpeedTable
         from atd_esc_trials.store import TrialStore
         from rclpy.qos import QoSProfile, ReliabilityPolicy
-        super().__init__('atd_web_bridge')
+        super().__init__('atd_web_bridge', ros_args=sys.argv[1:])
         defaults = {'port': 8790, 'environment': 'jetson', 'freshness_s': 2.5, 'esc_trials_enabled': False,
             'gazebo_control_topic': '/atd/gazebo/control_state',
             'gazebo_hold_topic': '/atd/gazebo/vehicle_hold',
@@ -345,7 +365,7 @@ class BridgeNode(Node):
         if node not in self.nodes():
             raise ValueError('許可 prefix 内の稼働中 node を選択してください')
         if node not in self.parameter_clients:
-            self.parameter_clients[node] = AsyncParameterClient(self, node)
+            self.parameter_clients[node] = ParameterServices(self, node)
         client = self.parameter_clients[node]
         if not client.wait_for_services(timeout_sec=.5):
             raise ValueError('ROS parameter services 未接続')
@@ -353,13 +373,13 @@ class BridgeNode(Node):
 
     def parameters(self, node):
         client = self.client(node)
-        names = self.wait(client.list_parameters([], 0)).result.names
+        names = self.wait(client.call('list_parameters', prefixes=[], depth=0)).result.names
         if len(names) > 512:
             raise ValueError('Parameter count exceeds 512')
         if not names:
             return {'node': node, 'items': []}
-        descriptors = self.wait(client.describe_parameters(names)).descriptors
-        values = self.wait(client.get_parameters(names)).values
+        descriptors = self.wait(client.call('describe_parameters', names=names)).descriptors
+        values = self.wait(client.call('get_parameters', names=names)).values
         items = []
         for name, descriptor, value in zip(names, descriptors, values):
             items.append({'name': name, 'value': parameter_value(value), 'type': value.type,
@@ -382,8 +402,8 @@ class BridgeNode(Node):
             candidate = Parameter(name, value=value)
             if candidate.type_.value != item['type']:
                 raise ValueError('Parameter type mismatch: ' + name)
-            parameters.append(candidate)
-        result = self.wait(self.client(node).set_parameters_atomically(parameters)).result
+            parameters.append(candidate.to_parameter_msg())
+        result = self.wait(self.client(node).call('set_parameters_atomically', parameters=parameters)).result
         if not result.successful:
             raise ValueError(result.reason or 'ROS node が変更を拒否しました')
         reflected = self.parameters(node)
@@ -631,19 +651,18 @@ def handler(node):
 
 
 def main():
-    rclpy.init()
     node = BridgeNode()
-    server = ThreadingHTTPServer(('127.0.0.1', node.settings['port']), handler(node))
-    server.daemon_threads = True
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
     try:
-        rclpy.spin(node)
-    except KeyboardInterrupt:
-        pass
+        with ThreadingHTTPServer(('127.0.0.1', node.settings['port']), handler(node)) as server:
+            server.daemon_threads = True
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                while True:
+                    node.spin_once(timeout_sec=.1)
+            except KeyboardInterrupt:
+                pass
+            finally:
+                server.shutdown()
     finally:
-        server.shutdown()
-        server.server_close()
         node.destroy_node()
-        if rclpy.ok():
-            rclpy.shutdown()

@@ -2,6 +2,7 @@
 
 自作パッケージを `ros2_ws/src/atd_<機能名>/` に配置する。入力・操作要求の経路は `atd_joy` → `atd_teleop` と、Pico監視USBの `atd_vehicle_interface` → `atd_rc_input`。`atd_interfaces` に運転要求・操作イベント・Pico受信型、`atd_web_bridge` に Notebook UI 用の観測・設定接続を置く。`atd_recording` が両入力の操作イベントからrosbag2のMCAP記録を開始・停止する。`atd_vehicle_interface/joy_drive` は、CH3 が Jetson を選んだときに、割り当て済みの Joy 要求を CDC0 で Pico に送る。[手動走行](../../docs/bringup.md#dualsense-で手動走行する)
 パッケージごとに `package.xml` と `CMakeLists.txt` を持ち、C++ と `ament_cmake_auto` を基本とする。
+PyTorch 等の処理基盤を使う場合を除き、ROS ノードは C++ を優先する。launch、資産の事前検査、bag の集計、HTTP の検証・整形などは Python のまま扱える。ROS 通信を使う Python のレポートや Web ブリッジは、C++ の観測プロセスを介して購読やサービス呼び出しを行う。
 そのパッケージの `include/`・`src/`・`launch/`・`config/`・`test/` はパッケージ内に置く。
 
 D455 の能力列挙・設定・起動は `atd_sensors`、車体static TFと永続配置設定は `atd_vehicle_description`、複数機能の起動構成は `atd_bringup` が担当する。Jetson で `scripts/build.sh --packages-up-to atd_bringup` 後、`scripts/bringup.sh manual` でD455・車体TF・入力監視をまとめて起動する。`d455` はD455・TFのみ、`input` / `bridge` は従来の入力監視用。profile は実装済みの launch と対応させ、一覧を `scripts/lib/bringup.sh` で管理する。[bringup の操作](../../docs/bringup.md)を参照する。

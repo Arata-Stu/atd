@@ -138,8 +138,17 @@ def setup(context):
             if not footprint:
                 print(f'車体外形の表示に必要な衝突判定寸法が見つかりません ({scene_path})', file=sys.stderr)
         stream_id = uuid4().hex if web and footprint else ''
+        poses = {}
+        if rviz:
+            for name in available:
+                candidate = ref if name == line else ReferenceLine.from_document(document, name)
+                poses[name], _ = candidate.preview(0., candidate.length)
+        reference_config = {
+            'identity': {k: metadata[k] for k in ('map_id', 'map_sha256', 'hdmap_sha256')},
+            'lines': poses,
+        }
         params = {k: ParameterValue(v, value_type=str) for k, v in
-                  [('results_root', root), ('map_id', key), ('line', line),
+                  [('line', line), ('verified_reference_json', json.dumps(reference_config)),
                    ('footprint_json', json.dumps(footprint)), ('gt_stream_id', stream_id)]}
         actions.append(Node(package='atd_bringup', executable='gazebo_closed_loop_paths', output='screen',
                             parameters=[dict(params, use_sim_time=True, rviz=rviz)]))

@@ -14,8 +14,8 @@ from atd_web_bridge.core import Cache, TeleopProfileStore
 
 def load_bridge_module():
     names = {
-        'rclpy': {}, 'rclpy.node': {'Node': object}, 'rclpy.parameter': {'Parameter': object},
-        'rclpy.parameter_client': {'AsyncParameterClient': object},
+        'rclpy': {}, 'rclpy.parameter': {'Parameter': object},
+        'atd_localization.observation_node': {'ObservationNode': object},
         'rclpy.qos': {'qos_profile_sensor_data': object()},
         'rcl_interfaces': {}, 'rcl_interfaces.msg': {'ParameterDescriptor': object},
         'nav_msgs': {}, 'nav_msgs.msg': {'Odometry': object},
@@ -60,6 +60,24 @@ class TeleopRouteTests(unittest.TestCase):
 
     def dispatch(self, path, method, body=None):
         return self.node.dispatch(path, method, {'instance_id': 'test_bridge', **(body or {})})
+
+    def test_parameter_services_construct_typed_requests_for_native_client(self):
+        kinds = ('DescribeParameters', 'GetParameters', 'ListParameters', 'SetParametersAtomically')
+        srv = types.ModuleType('rcl_interfaces.srv')
+        for kind in kinds:
+            setattr(srv, kind, types.SimpleNamespace(Request=types.SimpleNamespace))
+        observer = Mock()
+        observer.create_client.side_effect = lambda kind, name: Mock(srv_type=kind, srv_name=name)
+        with patch.dict(sys.modules, {'rcl_interfaces.srv': srv}):
+            clients = self.bridge.ParameterServices(observer, '/atd_teleop_node')
+        clients.call('list_parameters', prefixes=[], depth=0)
+        clients.call('set_parameters_atomically', parameters=[types.SimpleNamespace(name='x')])
+        for endpoint in ('list_parameters', 'describe_parameters', 'get_parameters', 'set_parameters_atomically'):
+            self.assertEqual(clients.clients[endpoint].srv_name, '/atd_teleop_node/' + endpoint)
+        listed = clients.clients['list_parameters'].call_async.call_args.args[0]
+        self.assertEqual((listed.prefixes, listed.depth), ([], 0))
+        update = clients.clients['set_parameters_atomically'].call_async.call_args.args[0]
+        self.assertEqual([parameter.name for parameter in update.parameters], ['x'])
 
     def test_speed_table_goes_to_one_monitor_bound_to_the_current_bridge(self):
         route = '/live/speed-table'

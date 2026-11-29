@@ -1,10 +1,10 @@
 """試験の wait_stopped ステップで使う停止根拠。"""
-import math
 import os
 import select
+import subprocess
 import sys
 import termios
-import time
+from pathlib import Path
 
 
 class VisualStop:
@@ -29,66 +29,55 @@ class VisualStop:
         return None
 
 
-class StopEstimate:
-    """同一追跡区間で、停止待ち開始後の新しい観測が連続した場合だけ使用する。"""
-
-    def begin(self, now_ns):
-        self.begin_ns = now_ns
-        self.first = None
-        self.last = None
-        self.key = None
-
-    def observe(self, msg, now_ns, received_s):
-        stamp = msg.header.stamp.sec * 1_000_000_000 + msg.header.stamp.nanosec
-        key = (msg.session_id, msg.epoch, msg.map_id)
-        if (msg.state != 'tracking' or not msg.session_id or not msg.map_id
-                or not self.begin_ns <= stamp <= now_ns or now_ns - stamp > 250_000_000
-                or not math.isfinite(msg.speed_mps) or abs(msg.speed_mps) > 0.03
-                or not math.isfinite(msg.yaw_rate_rps) or abs(msg.yaw_rate_rps) > 0.05):
-            self.first = self.last = None
-            return None
-        if self.last and self.key == key and stamp == self.last[0]:
-            return None
-        if (self.last is None or self.key != key or not 0 < stamp - self.last[0] <= 250_000_000
-                or received_s - self.last[1] > 0.25):
-            self.first = (stamp, received_s)
-        self.last = (stamp, received_s)
-        self.key = key
-        if stamp - self.first[0] >= 500_000_000 and received_s - self.first[1] >= 0.5:
-            return (f'localization で停止を推定 (vx={msg.speed_mps:.3f} m/s, '
-                    f'wz={msg.yaw_rate_rps:.3f} rad/s, epoch={msg.epoch})')
-        return None
-
-
 class LocalizationStop:
+    """ESC 試験から停止監視の C++ ノードの応答を読む。"""
+
     def __enter__(self):
-        import rclpy
-        from atd_interfaces.msg import LocalizationStatus
-        from rclpy.signals import SignalHandlerOptions
-        self.ros = rclpy
-        self.ros.init(args=[], signal_handler_options=SignalHandlerOptions.NO)
+        from ament_index_python.packages import get_package_prefix
+
+        executable = Path(get_package_prefix('atd_esc_trials')) / 'lib/atd_esc_trials/stop_observer'
+        self.process = subprocess.Popen(
+            [str(executable)],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, encoding='utf-8', start_new_session=True,
+            env={**os.environ, 'RCUTILS_LOGGING_USE_STDOUT': '0'},
+        )
         try:
-            self.node = self.ros.create_node('atd_esc_trial_stop_observer')
-            self.node.create_subscription(LocalizationStatus, '/localization/status', self.receive, 1)
+            if self._reply(5.) != 'ready':
+                raise RuntimeError('停止推定用の ROS ノードを開始できません')
         except BaseException:
-            self.ros.try_shutdown()
+            self.__exit__()
             raise
-        self.estimate = StopEstimate()
         return self
 
     def __exit__(self, *_):
-        self.node.destroy_node()
-        self.ros.try_shutdown()
+        self.process.stdin.close()
+        try:
+            self.process.wait(timeout=.5)
+        except subprocess.TimeoutExpired:
+            self.process.terminate()
+            try:
+                self.process.wait(timeout=.5)
+            except subprocess.TimeoutExpired:
+                self.process.kill()
+                self.process.wait()
+        finally:
+            self.process.stdout.close()
+
+    def _reply(self, timeout):
+        if not select.select([self.process.stdout], [], [], timeout)[0]:
+            raise RuntimeError('停止推定用の ROS ノードが応答しません')
+        line = self.process.stdout.readline()
+        if not line:
+            raise RuntimeError('停止推定用の ROS ノードが終了しました')
+        return line.rstrip('\n')
+
+    def _request(self, command):
+        self.process.stdin.write(command + '\n')
+        self.process.stdin.flush()
+        return self._reply(.2)
 
     def begin(self):
-        self.estimate.begin(self.node.get_clock().now().nanoseconds)
-        self.confirmation = None
-
-    def receive(self, msg):
-        self.confirmation = self.estimate.observe(msg, self.node.get_clock().now().nanoseconds, time.monotonic())
+        self._request('begin')
 
     def evidence(self):
-        if not self.ros.ok():
-            raise RuntimeError('停止推定用の ROS context が終了しました')
-        self.ros.spin_once(self.node, timeout_sec=0)
-        return self.confirmation
+        return self._request('poll') or None

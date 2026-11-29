@@ -14,7 +14,7 @@ Notebook の共通 Web UI が地図・VGL・モデルを検査し、元地図を
 ROS_DOMAIN_ID=94 ros2 run atd_mapping capture_snapshot --job /absolute/path/capture_job.json
 ```
 
-`capture_snapshot` が `capture.launch.py job_file:=...` と `ros2 bag play --clock` を管理し、終了・取消時は子プロセス群も終了する。`capture.launch.py` は components だけの内部入口で、単独では bag 再生・snapshot 保存を行わない。入力は rectified 左右画像、CameraInfo、base frame から両 optical frame までの `/tf_static`。bag 内の動的 `/tf` は再生しない。Stereo VO のみで、IMU/RGBD はこの処理では利用しない。
+`capture_snapshot` が `capture.launch.py job_file:=...` と `ros2 bag play --clock` を管理し、終了・取消時は子プロセス群も終了する。点群・軌跡・診断・TF の購読とサンプル保持は C++ の `capture_collector` が行う。`capture.launch.py` は components だけの内部入口で、単独では bag 再生・snapshot 保存を行わない。入力は rectified 左右画像、CameraInfo、base frame から両 optical frame までの `/tf_static`。bag 内の動的 `/tf` は再生しない。Stereo VO のみで、IMU/RGBD はこの処理では利用しない。
 
 VGL hint を cuVSLAM の initial_pose へ接続し、`localized_in_exist_map=Yes` と `vo_status=OK` の診断を受信するまで点群を採用しない。localize 喪失時は cloud/path/TF を破棄し、次の成功区間から取り直す。元地図へ保存する parameter は空に固定する。原点 hint への fallback は行わない。
 

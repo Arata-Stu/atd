@@ -2,7 +2,7 @@
 
 JPBB Rev6 Pico の USB CDC1（センサ側、interface `02`）から `JPX1,T` を受け取る C++20 component / standalone node。常に全16ch・電圧・受信品質・基板が報告した操作経路・fault・RPM生情報を保持し、6ch／10chプロポで同じ受信経路を使う。UIは6／10／16ch表示を選択し、rawとPWM相当µsを併記する。µsは参照firmwareの既定校正による表示用換算で、Picoから取得した実出力値や波形測定値ではない。Pico の基本的な手動操作はこの node や Jetson に依存しない。
 
-テレメトリ node が CDC1 に送るのは `INFO` と `STREAM ON`。DualSense 手動走行には別の `joy_drive` node が制御用 CDC0 を使う。firmware の編集元はこの package の [firmware/pico_rev6/](firmware/pico_rev6/README.md) に同梱する。
+テレメトリ node が CDC1 に送るのは `INFO` と `STREAM ON`。DualSense 手動走行の `joy_drive` と自動走行の `auto_drive` は C++ ノードで、制御用 CDC0 を使う。firmware の編集元はこの package の [firmware/pico_rev6/](firmware/pico_rev6/README.md) に同梱する。
 
 firmware は独立した CMake project で、通常の `colcon build` は ROS node だけを build する。小さい firmware のソース・テスト・説明は `share/atd_vehicle_interface/firmware/pico_rev6/` にも install し、SDK checkout と生成バイナリは含めない。Pico 用SDK・toolchainは別途準備する。firmware のホストテスト・ARM build・書き込み手順は上記READMEを参照する。ソースの同梱で、実基板へ同じ版が書き込まれたことを検証したとは扱わない。
 

@@ -4,7 +4,7 @@ from collections import deque
 import math
 import sys
 
-from depth_ftg import BODY_HEIGHT_M, COMMAND_AGE_NS, OPTICAL_FRAME
+from depth_ftg import COMMAND_AGE_NS, OPTICAL_FRAME
 from sensor_profile import REAR_AXLE_HEIGHT_M
 
 
@@ -53,7 +53,7 @@ def depth_heatmap(data):
 
 
 class FTGVisualization:
-    def __init__(self, node, projection, planner):
+    def __init__(self, node, projection, footprint, body_height):
         from geometry_msgs.msg import Point, TransformStamped
         from rclpy.qos import qos_profile_sensor_data
         from sensor_msgs.msg import Image
@@ -62,7 +62,9 @@ class FTGVisualization:
 
         self.point_type, self.transform_type = Point, TransformStamped
         self.image_type, self.marker_type, self.array_type = Image, Marker, MarkerArray
-        self.projection, self.planner = projection, planner
+        self.projection = projection
+        self.footprint = footprint
+        self.body_height = body_height
         self.markers = node.create_publisher(MarkerArray, "/atd/gazebo/ftg/markers", 1)
         self.depth = node.create_publisher(Image, "/atd/gazebo/ftg/depth", qos_profile_sensor_data)
         self.heatmap = node.create_publisher(Image, "/atd/gazebo/ftg/depth_heatmap", qos_profile_sensor_data)
@@ -71,8 +73,8 @@ class FTGVisualization:
         self.snapshot = None
         self.image_stamp = self.heatmap_stamp = None
 
-    def observe(self, stamp, data, obstacles, angle, target, report):
-        self.snapshot = stamp, data, obstacles, angle, target, report
+    def observe(self, stamp, data, obstacles, trajectory):
+        self.snapshot = stamp, data, obstacles, trajectory
 
     def publish(self, stamp, pose, speed, state):
         transform = self.transform_type()
@@ -118,11 +120,11 @@ class FTGVisualization:
             return item
 
         body = make("Vehicle", marker.CUBE, (.22, .58, 1., .55))
-        body.pose.position.x = (self.planner.front - self.planner.rear) / 2
-        body.pose.position.z = BODY_HEIGHT_M / 2 - REAR_AXLE_HEIGHT_M
-        body.scale.x = self.planner.front + self.planner.rear
-        body.scale.y = 2 * self.planner.half_width
-        body.scale.z = BODY_HEIGHT_M
+        body.pose.position.x = self.footprint["vehicle_length"] / 2 - self.footprint["rear_axle_to_rear"]
+        body.pose.position.z = self.body_height / 2 - REAR_AXLE_HEIGHT_M
+        body.scale.x = self.footprint["vehicle_length"]
+        body.scale.y = self.footprint["vehicle_width"]
+        body.scale.z = self.body_height
 
         point = self.point_type
         obstacles = make("Obstacle voxels used by FTG", marker.POINTS, (1., .3, .2, 1.))
@@ -130,13 +132,11 @@ class FTGVisualization:
         arc = make("Selected arc", marker.LINE_STRIP, (.28, 1., .5, 1.))
         arc.scale.x = .018
         if snapshot:
-            _, _, points, angle, target, report = snapshot
+            _, _, points, trajectory = snapshot
             obstacles.points = [point(x=x, y=y, z=z - REAR_AXLE_HEIGHT_M) for x, y, z in points]
-            if target > 0.:
+            if trajectory:
                 arc.points = [point(z=.012 - REAR_AXLE_HEIGHT_M)]
-                arc.points.extend(point(x=x, y=y, z=.012 - REAR_AXLE_HEIGHT_M)
-                                  for distance, x, y, _, _ in self.planner.arc(angle)
-                                  if distance <= report["clearance_m"])
+                arc.points.extend(point(x=x, y=y, z=.012 - REAR_AXLE_HEIGHT_M) for x, y in trajectory)
         if not obstacles.points:
             obstacles.action = marker.DELETE
         if len(arc.points) < 2:

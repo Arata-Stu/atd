@@ -1,19 +1,21 @@
 """ROS 2 を導入した環境で、隔離 domain の標準 ROS メッセージを往復させる。"""
 import os
+from pathlib import Path
+import signal
+import subprocess
 import time
 
 import pytest
 
 rclpy = pytest.importorskip('rclpy')
 from atd_interfaces.msg import LocalizationStatus
-from atd_localization.monitor import LocalizationMonitor
+from ament_index_python.packages import get_package_prefix
 from diagnostic_msgs.msg import DiagnosticArray, DiagnosticStatus, KeyValue
 from geometry_msgs.msg import PoseWithCovarianceStamped, TransformStamped
 from nav_msgs.msg import Odometry
 from rclpy.context import Context
 from rclpy.executors import SingleThreadedExecutor
 from rclpy.node import Node
-from rclpy.parameter import Parameter
 from sensor_msgs.msg import CameraInfo
 from std_srvs.srv import Trigger
 from tf2_msgs.msg import TFMessage
@@ -22,19 +24,24 @@ from tf2_msgs.msg import TFMessage
 @pytest.mark.parametrize('correction_source', ['cuvslam', 'vgl'])
 def test_ros_stamped_inputs_result_in_single_signed_observation_and_loss(correction_source):
     context = Context()
-    rclpy.init(context=context, domain_id=110 + os.getpid() % 50)
+    domain = 110 + os.getpid() % 50
+    rclpy.init(context=context, domain_id=domain)
     params = dict(map_id='race', map_sha256='a'*64, hdmap_sha256='b'*64, left_info='/test/left',
                   right_info='/test/right', left_frame='l', right_frame='r', image_width=640, image_height=480,
                   max_age_s=5., map_correction_source=correction_source)
-    monitor = LocalizationMonitor(context=context, parameter_overrides=[Parameter(k, value=v) for k, v in params.items()])
+    executable = Path(get_package_prefix('atd_localization')) / 'lib/atd_localization/localization_monitor'
+    command = [str(executable), '--ros-args']
+    for name, value in params.items():
+        command += ['-p', f'{name}:={value}']
+    monitor = subprocess.Popen(command, env={**os.environ, 'ROS_DOMAIN_ID': str(domain)})
     driver = Node('visual_slam', context=context)
     executor = SingleThreadedExecutor(context=context)
-    for node in (monitor, driver):
-        executor.add_node(node)
+    executor.add_node(driver)
 
     def spin_until(predicate):
         deadline = time.monotonic() + 8
         while not predicate() and time.monotonic() < deadline:
+            assert monitor.poll() is None
             executor.spin_once(timeout_sec=.05)
         assert predicate()
 
@@ -69,10 +76,6 @@ def test_ros_stamped_inputs_result_in_single_signed_observation_and_loss(correct
         spin_until(lambda: sum(m.state == 'waiting_hint' for m in received) >= 10 or requests)
         assert not requests
         assert not any(m.state == 'tracking' for m in received)
-        # All remaining state changes, including the completed frame and loss,
-        # must be published by input callbacks without a heartbeat tick.
-        for timer in monitor.timers:
-            timer.cancel()
         stamp = driver.get_clock().now().to_msg()
         hint = PoseWithCovarianceStamped()
         hint.header.stamp, hint.header.frame_id = stamp, 'map'
@@ -108,5 +111,11 @@ def test_ros_stamped_inputs_result_in_single_signed_observation_and_loss(correct
     finally:
         executor.shutdown()
         driver.destroy_node()
-        monitor.destroy_node()
+        if monitor.poll() is None:
+            monitor.send_signal(signal.SIGINT)
+            try:
+                monitor.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                monitor.kill()
+                monitor.wait()
         rclpy.shutdown(context=context)

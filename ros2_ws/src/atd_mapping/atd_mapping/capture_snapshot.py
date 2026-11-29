@@ -129,9 +129,7 @@ def drain_capture(node, launch, spin_once, expected, tolerance, options):
 
 
 def run(job_file):
-    import rclpy
     from ament_index_python.packages import get_package_share_directory
-    from isaac_ros_visual_slam_interfaces.srv import LocalizeInMap
     from .bag_inputs import inspect_bag
     from .capture_collector import CaptureCollector
     from .capture_config import resolve_capture, inspect_engines
@@ -150,18 +148,16 @@ def run(job_file):
         raise ValueError('bag duration が不正です')
     if not output.is_dir():
         raise ValueError('capture出力directoryを準備してください')
-    rclpy.init()
     node = CaptureCollector(hint_topic=resolved['hint_topic'])
     launch = player = None
     previous_handler = signal.signal(signal.SIGTERM, lambda *_: (_ for _ in ()).throw(KeyboardInterrupt()))
     try:
         discovery_deadline = time.monotonic() + 1.5
         while time.monotonic() < discovery_deadline:
-            rclpy.spin_once(node, timeout_sec=.1)
+            node.spin_once(timeout_sec=.1)
             if set(node.get_node_names()) & {'visual_slam', 'visual_global_localization', 'atd_mapping_container'}:
                 raise ValueError('隔離domainに既存のVSLAM/VGLがあります')
         launch = subprocess.Popen(['ros2', 'launch', 'atd_mapping', 'capture.launch.py', f'job_file:={job_file}'], start_new_session=True)
-        client = node.create_client(LocalizeInMap, '/visual_slam/localize_in_map')
         outputs = ['/diagnostics', '/tf', '/visual_slam/vis/landmarks_cloud',
                    '/visual_slam/tracking/slam_path', resolved['hint_topic']]
         deadline = time.monotonic() + options['ready_timeout_s']
@@ -169,10 +165,10 @@ def run(job_file):
         while True:
             if launch.poll() is not None:
                 raise ValueError(f'bag再生前にVSLAM/VGL launchが終了しました（終了コード {launch.returncode}）')
-            rclpy.spin_once(node, timeout_sec=.1)
-            sources, pending = capture_readiness(node, client, workflow, resolved['hint_topic'], outputs)
+            node.spin_once(timeout_sec=.1)
+            sources, pending = capture_readiness(node, node, workflow, resolved['hint_topic'], outputs)
             if not pending:
-                node.tf_publisher_gid = sources['/tf']
+                node.pin_tf_source(sources['/tf'])
                 break
             now = time.monotonic()
             if now >= deadline:
@@ -188,7 +184,7 @@ def run(job_file):
         while player.poll() is None:
             if launch.poll() is not None or time.monotonic() > deadline:
                 raise ValueError('bag再生中にVSLAM終了またはtimeout')
-            rclpy.spin_once(node, timeout_sec=.1)
+            node.spin_once(timeout_sec=.1)
             if time.monotonic() >= next_identity_check:
                 if publisher_signature(node, outputs) != sources:
                     raise ValueError('capture中にpublisherが再接続/交代しました。再取得してください')
@@ -196,7 +192,7 @@ def run(job_file):
         if player.returncode:
             raise ValueError('bag再生が失敗しました')
         tolerance = int(options['tail_tolerance_s'] * 1e9)
-        drain_capture(node, launch, rclpy.spin_once, expected, tolerance, options)
+        drain_capture(node, launch, CaptureCollector.spin_once, expected, tolerance, options)
         if publisher_signature(node, outputs) != sources:
             raise ValueError('capture出力publisherの識別情報が変わりました')
         snapshot = node.final_snapshot(expected, tolerance, dict(source='saved_cuvslam_map_replay',
@@ -217,10 +213,10 @@ def run(job_file):
             try:
                 stop(launch)
             finally:
-                node.destroy_node()
-                if rclpy.ok():
-                    rclpy.shutdown()
-                signal.signal(signal.SIGTERM, previous_handler)
+                try:
+                    node.close()
+                finally:
+                    signal.signal(signal.SIGTERM, previous_handler)
 
 
 def main():

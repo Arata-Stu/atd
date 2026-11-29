@@ -103,11 +103,10 @@ class GroundTruthPath:
 
 @contextmanager
 def ground_truth_viewer(trace, result=None, *, visualize=True):
-    import rclpy
+    from atd_localization.observation_node import ObservationNode
     from geometry_msgs.msg import Point, PoseStamped
     from nav_msgs.msg import Odometry, Path
     from rclpy.clock import Clock as WallClock, ClockType
-    from rclpy.executors import SingleThreadedExecutor
     from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
     from rosgraph_msgs.msg import Clock
     from sensor_msgs.msg import PointCloud2
@@ -130,8 +129,7 @@ def ground_truth_viewer(trace, result=None, *, visualize=True):
         return msg
 
     path = GroundTruthPath(trace, make_pose, result)
-    executor = SingleThreadedExecutor()
-    node = rclpy.create_node(GROUND_TRUTH_NODE)
+    node = ObservationNode(GROUND_TRUTH_NODE)
     try:
         if visualize:
             output_qos = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL,
@@ -216,7 +214,7 @@ def ground_truth_viewer(trace, result=None, *, visualize=True):
         def inspect_loop_graph():
             if loop_graph is not None:
                 try:
-                    result.summary['loop_closure_graph'] = loop_graph.finish(executor.spin_once)
+                    result.summary['loop_closure_graph'] = loop_graph.finish(node.spin_once)
                 # optional な診断でサービスや middleware が失敗しても、収集済みの比較結果を確定する。
                 except Exception as exc:
                     result.summary['loop_closure_graph'] = dict(status='unavailable', reason=str(exc))
@@ -225,25 +223,18 @@ def ground_truth_viewer(trace, result=None, *, visualize=True):
             depth=1, reliability=ReliabilityPolicy.BEST_EFFORT))
         # 一時停止や EOF 後にも、最後に受信した時計までの描画を反映する。
         node.create_timer(0.2, on_timer, clock=WallClock(clock_type=ClockType.STEADY_TIME))
-        executor.add_node(node)
-        yield ReplayObserver(executor.spin_once, inspect_loop_graph)
+        yield ReplayObserver(node.spin_once, inspect_loop_graph)
     finally:
-        executor.shutdown()
         node.destroy_node()
 
 
 def _run(trace):
-    import rclpy
-    from rclpy.executors import ExternalShutdownException
-    rclpy.init(args=[])
     try:
         with ground_truth_viewer(trace) as observer:
-            while rclpy.ok():
+            while True:
                 observer.spin_once(timeout_sec=0.2)
-    except (ExternalShutdownException, KeyboardInterrupt):
+    except KeyboardInterrupt:
         pass
-    finally:
-        rclpy.try_shutdown()
 
 
 def main(argv=None):

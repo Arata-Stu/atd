@@ -132,8 +132,7 @@ def run_session(node, bag, rate, rviz_config, ground_truth=None, result=None, *,
 
 def run(bag, rate, *, slam_max_map_size=0, tracking='vo', headless=False):
     from ament_index_python.packages import get_package_share_directory
-    import rclpy
-    from rclpy.signals import SignalHandlerOptions
+    from atd_localization.observation_node import ObservationNode
 
     config = None
     if not headless:
@@ -178,9 +177,7 @@ def run(bag, rate, *, slam_max_map_size=0, tracking='vo', headless=False):
         if ground_truth is None:
             config = estimated_only_config(config, stack.enter_context(TemporaryDirectory(prefix='atd-replay-rviz-')))
         select_replay_dds()
-        rclpy.init(args=[], signal_handler_options=SignalHandlerOptions.NO)
-        stack.callback(rclpy.try_shutdown)
-        node = rclpy.create_node('atd_bag_replay')
+        node = ObservationNode('atd_bag_replay')
         stack.callback(node.destroy_node)
         result = None
         if trace is not None:

@@ -1,4 +1,4 @@
-"""Depth 投影・3D 通過判定と既存の車両指令の接続を ROS なしで検証する。"""
+"""Depth 入力と既存の車両指令の接続を ROS なしで検証する。"""
 from array import array
 import math
 from pathlib import Path
@@ -11,9 +11,8 @@ import unittest
 import xml.etree.ElementTree as ET
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from closed_loop_motion import ClosedLoopMotion, CommandPlant, STEERING_LIMIT, WHEELBASE_M
-from depth_ftg import COMMAND_AGE_NS, DepthPublisher, DepthProjection, GapPlanner, optical_rotation
-from atd_ftg.ros_input import optical_axes
+from closed_loop_motion import ClosedLoopMotion, CommandPlant
+from depth_ftg import COMMAND_AGE_NS, CameraGeometry, DepthPublisher, optical_rotation
 from ftg_visualization import depth_heatmap
 import world
 from run import ftg_command
@@ -21,8 +20,10 @@ from run import ftg_command
 
 class DepthFTGTests(unittest.TestCase):
     def setUp(self):
-        self.planner = GapPlanner(WHEELBASE_M, STEERING_LIMIT, .50, .50, 1.8)
-        self.camera = DepthProjection.simulated(424, 240, world.HFOV, world.FORWARD_M, .12, 0.)
+        self.camera = CameraGeometry.from_scene({
+            "width": 424, "height": 240, "horizontal_fov_deg": math.degrees(world.HFOV),
+            "midpoint_forward_from_rear_axle_m": world.FORWARD_M, "height_above_floor_m": .12,
+        })
         self.clear = array("f", [math.inf]) * (424 * 240)
 
     def test_depth_heatmap_uses_fixed_scale_and_marks_invalid_pixels(self):
@@ -30,43 +31,6 @@ class DepthFTGTests(unittest.TestCase):
         rgb = depth_heatmap(depth.tobytes())
         self.assertEqual(rgb, bytes([122, 4, 2, 161, 252, 61, 48, 18, 59, 48, 18, 59]
                                     + [70, 74, 80] * 3))
-
-    def test_floor_passes_low_block_stops_and_high_crossbar_passes(self):
-        def projection(image):
-            return lambda x, y, z: self.camera.visible(image, x, y, z)
-
-        rows = range(self.camera.height)
-        for height, expected_speed in ((0., .49), (.045, 0.), (.30, .49)):
-            with self.subTest(height=height):
-                image = self.clear[:]
-                # Use a transverse slab at the requested height above the floor.
-                d = .17 if height == .045 else .5
-                sampled_rows = 0
-                for v in rows:
-                    z = self.camera.origin[2] + d * (self.camera.cy - v) / self.camera.fy
-                    if height <= z < height + (.008 if height == 0. else .028):
-                        sampled_rows += 1
-                        row = v * self.camera.width
-                        image[row:row + self.camera.width] = array("f", [d]) * self.camera.width
-                self.assertGreater(sampled_rows, 0)
-                points = self.camera.obstacles(image)
-                _, speed, _ = self.planner.plan(points, projection(image), 0., 0.)
-                if expected_speed == 0.:
-                    self.assertEqual(speed, 0.)
-                    self.assertGreater(len(points), 0)
-                else:
-                    self.assertGreaterEqual(speed, expected_speed)
-        bar = [(.50, iy * .02, .30) for iy in range(-25, 26)]
-        self.assertGreater(self.planner.plan(bar, projection(self.clear), 0., 0.)[1], .49)
-
-    def test_turn_uses_clear_side_and_unknown_stops(self):
-        visible = lambda x, y, z: self.camera.visible(self.clear, x, y, z)
-        points = [(.78, iy * .025, .075) for iy in range(-18, 3)]
-        angle, speed, state = self.planner.plan(points, visible, .15, 0.)
-        self.assertGreater(angle, 0.)
-        self.assertGreater(speed, 0.)
-        self.assertEqual(state["state"], "tracking_gap")
-        self.assertEqual(self.planner.plan([], lambda *args: False, .15, 0.)[1], 0.)
 
     def test_native_frame_is_consumed_once_and_stale_frame_is_dropped(self):
         source = DepthPublisher.__new__(DepthPublisher)
@@ -106,28 +70,29 @@ class DepthFTGTests(unittest.TestCase):
         self.assertGreater(plugin.plant.vehicle.steering, 0.)
         plugin.on_ftg_status(SimpleNamespace(data='{"state":"tracking_gap","stamp_ns":1000000000,'
                                             '"clearance_m":1,"steering_rad":0.16,"target_speed_mps":0.4,'
-                                            '"obstacles":[[0.5,0.2,0.1]]}'))
+                                            '"obstacles":[[0.5,0.2,0.1]],"trajectory_m":[[0.3,0.1]]}'))
         self.assertNotIn("obstacles", plugin.control_state)
-        self.assertEqual(plugin.ftg_visualization.observe.call_args.args[:3],
-                         (10**9, b"depth", [[.5, .2, .1]]))
+        self.assertNotIn("trajectory_m", plugin.control_state)
+        plugin.ftg_visualization.observe.assert_called_once_with(
+            10**9, b"depth", [[.5, .2, .1]], [[.3, .1]])
 
     def test_simulated_optical_tf_matches_native_projection(self):
         pitch = .19
-        camera = DepthProjection.simulated(424, 240, world.HFOV, world.FORWARD_M, .12, pitch)
-        for expected, observed in zip(camera.axes, optical_axes(optical_rotation(pitch))):
-            for a, b in zip(expected, observed):
-                self.assertAlmostEqual(a, b)
+        x, y, z, w = optical_rotation(pitch)
+        forward = (2 * (x * z + y * w), 2 * (y * z - x * w), 1 - 2 * (x * x + y * y))
+        for a, b in zip(forward, (math.cos(pitch), 0., -math.sin(pitch))):
+            self.assertAlmostEqual(a, b)
 
     def test_world_adds_native_depth_in_ftg_mode(self):
         with tempfile.TemporaryDirectory() as temp:
             scene = world.build(temp, command_driven=True, resolution="424x240", camera_hz=30, ftg_speed=.5, ftg_visualize=True)
             self.assertTrue(scene["depth"]["visualize"])
             command, env = ftg_command(scene, "use_sim_time:=true", True)
-            self.assertTrue(Path(command[1]).is_file())
+            self.assertEqual(command[:4], ["ros2", "run", "atd_ftg", "depth_ftg"])
             self.assertIn("use_sim_time:=true", command)
             self.assertIn("allow_far_clip:=true", command)
             self.assertIn("publish_obstacles:=true", command)
-            self.assertIn("atd_ftg", env["PYTHONPATH"])
+            self.assertEqual(env["AMENT_PREFIX_PATH"].split(":")[0], "/opt/atd_ftg")
             sdf = ET.parse(Path(temp) / "world.sdf")
             camera, = sdf.findall(".//model[@name='d455_rig']/link/sensor")
             self.assertEqual(camera.attrib["type"], "depth_camera")

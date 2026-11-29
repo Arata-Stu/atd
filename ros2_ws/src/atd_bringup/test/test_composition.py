@@ -145,8 +145,11 @@ class CompositionTests(unittest.TestCase):
             self.assertEqual(dict(loc_debug.actions[0].launch_arguments)['visualize_landmarks'], 'true')
             self.assertEqual((paths.executable, viewer.executable), ('gazebo_closed_loop_paths', 'rviz2'))
             params, = paths.parameters
-            self.assertEqual([params[k].args[0] for k in ('results_root', 'map_id', 'line')],
-                             ['/data/results', 'odaiba', 'raceline'])
+            self.assertEqual(params['line'].args[0], 'raceline')
+            reference = json.loads(params['verified_reference_json'].args[0])
+            self.assertEqual(reference['identity'], metadata)
+            self.assertEqual(set(reference['lines']), {'raceline', 'centerline'})
+            self.assertEqual(reference['lines']['raceline'], points + [points[0]])
             self.assertTrue(params['use_sim_time'] and viewer.parameters[0]['use_sim_time'])
             import yaml
             manager = yaml.safe_load(Path(viewer.arguments[1]).read_text())['Visualization Manager']

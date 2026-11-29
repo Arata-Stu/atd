@@ -5,27 +5,25 @@ import time
 import pytest
 
 rclpy = pytest.importorskip('rclpy')
-from atd_control.monitor import ControlMonitor
 from atd_interfaces.msg import ControlStatus, PlanningStatus
 from atd_vehicle_layout.profile import default_profile, save
 from geometry_msgs.msg import Point
 from rclpy.context import Context
 from rclpy.executors import SingleThreadedExecutor
 from rclpy.node import Node
-from rclpy.parameter import Parameter
 
 
-def test_pure_pursuit_observation_invalidation_and_recovery(tmp_path):
+def test_pure_pursuit_observation_invalidation_and_recovery(tmp_path, control_monitor):
     profile = default_profile()
     profile['dimensions']['wheelbase'] = dict(value_m=.25, source='manual')
     path = tmp_path / 'layout.yaml'
     save(path, profile)
     context = Context()
-    rclpy.init(context=context, domain_id=156 + os.getpid() % 40)
-    observer = ControlMonitor(context=context, parameter_overrides=[Parameter('profile', value=str(path))])
+    domain = 156 + os.getpid() % 40
+    rclpy.init(context=context, domain_id=domain)
+    control_monitor(domain, profile=str(path))
     inputs = Node('control_validation', context=context)
     executor = SingleThreadedExecutor(context=context)
-    executor.add_node(observer)
     executor.add_node(inputs)
     try:
         received = []
@@ -38,7 +36,7 @@ def test_pure_pursuit_observation_invalidation_and_recovery(tmp_path):
                 executor.spin_once(timeout_sec=.01)
             assert predicate()
 
-        wait(lambda: plans.get_subscription_count() and observer.publisher.get_subscription_count())
+        wait(lambda: plans.get_subscription_count() and inputs.count_publishers('/control/status'))
         plan = PlanningStatus(map_id='map-a', map_sha256='a' * 64, hdmap_sha256='b' * 64,
                               session_id='manual', epoch=1, line='custom', valid=True, validity_s=.5,
                               estimated_speed_mps=1., trajectory=[Point(x=1.), Point(x=4.)])
@@ -70,5 +68,4 @@ def test_pure_pursuit_observation_invalidation_and_recovery(tmp_path):
     finally:
         executor.shutdown()
         inputs.destroy_node()
-        observer.destroy_node()
         rclpy.shutdown(context=context)

@@ -20,6 +20,7 @@ from sensor_profile import (ACCEL_FRAME, ACCEL_TOPIC, CAMERA_RATES, DEFAULT_CAME
                             GYRO_FRAME, GYRO_TOPIC, IMU_MODES, IMU_TOPIC, REAR_AXLE_HEIGHT_M, RESOLUTIONS)
 
 HERE = Path(__file__).resolve().parent
+FTG_INSTALL_PREFIX = Path("/opt/atd_ftg")
 
 
 def bridge_topics(circuit="odaiba", imu_hz=0):
@@ -42,7 +43,6 @@ def bridge_topics(circuit="odaiba", imu_hz=0):
 
 
 def ftg_command(scene, clock_param, visualize):
-    package = HERE.parents[1] / "ros2_ws/src/atd_ftg"
     from closed_loop_motion import DECEL_MPS2, SPEED_TAU_S, STEERING_LIMIT, WHEELBASE_M
 
     footprint = scene["course_evaluation"]["footprint"]
@@ -59,11 +59,15 @@ def ftg_command(scene, clock_param, visualize):
         "allow_far_clip": "true",
         "publish_obstacles": str(visualize).lower(),
     }
-    command = [sys.executable, str(package / "scripts/depth_ftg"), "--ros-args", "-p", clock_param]
+    command = ["ros2", "run", "atd_ftg", "depth_ftg", "--ros-args", "-p", clock_param]
     for key, value in parameters.items():
         command.extend(("-p", f"{key}:={value}"))
-    inherited = os.environ.get("PYTHONPATH")
-    return command, {**os.environ, "PYTHONPATH": str(package) + (os.pathsep + inherited if inherited else "")}
+    env = os.environ.copy()
+    for variable, path in (("AMENT_PREFIX_PATH", FTG_INSTALL_PREFIX),
+                           ("LD_LIBRARY_PATH", FTG_INSTALL_PREFIX / "lib")):
+        inherited = env.get(variable)
+        env[variable] = str(path) + (os.pathsep + inherited if inherited else "")
+    return command, env
 
 
 def stop_group(process):
@@ -370,6 +374,8 @@ def run(args, report):
     closed_loop = mode == "closed-loop"
     ftg = closed_loop and getattr(args, "controller", "map") == "ftg-3d"
     ftg_rviz = ftg and getattr(args, "rviz", False)
+    if ftg and not (FTG_INSTALL_PREFIX / "lib/atd_ftg/depth_ftg").is_file():
+        raise RuntimeError("atd_ftg の C++ ノードがありません。Notebook で atd gazebo prepare を実行してください")
     sensor_ingress = (closed_loop and not ftg) or mode == "map" or (mode == "serve" and args.wait_for_stereo)
     lap_video = mode == "video"
     finite_serve = mode == "serve" and args.laps not in (None, 0)

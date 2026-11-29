@@ -3,7 +3,7 @@ import json
 import math
 import os
 from pathlib import Path
-import runpy
+import subprocess
 import sys
 import time
 from types import SimpleNamespace as Message
@@ -34,22 +34,6 @@ def inputs(stamp=START, y=0., speed=0., target=1.5):
 
 def gate():
     return GazeboController(ROUTE, 'raceline', 1.5, simulation_table())
-
-
-def test_gazebo_log_keeps_source_stamps_and_distinguishes_unavailable_pose_and_timing():
-    recorder = runpy.run_path(str(Path(__file__).resolve().parents[1] / 'scripts/gazebo_closed_loop_log'))
-    loc, _ = inputs(y=2.)
-    ref = dict(frame='map', map_id=ROUTE[0], map_sha256=ROUTE[1], hdmap_sha256=ROUTE[2])
-    row = recorder['localization_row'](loc, START + 50_000_000, ref)
-    assert (row['image_stamp_ns'], row['received_sim_ns'], row['y_m']) == (START, START + 50_000_000, 2.)
-    assert row['orientation_xyzw'] == [0., 0., 0., 1.]
-    assert recorder['localization_row'](loc, START, dict(ref, hdmap_sha256='wrong'))['state'] == 'invalid'
-    loc.state, loc.pose = 'lost', None
-    lost = recorder['localization_row'](loc, START + 50_000_000, ref)
-    assert lost['image_stamp_ns'] is None and 'x_m' not in lost and lost['header_stamp_ns'] == START
-    status = Message(header=loc.header, vo_state=2, track_execution_time=.002, node_callback_execution_time=math.nan)
-    assert recorder['vslam_row'](status) == dict(image_stamp_ns=START, vo_state=2,
-                                                track_execution_time_s=.002, node_callback_execution_time_s=None)
 
 
 def run(c, stamp=START, **kwargs):
@@ -357,29 +341,37 @@ def test_ros_actuator_goes_neutral_when_the_planner_disconnects():
     from rclpy.executors import SingleThreadedExecutor
     from rclpy.node import Node
     from rclpy.parameter import Parameter
+    from rclpy.parameter_client import AsyncParameterClient
+    from ament_index_python.packages import get_package_prefix
     from rclpy.qos import DurabilityPolicy, QoSProfile
     from rosgraph_msgs.msg import Clock
     from sensor_msgs.msg import JointState
     from std_msgs.msg import String
 
-    executable = Path(__file__).resolve().parents[1] / 'scripts/gazebo_control'
-    control_node = runpy.run_path(str(executable))['GazeboControlNode']
+    executable = Path(get_package_prefix('atd_bringup')) / 'lib/atd_bringup/gazebo_control'
     keys = dict(zip(('map_id', 'map_sha256', 'hdmap_sha256'), ROUTE))
-    parameters = [Parameter(k, value=v) for k, v in dict(keys, use_sim_time=True,
-                  available_lines=['raceline', 'centerline']).items()]
+    arguments = [str(executable), '--ros-args']
+    for key, value in dict(keys, use_sim_time='true', available_lines='[raceline,centerline]').items():
+        arguments.extend(['-p', f'{key}:={value}'])
+    domain = 160 + os.getpid() % 30
     context = Context()
-    rclpy.init(context=context, domain_id=160 + os.getpid() % 30)
-    controller = control_node(context=context, parameter_overrides=parameters)
-    driver = Node('gazebo_control_test', context=context)
+    rclpy.init(context=context, domain_id=domain)
+    controller = subprocess.Popen(arguments, env={**os.environ, 'ROS_DOMAIN_ID': str(domain)})
+    driver = Node('gazebo_control_test', context=context,
+                  parameter_overrides=[Parameter('use_sim_time', value=True)])
     executor = SingleThreadedExecutor(context=context)
-    for node in (controller, driver):
-        executor.add_node(node)
+    executor.add_node(driver)
+    parameters = AsyncParameterClient(driver, '/atd_gazebo_control')
 
     def wait(predicate):
         end = time.monotonic() + 5.
         while not predicate() and time.monotonic() < end:
             executor.spin_once(timeout_sec=.02)
         assert predicate()
+
+    def request(future):
+        wait(future.done)
+        return future.result()
 
     try:
         commands = []
@@ -390,18 +382,20 @@ def test_ros_actuator_goes_neutral_when_the_planner_disconnects():
         driver.create_subscription(String, '/atd/gazebo/reference_line',
             lambda msg: selections.append(json.loads(msg.data)), QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL))
         wait(lambda: selections and selections[-1]['line'] == 'raceline')
-        assert controller.describe_parameter('available_lines').read_only
-        assert controller.describe_parameter('max_speed_mps').floating_point_range[0].to_value == 1.5
-        assert controller.get_parameter('launch_speed_cap_mps').value == 1.5
+        wait(parameters.services_are_ready)
+        descriptors = request(parameters.describe_parameters(['available_lines', 'max_speed_mps'])).descriptors
+        assert descriptors[0].read_only
+        assert descriptors[1].floating_point_range[0].to_value == 1.5
+        assert request(parameters.get_parameters(['launch_speed_cap_mps'])).values[0].double_value == 1.5
         poses = driver.create_publisher(LocalizationStatus, '/localization/status', 10)
         plans = driver.create_publisher(PlanningStatus, '/planning/status', 10)
         clock = driver.create_publisher(Clock, '/clock', 10)
-        wait(lambda: subscription.get_publisher_count() == 1 and controller.pursuit.get_subscription_count() and all(
+        wait(lambda: subscription.get_publisher_count() == 1 and all(
             p.get_subscription_count() for p in (clock, poses, plans)))
         tick = Clock()
         tick.clock.sec = 15
         clock.publish(tick)
-        wait(lambda: controller.get_clock().now().nanoseconds == START)
+        wait(lambda: driver.get_clock().now().nanoseconds == START)
         pose = LocalizationStatus(**keys, session_id='run', state='tracking')
         pose.header.frame_id, pose.header.stamp = 'map', tick.clock
         pose.pose.orientation.w = 1.
@@ -418,47 +412,46 @@ def test_ros_actuator_goes_neutral_when_the_planner_disconnects():
         assert preview.validity_s == pytest.approx(COMMAND_TTL_NS * 1e-9)
         assert commands[-1].name == ['steering', 'throttle', 'enable']
         assert commands[-1].header.stamp == tick.clock and commands[-1].position[1] > 0.
-        assert not controller.set_parameters_atomically([
-            Parameter('max_speed_mps', value=.8), Parameter('max_lookahead_m', value=20.)]).successful
-        assert controller.controller.max_speed == controller.get_parameter('max_speed_mps').value == 1.5
-        assert controller.set_parameters_atomically([
-            Parameter('max_speed_mps', value=.8), Parameter('line', value='centerline')]).successful
+        assert not request(parameters.set_parameters_atomically([
+            Parameter('max_speed_mps', value=.8), Parameter('max_lookahead_m', value=20.)])).result.successful
+        assert request(parameters.get_parameters(['max_speed_mps'])).values[0].double_value == 1.5
+        assert request(parameters.set_parameters_atomically([
+            Parameter('max_speed_mps', value=.8), Parameter('line', value='centerline')])).result.successful
         wait(lambda: selections[-1]['line'] == 'centerline')
         assert selections[-1] == dict(keys, line='centerline', stamp_ns=START)
-        assert controller.controller.max_speed == controller.get_parameter('max_speed_mps').value == .8
+        assert request(parameters.get_parameters(['max_speed_mps'])).values[0].double_value == .8
         tick.clock.nanosec = 50_000_000
         clock.publish(tick)
-        wait(lambda: controller.get_clock().now().nanoseconds == START + 50_000_000)
+        wait(lambda: driver.get_clock().now().nanoseconds == START + 50_000_000)
         pose.header.stamp = tick.clock
         plan.header, plan.line = pose.header, 'centerline'
         poses.publish(pose)
         plans.publish(plan)
         wait(lambda: commands[-1].header.stamp == tick.clock and commands[-1].position[-1] == 1.)
-        assert controller.set_parameters_atomically([Parameter('operator_paused', value=True)]).successful
+        assert request(parameters.set_parameters_atomically([Parameter('operator_paused', value=True)])).result.successful
         wait(lambda: list(commands[-1].position) == [0., 0., 2.])
         tick.clock.nanosec = 150_000_000
         clock.publish(tick)
         wait(lambda: commands[-1].header.stamp == tick.clock and commands[-1].position[-1] == 2.)
-        assert controller.set_parameters_atomically([
-            Parameter('operator_paused', value=False), Parameter('speed_kp', value=12.)]).successful
-        assert controller.controller.state == 'waiting_observation'
+        assert request(parameters.set_parameters_atomically([
+            Parameter('operator_paused', value=False), Parameter('speed_kp', value=12.)])).result.successful
         tick.clock.nanosec = 200_000_000
         clock.publish(tick)
-        wait(lambda: controller.get_clock().now().nanoseconds == START + 200_000_000)
+        wait(lambda: driver.get_clock().now().nanoseconds == START + 200_000_000)
         pose.header.stamp = tick.clock
         plan.header = pose.header
         poses.publish(pose)
         plans.publish(plan)
         wait(lambda: commands[-1].header.stamp == tick.clock and commands[-1].position[-1] == 1.)
         driver.destroy_publisher(plans)
-        wait(lambda: controller.observers[1].get_publisher_count() == 0)
+        wait(lambda: driver.count_publishers('/planning/status') == 0)
         tick.clock.nanosec = 250_000_000
         clock.publish(tick)
         wait(lambda: list(commands[-1].position) == [0., 0., 0.])
         wait(lambda: not previews[-1].valid)
-        assert controller.controller.state == 'stopped'
     finally:
         executor.shutdown()
         driver.destroy_node()
-        controller.destroy_node()
+        controller.terminate()
+        controller.wait(timeout=5.)
         rclpy.shutdown(context=context)

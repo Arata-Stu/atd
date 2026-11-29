@@ -1,0 +1,270 @@
+#include "atd_ftg/planner.hpp"
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <iomanip>
+#include <limits>
+#include <locale>
+#include <memory>
+#include <sstream>
+#include <stdexcept>
+#include <utility>
+
+#include <builtin_interfaces/msg/time.hpp>
+#include <geometry_msgs/msg/twist_stamped.hpp>
+#include <nav_msgs/msg/odometry.hpp>
+#include <rcl_interfaces/msg/parameter_descriptor.hpp>
+#include <rclcpp/create_timer.hpp>
+#include <rclcpp/rclcpp.hpp>
+#include <rclcpp_components/register_node_macro.hpp>
+#include <sensor_msgs/msg/camera_info.hpp>
+#include <sensor_msgs/msg/image.hpp>
+#include <std_msgs/msg/string.hpp>
+#include <tf2/exceptions.hpp>
+#include <tf2_ros/buffer.hpp>
+#include <tf2_ros/transform_listener.hpp>
+
+namespace atd_ftg
+{
+namespace
+{
+using Image = sensor_msgs::msg::Image;
+using CameraInfo = sensor_msgs::msg::CameraInfo;
+using Odometry = nav_msgs::msg::Odometry;
+using Twist = geometry_msgs::msg::TwistStamped;
+using Status = std_msgs::msg::String;
+using Stamp = builtin_interfaces::msg::Time;
+
+int64_t stamp_ns(const Stamp & stamp)
+{
+  return stamp.sec * 1'000'000'000LL + stamp.nanosec;
+}
+
+bool fresh(const Stamp & stamp, int64_t now_ns)
+{
+  const auto timestamp = stamp_ns(stamp);
+  return timestamp > 0 && timestamp <= now_ns && now_ns - timestamp <= COMMAND_AGE_NS;
+}
+
+DepthEncoding depth_encoding(const std::string & encoding)
+{
+  if (encoding == "32FC1") {
+    return DepthEncoding::Float32Metres;
+  }
+  if (encoding == "16UC1") {
+    return DepthEncoding::UInt16Millimetres;
+  }
+  throw std::invalid_argument("Depth encoding は 32FC1 または 16UC1 が必要です");
+}
+}  // namespace
+
+class DepthFTGNode : public rclcpp::Node
+{
+public:
+  explicit DepthFTGNode(const rclcpp::NodeOptions & options)
+  : Node("depth_ftg", options), transforms_(get_clock()),
+    listener_(transforms_, tf2_ros::TransformListener::RequiredInterfaces(
+        get_node_base_interface(), get_node_logging_interface(),
+        get_node_parameters_interface(), get_node_topics_interface()), false)
+  {
+    rcl_interfaces::msg::ParameterDescriptor fixed;
+    fixed.read_only = true;
+    base_ = declare_parameter("base_frame", std::string("base_link"), fixed);
+    allow_far_clip_ = declare_parameter("allow_far_clip", false, fixed);
+    show_obstacles_ = declare_parameter("publish_obstacles", false, fixed);
+    const auto frequency = declare_parameter("planning_hz", 20., fixed);
+    if (!(std::isfinite(frequency) && frequency > 0. && frequency <= 1e9)) {
+      throw std::invalid_argument("planning_hz は有限の正数が必要です");
+    }
+    Settings settings;
+    settings.wheelbase = declare_parameter("wheelbase", settings.wheelbase, fixed);
+    settings.steering_limit = declare_parameter("steering_limit", settings.steering_limit, fixed);
+    settings.speed_limit = declare_parameter("speed_limit", settings.speed_limit, fixed);
+    settings.speed_tau = declare_parameter("speed_tau", settings.speed_tau, fixed);
+    settings.deceleration = declare_parameter("deceleration", settings.deceleration, fixed);
+    settings.vehicle_length = declare_parameter("vehicle_length", settings.vehicle_length, fixed);
+    settings.vehicle_width = declare_parameter("vehicle_width", settings.vehicle_width, fixed);
+    settings.rear_axle_to_rear =
+      declare_parameter("rear_axle_to_rear", settings.rear_axle_to_rear, fixed);
+    settings.body_height = declare_parameter("body_height", settings.body_height, fixed);
+    rear_axle_height_ = declare_parameter("rear_axle_height", .0325, fixed);
+    if (base_.empty() || !std::isfinite(rear_axle_height_) ||
+      rear_axle_height_ <= 0. || rear_axle_height_ >= settings.body_height)
+    {
+      throw std::invalid_argument("FTG の車体寸法・操舵・速度設定が不正です");
+    }
+    planner_.emplace(settings);
+
+    const auto sensor = rclcpp::SensorDataQoS().keep_last(1);
+    depth_sub_ = create_subscription<Image>(
+      "~/depth", sensor, [this](Image::ConstSharedPtr message) {depth_ = std::move(message);});
+    info_sub_ = create_subscription<CameraInfo>(
+      "~/camera_info", sensor,
+      [this](CameraInfo::ConstSharedPtr message) {calibration_ = std::move(message);});
+    odometry_sub_ = create_subscription<Odometry>(
+      "~/odometry", sensor, [this](Odometry::ConstSharedPtr message) {odometry_ = std::move(message);});
+    target_ = create_publisher<Twist>("~/target_twist", 1);
+    status_ = create_publisher<Status>("~/status", 1);
+    timer_ = rclcpp::create_timer(
+      get_clock(), std::chrono::duration<double>(1. / frequency),
+      [this]() {update();}, nullptr, get_node_base_interface().get(),
+      get_node_timers_interface().get());
+  }
+
+private:
+  void publish(const Stamp & stamp, const Plan & plan = {}, const std::vector<XYZ> & obstacles = {})
+  {
+    Twist message;
+    message.header.frame_id = base_;
+    message.header.stamp = stamp;
+    message.twist.linear.x = plan.speed;
+    message.twist.angular.z = plan.speed * std::tan(plan.steering) / planner_->settings().wheelbase;
+    target_->publish(message);
+    if (status_->get_subscription_count() + status_->get_intra_process_subscription_count() == 0) {
+      return;
+    }
+
+    std::ostringstream report;
+    report.imbue(std::locale::classic());
+    report << std::setprecision(std::numeric_limits<double>::max_digits10) <<
+      "{\"state\":\"" << plan.state << "\",\"stamp_ns\":" << stamp_ns(stamp) <<
+      ",\"steering_rad\":" << plan.steering << ",\"target_speed_mps\":" << plan.speed <<
+      ",\"obstacle_voxels\":" << obstacles.size();
+    if (plan.state != "waiting_input") {
+      report << ",\"clearance_m\":" << plan.clearance << ",\"gaps\":[";
+      const char * separator = "";
+      for (const auto & [low, high] : plan.gaps) {
+        report << separator << '[' << low << ',' << high << ']';
+        separator = ",";
+      }
+      report << ']';
+    }
+    if (plan.boundary_foreground_rejected) {
+      report << ",\"center_mode\":\"" << plan.center_mode << "\",\"boundary_foreground_rejected\":" <<
+        *plan.boundary_foreground_rejected;
+    }
+    if (plan.corridor_width) {
+      report << ",\"observed_corridor_width_m\":" << *plan.corridor_width;
+    }
+    if (plan.center_target) {
+      report << ",\"center_target_m\":[" << (*plan.center_target)[0] << ',' <<
+        (*plan.center_target)[1] << "],\"center_error_m\":" << *plan.center_error;
+    }
+    if (plan.wall_margin_deficit) {
+      report << ",\"wall_margin_deficit_m\":" << *plan.wall_margin_deficit;
+    }
+    if (show_obstacles_) {
+      report << ",\"obstacles\":[";
+      const char * separator = "";
+      for (const auto & [x, y, z] : obstacles) {
+        report << separator << '[' << x << ',' << y << ',' << z << ']';
+        separator = ",";
+      }
+      report << "],\"trajectory_m\":[";
+      separator = "";
+      if (plan.speed > 0.) {
+        for (const auto & pose : planner_->arc(plan.steering)) {
+          if (pose.distance > plan.clearance) {
+            break;
+          }
+          report << separator << '[' << pose.x << ',' << pose.y << ']';
+          separator = ",";
+        }
+      }
+      report << ']';
+    }
+    report << '}';
+    Status status;
+    status.data = std::move(report).str();
+    status_->publish(status);
+  }
+
+  void update()
+  {
+    const auto now = get_clock()->now();
+    if (!depth_ || !calibration_ || !odometry_ ||
+      depth_->header.frame_id.empty() || depth_->header.frame_id != calibration_->header.frame_id ||
+      depth_->width != calibration_->width || depth_->height != calibration_->height ||
+      odometry_->child_frame_id != base_ ||
+      !fresh(depth_->header.stamp, now.nanoseconds()) || !fresh(odometry_->header.stamp, now.nanoseconds()))
+    {
+      last_planned_.reset();
+      steering_ = 0.;
+      publish(now);
+      return;
+    }
+    const auto speed = odometry_->twist.twist.linear.x;
+    const auto yaw_rate = odometry_->twist.twist.angular.z;
+    if (!std::isfinite(speed) || !std::isfinite(yaw_rate) || speed < -.01) {
+      last_planned_.reset();
+      publish(now);
+      return;
+    }
+    if (depth_ == last_planned_) {
+      return;
+    }
+
+    try {
+      const DepthView image(depth_->width, depth_->height, depth_->step,
+        depth_encoding(depth_->encoding), depth_->is_bigendian, depth_->data);
+      const auto time = rclcpp::Time(depth_->header.stamp, now.get_clock_type());
+      const auto pose = transforms_.lookupTransform(base_, depth_->header.frame_id, time).transform;
+      const auto & rotation = pose.rotation;
+      const auto & translation = pose.translation;
+      const auto & p = calibration_->p;
+      const CameraModel model{depth_->width, depth_->height, p[0], p[5], p[2], p[6],
+        {translation.x, translation.y, translation.z + rear_axle_height_},
+        optical_axes({rotation.x, rotation.y, rotation.z, rotation.w})};
+      if (!camera_model_ || model != *camera_model_) {
+        camera_ = DepthProjection(model, planner_->settings().body_height, allow_far_clip_);
+        camera_model_ = model;
+      }
+      if (speed > .05) {
+        const auto & settings = planner_->settings();
+        steering_ = std::clamp(std::atan(settings.wheelbase * yaw_rate / speed),
+          -settings.steering_limit, settings.steering_limit);
+      }
+      const auto obstacles = camera_->obstacles(image);
+      const auto & origin = camera_->origin();
+      const auto plan = planner_->plan(
+        obstacles, [&](double x, double y, double z) {return camera_->visible(image, x, y, z);},
+        std::max(speed, 0.), steering_, corridor_width_.get(time.nanoseconds()), XY{origin[0], origin[1]});
+      steering_ = plan.steering;
+      if (plan.corridor_width) {
+        corridor_width_.observe(time.nanoseconds(), *plan.corridor_width);
+      }
+      last_planned_ = depth_;
+      publish(depth_->header.stamp, plan, obstacles);
+    } catch (const tf2::TransformException & error) {
+      RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 5000, "%s", error.what());
+      publish(now);
+    } catch (const std::invalid_argument & error) {
+      RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 5000, "%s", error.what());
+      publish(now);
+    }
+  }
+
+  tf2_ros::Buffer transforms_;
+  tf2_ros::TransformListener listener_;
+  std::string base_;
+  double rear_axle_height_;
+  bool allow_far_clip_, show_obstacles_;
+  double steering_ = 0.;
+  std::optional<GapPlanner> planner_;
+  RecentCorridorWidth corridor_width_;
+  std::optional<CameraModel> camera_model_;
+  std::optional<DepthProjection> camera_;
+  Image::ConstSharedPtr depth_, last_planned_;
+  CameraInfo::ConstSharedPtr calibration_;
+  Odometry::ConstSharedPtr odometry_;
+  rclcpp::Subscription<Image>::SharedPtr depth_sub_;
+  rclcpp::Subscription<CameraInfo>::SharedPtr info_sub_;
+  rclcpp::Subscription<Odometry>::SharedPtr odometry_sub_;
+  rclcpp::Publisher<Twist>::SharedPtr target_;
+  rclcpp::Publisher<Status>::SharedPtr status_;
+  rclcpp::TimerBase::SharedPtr timer_;
+};
+}  // namespace atd_ftg
+
+RCLCPP_COMPONENTS_REGISTER_NODE(atd_ftg::DepthFTGNode)

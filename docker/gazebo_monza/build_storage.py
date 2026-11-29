@@ -72,8 +72,9 @@ def measure_build(context, image, output):
     for fs in filesystems:
         fs["free_before_bytes"] = fs["min_observed_free_bytes"] = free_bytes(fs["mount"])
     started = time.monotonic()
+    ftg_source = context.resolve().parents[1] / "ros2_ws/src/atd_ftg"
     command = ["docker", "buildx", "build", "--builder", "default", "--load",
-               "--progress", "plain", "--tag", image, str(context)]
+               "--build-context", f"atd_ftg={ftg_source}", "--progress", "plain", "--tag", image, str(context)]
     try:
         with subprocess.Popen(command) as build:
             try:

@@ -1,8 +1,6 @@
 import json
 from types import SimpleNamespace as NS
 
-import pytest
-
 from atd_control.drive_tuning import DEFAULT_DRIVE_TUNING
 from atd_control.tuned_output import TunedOutput
 
@@ -55,26 +53,3 @@ def test_revision_requires_verified_writer_and_fresh_matching_plan():
     output.publish(status(203, 'centerline'))
     assert [m.tuning_stamp_ns for m in published] == [100, 100, 202]
     assert applied[-1].line == 'centerline'
-
-
-def test_speed_and_steering_apply_one_revision_and_forget_previous_pid():
-    pytest.importorskip('rclpy')
-    from atd_control.monitor import ControlMonitor
-    from atd_control.speed import FeedforwardTable, SpeedController
-    from atd_control.speed_monitor import SpeedMonitor
-
-    old = DEFAULT_DRIVE_TUNING
-    changed = old.from_dict(dict(old.values(), speed_kp=2., max_speed_mps=.4, min_lookahead_m=.22))
-    table = FeedforwardTable('run', 'f'*64, (.2, 1.), (1100., 1300.), 1)
-    pid = SpeedController(table, old.pid, max_target_speed_mps=.5)
-    for ns in (100_000_000, 200_000_000):
-        pid.update(ns, .3, .23)
-    assert pid.last['i_raw'] > 0
-    speed = NS(tables=NS(table=table), plan=object(), controller=pid)
-    steering = NS(source=object())
-    SpeedMonitor.apply_tuning(speed, changed)
-    ControlMonitor.apply_tuning(steering, changed)
-    assert steering.config == changed.lookahead and steering.source is None
-    assert speed.plan is None and speed.controller.stamp_ns is None and speed.config == changed.pid
-    fresh = speed.controller.update(300_000_000, .5, .25)
-    assert fresh['target_speed_mps'] == .4 and fresh['i_raw'] == fresh['d_raw'] == 0.

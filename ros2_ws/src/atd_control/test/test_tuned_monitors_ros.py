@@ -7,33 +7,29 @@ import pytest
 
 rclpy = pytest.importorskip('rclpy')
 from atd_control.drive_tuning import DEFAULT_DRIVE_TUNING
-from atd_control.monitor import ControlMonitor
-from atd_control.speed_monitor import SpeedMonitor
 from atd_interfaces.msg import PlanningStatus, TunedControlStatus, TunedSpeedControlStatus
 from geometry_msgs.msg import Point
 from rclpy.context import Context
 from rclpy.executors import SingleThreadedExecutor
 from rclpy.node import Node
-from rclpy.parameter import Parameter
 from rclpy.qos import DurabilityPolicy, QoSProfile
 from std_msgs.msg import String
 
 
-def test_tuned_outputs_share_a_revision_and_stop_on_invalid_plan(tmp_path):
+def test_tuned_outputs_share_a_revision_and_stop_on_invalid_plan(tmp_path, control_monitor, speed_monitor):
     ctx = Context()
-    rclpy.init(context=ctx, domain_id=101 + os.getpid() % 40)
+    domain = 101 + os.getpid() % 40
+    rclpy.init(context=ctx, domain_id=domain)
     executor = SingleThreadedExecutor(context=ctx)
     owner = Node('atd_auto_drive', context=ctx)
-    limits = [Parameter('drive_tuning', value=True), Parameter('max_target_speed_mps', value=.5)]
     table = tmp_path / 'table.json'
     table.write_text(json.dumps(dict(schema='atd.throttle_feedforward.v1', input_unit='m/s', output_unit='sbus_raw_ch2',
         usable=True, direction='increasing', interpolation='linear', extrapolation='none', run_id='test',
         proposal_sha256='a'*64, speed_min_mps=.2, speed_max_mps=1.,
         points=[dict(speed_mps=.2, throttle_raw=1100), dict(speed_mps=1., throttle_raw=1200)])))
-    steering = ControlMonitor(context=ctx, parameter_overrides=limits + [Parameter('profile', value=str(tmp_path/'layout.yaml'))])
-    speed = SpeedMonitor(context=ctx, parameter_overrides=limits + [Parameter('feedforward_path', value=str(table))])
-    for node in (owner, steering, speed):
-        executor.add_node(node)
+    control_monitor(domain, profile=str(tmp_path / 'layout.yaml'), drive_tuning='true', max_target_speed_mps='.5')
+    speed_monitor(domain, feedforward_path=json.dumps(str(table)), drive_tuning='true', max_target_speed_mps='.5')
+    executor.add_node(owner)
 
     def wait(condition):
         deadline = time.monotonic() + 5.
@@ -50,7 +46,7 @@ def test_tuned_outputs_share_a_revision_and_stop_on_invalid_plan(tmp_path):
         owner.create_subscription(TunedControlStatus, '/control/tuned_steering', lateral.append, 10)
         owner.create_subscription(TunedSpeedControlStatus, '/control/tuned_speed', longitudinal.append, 10)
         wait(lambda: plans.get_subscription_count() == 2 and config.get_subscription_count() == 2
-             and steering.tuned.publisher.get_subscription_count() and speed.tuned.publisher.get_subscription_count())
+             and owner.count_publishers('/control/tuned_steering') and owner.count_publishers('/control/tuned_speed'))
         plan = PlanningStatus(**identity, session_id='track', line='raceline', valid=True, validity_s=.5,
                               target_speed_mps=.8, estimated_speed_mps=.25, trajectory=[Point(), Point(x=2.)])
         plan.header.frame_id, plan.pose.orientation.w = 'map', 1.
@@ -59,14 +55,21 @@ def test_tuned_outputs_share_a_revision_and_stop_on_invalid_plan(tmp_path):
             cut = owner.get_clock().now().nanoseconds
             config.publish(String(data=json.dumps(DEFAULT_DRIVE_TUNING.values() | identity | dict(
                 stamp_ns=cut, line=line, max_speed_mps=cap, min_lookahead_m=ahead, lookahead_time_s=0.))))
-            wait(lambda: steering.tuned.stamp_ns == speed.tuned.stamp_ns == cut)
             return cut
 
         def observe(line):
             plan.line = line
-            plan.header.stamp = owner.get_clock().now().to_msg()
-            plans.publish(plan)
-            wait(lambda: all(rows and rows[-1].status.header == plan.header for rows in (lateral, longitudinal)))
+            # The C++ process can receive the durable revision after the first plan.
+            end = time.monotonic() + 5.
+            while True:
+                plan.header.stamp = owner.get_clock().now().to_msg()
+                plans.publish(plan)
+                attempt = time.monotonic() + .1
+                while time.monotonic() < attempt:
+                    executor.spin_once(timeout_sec=.01)
+                    if all(rows and rows[-1].status.header == plan.header for rows in (lateral, longitudinal)):
+                        return
+                assert time.monotonic() < end
 
         first = select('raceline', .5, .4)
         observe('raceline')
@@ -85,6 +88,5 @@ def test_tuned_outputs_share_a_revision_and_stop_on_invalid_plan(tmp_path):
         assert not lateral[-1].status.valid and not longitudinal[-1].status.valid
     finally:
         executor.shutdown()
-        for node in (speed, steering, owner):
-            node.destroy_node()
+        owner.destroy_node()
         rclpy.shutdown(context=ctx)

@@ -137,7 +137,7 @@ ros2 service call /atd_replay_player/resume rosbag2_interfaces/srv/Resume
 
 ## 地図を使わない 3D Follow the Gap
 
-Notebook ホストの `atd gazebo` メニューで「Depthで地図なしの閉ループ走行」を選ぶか、次を実行する。Gazebo 専用イメージの初回準備は `atd gazebo prepare`。
+Notebook ホストの `atd gazebo` メニューで「Depthで地図なしの閉ループ走行」を選ぶか、次を実行する。Gazebo 専用イメージの初回と `atd_ftg` のソース更新後は `atd gazebo prepare` を実行する。専用イメージに C++ ノードをビルド・インストールする。
 
 ```bash
 atd gazebo closed-loop --controller ftg-3d --course odaiba --laps 1

@@ -1,12 +1,10 @@
 import os
-from types import SimpleNamespace
 
 import pytest
 
 from atd_esc_trials.model import validate_steps
 from atd_esc_trials.runner import confirm_trial, execute, run_reserved, TrialCancelled
 from atd_esc_trials.store import TrialStore
-from atd_esc_trials.stop import StopEstimate
 
 
 def step(action, level=None, seconds=.08):
@@ -117,34 +115,6 @@ def test_stop_failure_never_reverses(fault):
     assert not any(reverse for _, _, reverse in board.writes)
     assert board.writes[-1] == (0., False, False)
     assert board.writes.count((-.2, True, False)) > 2
-
-
-def sample(tick, speed=.01, epoch=1, state='tracking'):
-    stamp = SimpleNamespace(sec=10 + tick // 10, nanosec=(tick % 10) * 100_000_000)
-    return SimpleNamespace(header=SimpleNamespace(stamp=stamp), session_id='s', map_id='m',
-                           epoch=epoch, speed_mps=speed, yaw_rate_rps=.01, state=state)
-
-
-def test_stop_estimate_requires_fresh_consecutive_tracking():
-    estimator = StopEstimate()
-    estimator.begin(10_000_000_000)
-    def push(tick, **fields):
-        return estimator.observe(sample(tick, **fields), 10_000_000_000 + tick * 100_000_000, tick / 10)
-    assert not push(0)
-    assert not push(1)
-    assert not push(2, state='lost')
-    assert not push(3)
-    assert not push(4, speed=1.0)
-    assert not push(5)
-    assert not push(6, epoch=2)
-    assert not push(7, epoch=2)
-    assert not push(7, epoch=2)  # 同じ速度・stamp の再掲
-    for tick in (12, 13, 14, 15, 16):
-        assert not push(tick, epoch=2)
-    assert '停止を推定' in push(17, epoch=2)
-    assert not estimator.observe(sample(17), 20_000_000_000, 10)  # 古い停止位置
-    estimator.begin(20_000_000_000)
-    assert not estimator.observe(sample(99), 20_000_000_000, 10)  # wait 開始前
 
 
 def test_no_report_for_short_command_fails_before_next_step(tmp_path):

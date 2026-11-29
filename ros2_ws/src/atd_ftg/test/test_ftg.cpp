@@ -1,0 +1,213 @@
+#include "atd_ftg/planner.hpp"
+
+#include <algorithm>
+#include <bit>
+#include <cmath>
+#include <cstdlib>
+#include <cstring>
+#include <iostream>
+#include <limits>
+#include <numbers>
+#include <stdexcept>
+
+using namespace atd_ftg;
+
+namespace
+{
+constexpr double INF = std::numeric_limits<double>::infinity();
+constexpr auto ALWAYS_VISIBLE = [](double, double, double) {return true;};
+
+void check(bool passed, const char * description)
+{
+  if (!passed) {
+    std::cerr << description << '\n';
+    std::exit(1);
+  }
+}
+
+double radians(double degrees)
+{
+  return degrees * std::numbers::pi / 180.;
+}
+
+CameraModel model(double hfov)
+{
+  CameraModel camera{424, 240, 0., 0., 211.5, 119.5, {.18, 0., .12},
+    optical_axes({-.5, .5, -.5, .5})};
+  camera.fx = camera.fy = camera.width / (2 * std::tan(hfov / 2));
+  return camera;
+}
+
+auto bytes(const std::vector<float> & image)
+{
+  return std::span(reinterpret_cast<const uint8_t *>(image.data()), image.size() * sizeof(float));
+}
+
+DepthView depth(const CameraModel & camera, const std::vector<float> & image)
+{
+  return DepthView(camera.width, camera.height, camera.width * 4, DepthEncoding::Float32Metres,
+           std::endian::native == std::endian::big, bytes(image));
+}
+
+void depth_encoding_and_unknown()
+{
+  const std::array<uint8_t, 12> padded{1, 244, 0, 0, 42, 42, 9, 196, 3, 232, 42, 42};
+  const DepthView mm(2, 2, 6, DepthEncoding::UInt16Millimetres, true, padded);
+  check(mm.at(0, 0) == .5 && mm.at(1, 0) == 0. && mm.at(0, 1) == 2.5 && mm.at(1, 1) == 1.,
+    "16UC1 must support big-endian rows with padding");
+  const std::array<uint8_t, 4> big_float{0x3f, 0x80, 0, 0};
+  check(DepthView(1, 1, 4, DepthEncoding::Float32Metres, true, big_float).at(0, 0) == 1.,
+    "32FC1 must support big-endian bytes");
+  try {
+    (void)DepthView(2, 2, 6, DepthEncoding::Float32Metres, true, padded);
+    check(false, "invalid step must be rejected");
+  } catch (const std::invalid_argument &) {
+  }
+  auto camera = model(radians(75));
+  const std::vector<float> image(camera.width * camera.height, INF);
+  const auto input = depth(camera, image);
+  const DepthProjection simulated(camera, BODY_HEIGHT_M, true);
+  const DepthProjection real(camera, BODY_HEIGHT_M, false);
+  check(simulated.visible(input, 1., 0., .08) && !real.visible(input, 1., 0., .08),
+    "infinite depth is free only if the source reports known far clipping");
+  const GapPlanner planner({});
+  check(planner.plan({}, [&](double x, double y, double z) {
+      return real.visible(input, x, y, z);
+    }, 0., 0.).speed == 0.,
+    "unknown image must not command movement");
+  check(camera.axes == Axes{{{0., -1., 0.}, {0., 0., -1.}, {1., 0., 0.}}},
+    "ROS optical TF must use right/down/forward convention");
+}
+
+void forward_depth_centres()
+{
+  const auto camera = model(radians(75));
+  const DepthProjection projection(camera, BODY_HEIGHT_M, true);
+  const GapPlanner planner({});
+  for (const auto offset : {-.3, 0., .3}) {
+    std::vector<float> image;
+    image.reserve(camera.width * camera.height);
+    for (uint32_t v = 0; v < camera.height; ++v) {
+      const auto vertical = (camera.cy - v) / camera.fy;
+      const auto floor = vertical < 0. ? -.12 / vertical : INF;
+      for (uint32_t u = 0; u < camera.width; ++u) {
+        const auto lateral = (camera.cx - u) / camera.fx;
+        const auto wall = lateral ? (std::copysign(.7, lateral) - offset) / lateral : INF;
+        const auto height = .12 + wall * vertical;
+        image.push_back(static_cast<float>(
+            std::isfinite(wall) && 0. <= height && height <= .10 ? std::min(wall, floor) : floor));
+      }
+    }
+    const auto input = depth(camera, image);
+    const auto result = planner.plan(projection.obstacles(input), [&](double x, double y, double z) {
+        return projection.visible(input, x, y, z);
+      }, .3, 0., std::nullopt, XY{.18, 0.});
+    check(result.speed > 0. && result.center_target &&
+      std::abs((*result.center_target)[1] + offset) < .04 &&
+      result.center_error && *result.center_error < .04 &&
+      (offset ? result.steering * offset < 0. : result.steering == 0.),
+      "valid two-wall image must steer toward centre with forward-only depth");
+  }
+}
+
+void corridor_fallback()
+{
+  const GapPlanner planner({});
+  for (const auto side : {-1, 1}) {
+    std::vector<XYZ> near, both;
+    for (int step = 24; step < 70; ++step) {
+      near.push_back({step * .025, side * .28, .075});
+      both.push_back({step * .025, -side * 1.12, .075});
+    }
+    both.insert(both.end(), near.begin(), near.end());
+    const auto observed = planner.plan(both, ALWAYS_VISIBLE, .2, 0.);
+    check(observed.corridor_width && std::abs(*observed.corridor_width - 1.4) < .01,
+      "two walls must give measured corridor width");
+    RecentCorridorWidth width;
+    width.observe(10, *observed.corridor_width);
+    const auto estimate = planner.plan(near, ALWAYS_VISIBLE, .2, 0., width.get(100));
+    check(estimate.steering * side < 0. && estimate.center_mode == "recent_width" &&
+      estimate.center_target && std::abs((*estimate.center_target)[1] + side * .42) < .03,
+      "one wall must reuse recent measured width");
+    const auto expired = width.get(11 + CORRIDOR_WIDTH_HOLD_NS);
+    check(!expired, "width expires");
+    const auto margin = planner.plan(near, ALWAYS_VISIBLE, .2, 0., expired);
+    check(margin.steering * side < 0. && margin.center_mode == "wall_margin" && !margin.center_target,
+      "expired width must retain only the one-wall margin");
+  }
+
+  std::vector<XYZ> walls;
+  for (int step = 24; step < 70; ++step) {
+    walls.push_back({step * .025, .4, .075});
+    walls.push_back({step * .025, -1., .075});
+  }
+  const auto nearer = planner.plan(
+    walls, [](double x, double, double) {return x < .98;}, .2, 0.);
+  check(nearer.center_mode == "both_walls" && nearer.center_target && (*nearer.center_target)[0] < .95,
+    "unreachable centre must be moved nearer");
+  const auto gap = planner.plan(walls, [](double x, double, double) {return x < .72;}, .2, 0.);
+  check(gap.speed > 0. && gap.center_mode == "gap_only",
+    "when all centre targets are unreachable the old gap remains available");
+}
+
+void foreground_and_clearance()
+{
+  const GapPlanner planner({});
+  std::vector<XYZ> obstacles;
+  for (int step = 42; step < 67; ++step) {
+    const auto x = step * .025;
+    obstacles.push_back({x, .48, .075});
+    obstacles.push_back({.63, .48 * (.63 - .18) / (x - .18), .075});
+    obstacles.push_back({x, -.62, .075});
+  }
+  check(planner.plan(obstacles, ALWAYS_VISIBLE, .2, 0.).corridor_width.has_value(),
+    "unfiltered points can have a false paired wall");
+  const auto filtered = planner.plan(obstacles, ALWAYS_VISIBLE, .2, 0., std::nullopt, XY{.18, 0.});
+  check(filtered.speed > 0. && filtered.boundary_foreground_rejected &&
+    *filtered.boundary_foreground_rejected >= 25 && !filtered.corridor_width,
+    "wall behind the near wall must not influence the corridor estimate");
+
+  const auto camera = model(radians(87));
+  const DepthProjection projection(camera, BODY_HEIGHT_M, true);
+  for (const auto height : {0., .045, .30}) {
+    std::vector<float> image(camera.width * camera.height, INF);
+    const auto slab_distance = height == .045 ? .17 : .5;
+    unsigned rows = 0;
+    for (uint32_t v = 0; v < camera.height; ++v) {
+      const auto z = camera.origin[2] + slab_distance * (camera.cy - v) / camera.fy;
+      if (z >= height && z < height + (height == 0. ? .008 : .028)) {
+        ++rows;
+        std::fill_n(image.begin() + v * camera.width, camera.width, static_cast<float>(slab_distance));
+      }
+    }
+    check(rows > 0, "slab must reach camera");
+    const auto input = depth(camera, image);
+    const auto points = projection.obstacles(input);
+    const auto result = planner.plan(points, [&](double x, double y, double z) {
+        return projection.visible(input, x, y, z);
+      }, 0., 0.);
+    check(height == .045 ? result.speed == 0. && !points.empty() : result.speed >= .49,
+      "floor and high crossbar must pass, low obstacle must stop");
+  }
+
+  std::vector<XYZ> partial_wall;
+  for (int i = -18; i < 3; ++i) {
+    partial_wall.push_back({.78, i * .025, .075});
+  }
+  const std::vector<float> image(camera.width * camera.height, INF);
+  const auto input = depth(camera, image);
+  const auto turn = planner.plan(partial_wall, [&](double x, double y, double z) {
+      return projection.visible(input, x, y, z);
+    }, .15, 0.);
+  check(turn.steering > 0. && turn.speed > 0. && turn.state == "tracking_gap",
+    "vehicle must turn away from an obstructed side");
+}
+}  // namespace
+
+int main()
+{
+  depth_encoding_and_unknown();
+  forward_depth_centres();
+  corridor_fallback();
+  foreground_and_clearance();
+}

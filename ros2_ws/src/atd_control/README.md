@@ -1,6 +1,6 @@
 # atd_control
 
-プロポで手動走行中の後輪軸姿勢と planner の前方軌道から、Pure Pursuit が選ぶ目標・曲率・等価前輪舵角を観測する。購読は `/planning/status`、配信は `/control/status`。Notebook の別 bag 検証でも同じ Python 関数を使う。走行指令の配信や Pico への書き込みは行わない。
+プロポで手動走行中の後輪軸姿勢と planner の前方軌道から、Pure Pursuit が選ぶ目標・曲率・等価前輪舵角を観測する。購読は `/planning/status`、配信は `/control/status`。ROS の `control_monitor` と `speed_monitor` は C++ で動作する。Notebook の別 bag 検証には同じ計算法の Python 実装を使う。走行指令の配信や Pico への書き込みは行わない。
 
 `bringup.sh autonomous` では、Jetson の `atd_auto_drive` が `/vehicle/drive_tuning` で地図・ライン・先読み・速度上限・PID の設定を制御器へ渡す。各制御器は採用時刻を付けて操舵を `/control/tuned_steering`、速度制御を `/control/tuned_speed` に配信する。Jetson は同じ設定と元観測に対応する両方の値を照合して Pico へ前進指令を送る。Web UI と rosbag は従来の観測 topic `/control/status`・`/control/speed_status` を使える。[低速前進の自動走行](../../../docs/bringup.md#低速前進の自動走行)
 

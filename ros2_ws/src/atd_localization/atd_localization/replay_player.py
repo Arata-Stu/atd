@@ -5,6 +5,16 @@ import shlex
 from time import monotonic
 
 
+def _spin_once(node, timeout):
+    # Replay tooling also imports these helpers with rclpy test and legacy callers.
+    spin = getattr(type(node), 'spin_once', None)
+    if spin is not None:
+        spin(node, timeout_sec=timeout)
+    else:
+        import rclpy
+        rclpy.spin_once(node, timeout_sec=timeout)
+
+
 class TypedBagInput:
     """型付き bag 配信元のプロセス内接続と再生完了を監視する。"""
 
@@ -37,7 +47,6 @@ class TypedBagInput:
         return self._measure(check_running, timeout, require_readers=False)
 
     def _measure(self, check_running, timeout, *, require_readers):
-        import rclpy
         from std_srvs.srv import Trigger
 
         deadline = monotonic() + timeout
@@ -49,7 +58,7 @@ class TypedBagInput:
             remaining = deadline - monotonic()
             if remaining <= 0:
                 raise TimeoutError(f'bag 配信元のプロセス内接続を確認できません: {detail}')
-            rclpy.spin_once(self.node, timeout_sec=min(.1, remaining))
+            _spin_once(self.node, min(.1, remaining))
 
         while not self._connections.service_is_ready():
             poll()
@@ -68,8 +77,7 @@ class TypedBagInput:
         self.node.destroy_client(self._connections)
 
     def spin(self, timeout):
-        import rclpy
-        rclpy.spin_once(self.node, timeout_sec=timeout)
+        _spin_once(self.node, timeout)
 
 
 def _name(name, namespace):
@@ -133,7 +141,6 @@ def _connection_issues(topic, publishers, subscribers, producer, consumer):
 
 def resume_when_connected(node, player_name, timeout_s, missing_endpoints, check_running, initialize=None):
     """必要な接続と初期化を検証したうえで、一時停止中の bag を再生する。"""
-    import rclpy
     from rosbag2_interfaces.srv import IsPaused, Resume
 
     player_name = '/' + player_name.strip('/')
@@ -156,7 +163,7 @@ def resume_when_connected(node, player_name, timeout_s, missing_endpoints, check
             node.get_logger().info(f'bag 再生の準備を待っています（{reason}）。'
                                    f'待機中に別端末の Notebook コンテナで確認できます。\n{command}')
             notified = True
-        rclpy.spin_once(node, timeout_sec=min(0.15, remaining))
+        _spin_once(node, min(0.15, remaining))
 
     def call(client, request, service, *, check_children=True):
         future = client.call_async(request)

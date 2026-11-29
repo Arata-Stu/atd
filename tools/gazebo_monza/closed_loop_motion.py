@@ -112,7 +112,7 @@ class ClosedLoopMotion:
         self.depth_source = None
         self.ftg_visualization = None
         if "depth" in scene:
-            from depth_ftg import COMMAND_AGE_NS, FTG_NAMESPACE, DepthPublisher, GapPlanner
+            from depth_ftg import COMMAND_AGE_NS, FTG_NAMESPACE, DepthPublisher
 
             self.depth_age_ns = COMMAND_AGE_NS
 
@@ -125,11 +125,8 @@ class ClosedLoopMotion:
                 from ftg_visualization import FTGVisualization
 
                 footprint = scene["course_evaluation"]["footprint"]
-                geometry = GapPlanner(WHEELBASE_M, STEERING_LIMIT, scene["depth"]["speed_limit_mps"],
-                                      SPEED_TAU_S, DECEL_MPS2, vehicle_length=footprint["vehicle_length"],
-                                      vehicle_width=footprint["vehicle_width"],
-                                      rear_axle_to_rear=footprint["rear_axle_to_rear"])
-                self.ftg_visualization = FTGVisualization(self.node, self.depth_source.projection, geometry)
+                self.ftg_visualization = FTGVisualization(
+                    self.node, self.depth_source.projection, footprint, scene["depth"]["body_height_m"])
         else:
             self.node.create_subscription(JointState, self.actuator_topic, self.on_command, 1)
             self.node.create_subscription(String, "/atd/gazebo/control_state", self.on_control_state,
@@ -193,13 +190,13 @@ class ClosedLoopMotion:
         if not isinstance(report, dict):
             return
         points = report.pop("obstacles", [])
+        trajectory = report.pop("trajectory_m", [])
         self.control_state = report
         if self.ftg_visualization is None:
             return
         for stamp, data in reversed(self.ftg_frames):
             if data is not None and stamp == report.get("stamp_ns") and "clearance_m" in report:
-                self.ftg_visualization.observe(stamp, data, points, report["steering_rad"],
-                                               report["target_speed_mps"], report)
+                self.ftg_visualization.observe(stamp, data, points, trajectory)
                 break
 
     def apply_command(self, stamp_ns, names, values):

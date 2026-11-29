@@ -1,9 +1,7 @@
-#include "atd_vehicle_description/layout.hpp"
-#include <yaml-cpp/yaml.h>
+#include "atd_vehicle_description/profile.hpp"
 #include <chrono>
 #include <filesystem>
 #include <memory>
-#include <set>
 #include <utility>
 #include <unistd.h>
 #include "geometry_msgs/msg/transform_stamped.hpp"
@@ -17,56 +15,6 @@ namespace atd_vehicle_description
 {
 namespace
 {
-void keys(const YAML::Node & node, const std::set<std::string> & wanted)
-{
-  if (!node.IsMap() || node.size() != wanted.size()) {throw std::invalid_argument("invalid layout keys");}
-  std::set<std::string> seen;
-  for (const auto & entry : node) {
-    const auto key = entry.first.as<std::string>();
-    if (!wanted.contains(key) || !seen.insert(key).second) {throw std::invalid_argument("unknown or duplicate key");}
-  }
-}
-std::optional<double> number(const YAML::Node & node)
-{
-  if (node.IsNull()) {return std::nullopt;}
-  if (!node.IsScalar() || node.Tag() == "!" || node.Tag() == "tag:yaml.org,2002:str") {
-    throw std::invalid_argument("expected numeric or null layout value");
-  }
-  return node.as<double>();
-}
-Layout parse(const YAML::Node & root)
-{
-  keys(root, {"version", "dimensions", "camera"});
-  const auto version = root["version"];
-  if (!version.IsScalar() || version.Scalar() != "1" ||
-    (version.Tag() != "?" && version.Tag() != "tag:yaml.org,2002:int")) {
-    throw std::invalid_argument("layout version must be integer 1");
-  }
-  keys(root["dimensions"], std::set<std::string>(dimensions.begin(), dimensions.end()));
-  Layout result;
-  for (size_t i = 0; i < dimensions.size(); ++i) {
-    const auto field = root["dimensions"][dimensions[i]];
-    keys(field, {"value_m", "source"});
-    result.size[i] = {number(field["value_m"]), field["source"].as<std::string>()};
-  }
-  const auto camera = root["camera"];
-  keys(camera, {"enabled", "translation_m", "rotation_rpy_rad", "source"});
-  if (!camera["enabled"].IsScalar() || camera["enabled"].Tag() == "!" ||
-    camera["enabled"].Tag() == "tag:yaml.org,2002:str" ||
-    (camera["enabled"].Scalar() != "true" && camera["enabled"].Scalar() != "false")) {
-    throw std::invalid_argument("camera.enabled must be a YAML bool");
-  }
-  result.camera_enabled = camera["enabled"].as<bool>();
-  keys(camera["translation_m"], {"x", "y", "z"});
-  keys(camera["rotation_rpy_rad"], {"roll", "pitch", "yaw"});
-  const std::array<const char *, 6> axes{"x", "y", "z", "roll", "pitch", "yaw"};
-  for (size_t i = 0; i < axes.size(); ++i) {
-    result.camera[i] = number(camera[i < 3 ? "translation_m" : "rotation_rpy_rad"][axes[i]]);
-  }
-  result.camera_source = camera["source"].as<std::string>();
-  result.validate();
-  return result;
-}
 YAML::Node yaml_profile(const Layout & value)
 {
   YAML::Node root;
@@ -103,8 +51,7 @@ public:
       }
     }
     try {
-      if (std::filesystem::file_size(path_) > 65536) {throw std::invalid_argument("layout exceeds 64 KiB");}
-      layout_ = parse(YAML::LoadFile(path_));
+      layout_ = load_profile(path_);
       valid_ = true;
     } catch (const std::exception & error) {error_ = error.what(); RCLCPP_WARN(get_logger(), "%s", error_.c_str());}
     status_ = create_publisher<std_msgs::msg::String>("vehicle/layout/status", rclcpp::QoS(1).reliable());

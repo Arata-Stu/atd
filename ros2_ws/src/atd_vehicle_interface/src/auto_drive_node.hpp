@@ -1,0 +1,438 @@
+#pragma once
+
+#include "auto_calibration.hpp"
+#include "auto_gate.hpp"
+#include "atd_control/pure_pursuit.hpp"
+#include "atd_planning/reference_document.hpp"
+#include "atd_planning/verify_assets.hpp"
+
+#include <array>
+#include <chrono>
+#include <memory>
+#include <optional>
+#include <string>
+#include <tuple>
+#include <type_traits>
+#include <vector>
+
+#include "atd_interfaces/msg/control_status.hpp"
+#include "atd_interfaces/msg/localization_status.hpp"
+#include "atd_interfaces/msg/speed_control_status.hpp"
+#include "atd_interfaces/msg/tuned_control_status.hpp"
+#include "atd_interfaces/msg/tuned_speed_control_status.hpp"
+#include "rclcpp/rclcpp.hpp"
+#include "std_msgs/msg/string.hpp"
+
+namespace atd_vehicle_interface
+{
+namespace detail
+{
+using namespace std::chrono_literals;
+using Loc = atd_interfaces::msg::LocalizationStatus;
+using Steer = atd_interfaces::msg::ControlStatus;
+using Speed = atd_interfaces::msg::SpeedControlStatus;
+using TunedSteer = atd_interfaces::msg::TunedControlStatus;
+using TunedSpeed = atd_interfaces::msg::TunedSpeedControlStatus;
+using String = std_msgs::msg::String;
+using Json = nlohmann::json;
+using Gid = std::array<uint8_t, RMW_GID_STORAGE_SIZE>;
+using Sources = std::array<Gid, 4>;
+
+struct Tuning
+{
+  std::string line;
+  double cap{};
+  atd_control::Lookahead lookahead;
+  std::array<double, 3> gains{40., 8., 1.};
+  bool operator==(const Tuning & other) const
+  {
+    return line == other.line && cap == other.cap && lookahead.minimum == other.lookahead.minimum &&
+      lookahead.time == other.lookahead.time && lookahead.maximum == other.lookahead.maximum && gains == other.gains;
+  }
+};
+
+template<typename Message>
+Input input(const Message & message)
+{
+  Input msg;
+  msg.frame = message.header.frame_id;
+  const auto & stamp = message.header.stamp;
+  msg.stamp = static_cast<int64_t>(stamp.sec) * 1000000000 + stamp.nanosec;
+  msg.stamp_valid = stamp.nanosec < 1000000000U;
+  msg.map = message.map_id;
+  msg.map_sha = message.map_sha256;
+  msg.hdmap_sha = message.hdmap_sha256;
+  msg.session = message.session_id;
+  msg.epoch = message.epoch;
+  msg.reason = message.reason;
+  if constexpr(std::is_same_v<Message, Loc>) {
+    msg.estimated = message.speed_mps;
+    msg.state = message.state;
+  } else {
+    msg.line = message.line;
+    msg.valid = message.valid;
+    msg.validity = message.validity_s;
+    if constexpr(std::is_same_v<Message, Steer>) {
+      msg.has_steering = message.has_steering;
+      msg.controller = message.controller;
+      msg.angle = message.steering_rad;
+    } else {
+      msg.has_speeds = message.has_speeds;
+      msg.estimated = message.estimated_speed_mps;
+      msg.target = message.target_speed_mps;
+      msg.ff = message.feedforward_raw;
+      msg.raw = message.calculated_raw;
+      msg.run = message.calibration_run_id;
+      msg.proposal = message.proposal_sha256;
+    }
+  }
+  return msg;
+}
+
+inline Json optional_int(const std::optional<int> & value)
+{
+  return value ? Json(*value) : Json(nullptr);
+}
+
+template<typename Board>
+Json telemetry(const AutoGate<AutoCalibration> & gate, const std::optional<Board> & board,
+  const std::string & session, const std::string & reason, int64_t wall, int64_t steady)
+{
+  Json pico, command, speed, stopped;
+  if (board && board->latest_report()) {
+    const auto & sample = *board->latest_report();
+    const auto & report = sample.report;
+    pico = {{"sequence", report.sequence}, {"selector", report.selector},
+      {"active_path", report.path}, {"rx_mode_us", report.rc_mode}, {"servo_us", report.servo},
+      {"esc_us", report.esc}, {"fault_bits", report.fault}, {"stamp_ns", sample.stamp}, {"serial", board->serial()}};
+  }
+  const auto braking = board && board->braking();
+  const char * state = braking ? "braking" : gate.active ? "driving" : !gate.fault.empty() ? "latched_stop" :
+    gate.requested ? "arming" : !pico.is_null() && pico.at("active_path") == 1 ? "propo" :
+    !pico.is_null() ? "standby" : "disconnected";
+  if (auto sample = board ? board->latest_command(wall, steady) : std::optional<BoardCommand>(); sample) {
+    command = {{"stamp_ns", sample->stamp}, {"sequence", sample->sequence}, {"kind", sample->kind},
+      {"steering", sample->steering}, {"throttle", sample->throttle},
+      {"servo_us", optional_int(sample->servo)}, {"esc_us", optional_int(sample->esc)}};
+  }
+  if (const auto pair = gate.speeds.latest(wall, steady)) {
+    speed = {{"stamp_ns", pair->stamp}, {"target_mps", pair->target}, {"estimated_mps", pair->estimated},
+      {"validity_s", pair->ttl * 1e-9}, {"tracking_session_id", pair->session}, {"epoch", pair->epoch}};
+  }
+  if (gate.last_stop) {stopped = {{"stamp_ns", gate.last_stop->stamp}, {"reason", gate.last_stop->reason}};}
+  return {{"state", state}, {"reason", reason}, {"active", gate.active}, {"braking", braking}, {"pico", pico},
+    {"map_id", gate.map_id}, {"line", gate.line}, {"max_speed_mps", gate.max_speed}, {"session_id", session},
+    {"stamp_ns", wall}, {"command", command}, {"speed", speed}, {"last_stop", stopped}};
+}
+}  // namespace detail
+
+template<typename Board>
+class AutoDrive : public rclcpp::Node
+{
+  using Tuning = detail::Tuning;
+  using String = detail::String;
+  using Gid = detail::Gid;
+  using Json = detail::Json;
+
+public:
+  explicit AutoDrive(const rclcpp::NodeOptions & options)
+  : Node("atd_auto_drive", options)
+  {
+    using namespace detail;
+    rcl_interfaces::msg::ParameterDescriptor fixed;
+    fixed.read_only = true;
+    port_ = declare_parameter<std::string>("port", "", fixed);
+    serial_ = declare_parameter<std::string>("serial", "", fixed);
+    const auto path = declare_parameter<std::string>(
+      "auto_calibration_path", "/data/results/runs/vehicle/auto_drive.yaml", fixed);
+    const auto feedforward = declare_parameter<std::string>(
+      "feedforward_path", "/data/results/runs/vehicle/throttle_feedforward.json", fixed);
+    calibration_ = AutoCalibration::load(path, feedforward);
+    tuning_enabled_ = declare_parameter("drive_tuning", false, fixed);
+    map_id_ = declare_parameter<std::string>("map_id", "", fixed);
+    rcl_interfaces::msg::ParameterDescriptor tune;
+    tune.read_only = !tuning_enabled_;
+    initial_line_ = declare_parameter<std::string>("line", "raceline", tune);
+    if (tuning_enabled_) {
+      const auto & overrides = get_node_parameters_interface()->get_parameter_overrides();
+      const auto cap = overrides.find("max_speed_mps");
+      rcl_interfaces::msg::FloatingPointRange limits;
+      limits.from_value = calibration_->table.speeds.front();
+      limits.to_value = cap == overrides.end() ? .5 : cap->second.get<double>();
+      if (limits.from_value <= limits.to_value) {tune.floating_point_range.push_back(limits);}
+    }
+    ceiling_ = declare_parameter("max_speed_mps", .5, tune);
+    gate_.emplace(map_id_, initial_line_, ceiling_, *calibration_);
+    if (tuning_enabled_) {
+      configure_tuning(declare_parameter<std::string>("results_root", "/data/results", fixed));
+    }
+    session_ = session_id();
+    publisher_ = create_publisher<String>("/vehicle/auto_drive/status", 10);
+    loc_ = subscribe<Loc>(localization, "/localization/status");
+    if (tuning_enabled_) {
+      tuned_steer_ = subscribe<TunedSteer>(steering, "/control/tuned_steering");
+      tuned_speed_ = subscribe<TunedSpeed>(speed, "/control/tuned_speed");
+    } else {
+      steer_ = subscribe<Steer>(steering, "/control/status");
+      speed_ = subscribe<Speed>(speed, "/control/speed_status");
+    }
+    timer_ = create_wall_timer(20ms, [this]() {tick();});
+  }
+
+private:
+  template<typename Message>
+  typename rclcpp::Subscription<Message>::SharedPtr subscribe(Kind kind, const char * topic)
+  {
+    rclcpp::SubscriptionOptions verified_input;
+    verified_input.use_intra_process_comm = rclcpp::IntraProcessSetting::Disable;
+    return create_subscription<Message>(topic, 10,
+      [this, kind](typename Message::ConstSharedPtr message, const rclcpp::MessageInfo & info) {
+        receive(kind, *message, info);
+      }, verified_input);
+  }
+
+  void configure_tuning(const std::string & root)
+  {
+    tuning_.line = initial_line_;
+    tuning_.cap = ceiling_;
+    tuning_.lookahead.minimum = declare_parameter("min_lookahead_m", .35);
+    tuning_.lookahead.time = declare_parameter("lookahead_time_s", .4);
+    tuning_.lookahead.maximum = declare_parameter("max_lookahead_m", 1.5);
+    tuning_.gains = {declare_parameter("speed_kp", 40.), declare_parameter("speed_ki", 8.),
+      declare_parameter("speed_kd", 1.)};
+    horizon_ = std::max(atd_planning::kDefaultHorizonM, tuning_.lookahead.maximum);
+    auto assets = atd_planning::verify_assets(root, map_id_);
+    identity_[0] = assets.at("identity").at("map_id").get<std::string>();
+    identity_[1] = assets.at("identity").at("map_sha256").get<std::string>();
+    identity_[2] = assets.at("identity").at("hdmap_sha256").get<std::string>();
+    for (const auto line : atd_planning::lines) {
+      try {
+        const auto ref = atd_planning::reference_line(assets.at("doc"), std::string(line));
+        if (ref.minimum_speed() >= calibration_->table.speeds.front()) {available_.emplace_back(line);}
+      } catch (const std::exception &) {
+        // Alternate lines may be absent.
+      }
+    }
+    validate_tuning(tuning_);
+    rcl_interfaces::msg::ParameterDescriptor fixed;
+    fixed.read_only = true;
+    declare_parameter("available_lines", available_, fixed, true);
+    declare_parameter("launch_speed_cap_mps", ceiling_, fixed, true);
+    tuning_pub_ = create_publisher<String>("/vehicle/drive_tuning", rclcpp::QoS(1).reliable().transient_local());
+    publish_tuning(tuning_);
+    validation_ = add_on_set_parameters_callback([this](const std::vector<rclcpp::Parameter> & args) {
+        rcl_interfaces::msg::SetParametersResult result;
+        result.successful = true;
+        try {
+          validate_tuning(candidate(args));
+        } catch (const std::exception & error) {
+          result.successful = false;
+          result.reason = error.what();
+        }
+        return result;
+      });
+    apply_ = add_post_set_parameters_callback([this](const std::vector<rclcpp::Parameter> & args) {
+        auto values = candidate(args);
+        if (!(values == tuning_)) {publish_tuning(values);}
+      });
+  }
+
+  void validate_tuning(const Tuning & cfg) const
+  {
+    cfg.lookahead.validate();
+    if (std::find(available_.begin(), available_.end(), cfg.line) == available_.end()) {
+      throw std::invalid_argument("選択した地図に前進校正域で走行できるラインがありません");
+    }
+    if (!(0. < cfg.cap && cfg.cap <= ceiling_)) {
+      throw std::invalid_argument("起動時の実車速度上限を超えています");
+    }
+    if (!calibration_->table.interpolate(cfg.cap)) {
+      throw std::invalid_argument("速度上限を前進 FF 表の校正速度域に設定してください");
+    }
+    if (cfg.lookahead.maximum > horizon_) {
+      throw std::invalid_argument("最大先読み距離が前方軌道長を超えています");
+    }
+    if (!std::all_of(cfg.gains.begin(), cfg.gains.end(), [](double gain) {
+        return std::isfinite(gain) && gain >= 0.;
+      }))
+    {
+      throw std::invalid_argument("速度 PID ゲインには 0 以上の有限値が必要です");
+    }
+  }
+
+  Tuning candidate(const std::vector<rclcpp::Parameter> & parameters) const
+  {
+    auto values = tuning_;
+    for (const auto & arg : parameters) {
+      const auto & name = arg.get_name();
+      if (name == "line") {values.line = arg.as_string();}
+      else if (name == "max_speed_mps") {values.cap = arg.as_double();}
+      else if (name == "min_lookahead_m") {values.lookahead.minimum = arg.as_double();}
+      else if (name == "lookahead_time_s") {values.lookahead.time = arg.as_double();}
+      else if (name == "max_lookahead_m") {values.lookahead.maximum = arg.as_double();}
+      else if (name == "speed_kp") {values.gains[0] = arg.as_double();}
+      else if (name == "speed_ki") {values.gains[1] = arg.as_double();}
+      else if (name == "speed_kd") {values.gains[2] = arg.as_double();}
+    }
+    return values;
+  }
+
+  void publish_tuning(const Tuning & value)
+  {
+    tuning_stamp_ = std::max(tuning_stamp_ + 1, wall_ns());
+    gate_->retune(value.line, value.cap, tuning_stamp_);
+    tuning_ = value;
+    Json doc = {{"map_id", identity_[0]}, {"map_sha256", identity_[1]}, {"hdmap_sha256", identity_[2]},
+      {"stamp_ns", tuning_stamp_}, {"line", value.line}, {"max_speed_mps", value.cap},
+      {"min_lookahead_m", value.lookahead.minimum}, {"lookahead_time_s", value.lookahead.time},
+      {"max_lookahead_m", value.lookahead.maximum}, {"speed_kp", value.gains[0]},
+      {"speed_ki", value.gains[1]}, {"speed_kd", value.gains[2]}};
+    auto msg = std::make_unique<String>();
+    msg->data = doc.dump();
+    RCLCPP_INFO(get_logger(), "走行設定を適用 %s", msg->data.c_str());
+    tuning_pub_->publish(std::move(msg));
+  }
+
+  std::optional<detail::Sources> graph(int64_t steady)
+  {
+    const std::array<std::pair<const char *, const char *>, 4> expected{{
+      {"/localization/status", "atd_localization_monitor"},
+      {tuning_enabled_ ? "/control/tuned_steering" : "/control/status", "atd_control"},
+      {tuning_enabled_ ? "/control/tuned_speed" : "/control/speed_status", "atd_speed_control"},
+      {"/planning/status", "atd_planning"}}};
+    for (const auto & [topic, node] : expected) {
+      if (count_publishers(topic) != 1) {
+        next_graph_ = 0;
+        return std::nullopt;
+      }
+    }
+    if (steady < next_graph_) {return sources_;}
+    detail::Sources result{};
+    for (size_t i = 0; i < expected.size(); ++i) {
+      const auto & [topic, name] = expected[i];
+      const auto writers = get_publishers_info_by_topic(topic);
+      if (writers.size() != 1 || writers[0].node_name() != name || writers[0].node_namespace() != "/") {
+        return std::nullopt;
+      }
+      result[i] = writers[0].endpoint_gid();
+      if (std::none_of(result[i].begin(), result[i].end(), [](auto byte) {return byte != 0;})) {
+        return std::nullopt;
+      }
+    }
+    next_graph_ = steady + 100000000;
+    return result;
+  }
+
+  template<typename Message>
+  void receive(Kind kind, const Message & message, const rclcpp::MessageInfo & info)
+  {
+    using namespace detail;
+    const auto & gid = info.get_rmw_message_info().publisher_gid;
+    if (!sources_ || !std::equal((*sources_)[kind].begin(), (*sources_)[kind].end(), gid.data)) {
+      gate_->invalidate("制御または自己位置の配信元を確認できません");
+      gate_->speeds.clear(wall_ns());
+      return;
+    }
+    Input value;
+    if constexpr(std::is_same_v<Message, TunedSteer> || std::is_same_v<Message, TunedSpeed>) {
+      if (message.tuning_stamp_ns != tuning_stamp_) {return;}
+      value = input(message.status);
+    } else {
+      value = input(message);
+    }
+    if (tuning_enabled_ && (value.map != identity_[0] || value.map_sha != identity_[1] ||
+        value.hdmap_sha != identity_[2]))
+    {
+      gate_->invalidate("ROS 観測の地図と起動時の地図が一致しません");
+      return;
+    }
+    if (gate_->receive(kind, std::move(value), wall_ns(), steady_ns()) && gate_->host_since) {
+      tick();
+      timer_->reset();
+    }
+  }
+
+  void close()
+  {
+    if (board_) {board_->close(); board_.reset();}
+    auto last_stop = gate_->last_stop;
+    gate_.emplace(map_id_, initial_line_, ceiling_, *calibration_);
+    if (tuning_enabled_) {gate_->retune(tuning_.line, tuning_.cap, tuning_stamp_);}
+    gate_->last_stop = std::move(last_stop);
+    sources_.reset();
+    next_graph_ = 0;
+  }
+
+  std::string update(int64_t wall, int64_t steady)
+  {
+    if (get_parameter("use_sim_time").as_bool() || wall < last_wall_) {
+      close();
+      return "シミュレーション時刻または時刻逆行のため停止しました";
+    }
+    if (!board_) {
+      if (steady < next_open_) {return std::get<0>(reported_);}
+      board_.emplace(calibration_->brake_level, calibration_->brake_hold_s);
+      board_->open(port_, serial_);
+    }
+    const auto sample = board_->poll();
+    auto verified = graph(steady);
+    if (verified != sources_ || !verified) {
+      gate_->invalidate("Jetson の自己位置・planner・controller の配信元を確認できません");
+      gate_->speeds.clear(wall);
+      sources_ = std::move(verified);
+    }
+    return gate_->step(*board_, sample, wall_ns(), steady_ns());
+  }
+
+  void tick()
+  {
+    const auto wall = wall_ns(), steady = steady_ns();
+    std::string reason;
+    try {
+      reason = update(wall, steady);
+    } catch (const std::exception & error) {
+      close();
+      next_open_ = steady + 1000000000;
+      reason = std::string("Pico CDC0 再接続待ち（") + error.what() + "）";
+    }
+    last_wall_ = wall;
+    auto payload = detail::telemetry(*gate_, board_, session_, reason, wall_ns(), steady_ns());
+    auto current = std::make_tuple(reason, gate_->active, board_ && board_->braking());
+    auto fields = Json::array({payload.at("pico"), payload.at("command"), payload.at("speed"), payload.at("last_stop")});
+    if (current != reported_) {
+      RCLCPP_INFO(get_logger(), "%s", reason.c_str());
+    } else if (fields == last_telemetry_ && steady < next_heartbeat_) {
+      return;
+    }
+    reported_ = std::move(current);
+    last_telemetry_ = std::move(fields);
+    next_heartbeat_ = steady + 250000000;
+    auto status = std::make_unique<String>();
+    status->data = payload.dump();
+    publisher_->publish(std::move(status));
+  }
+
+  std::optional<AutoCalibration> calibration_;
+  std::optional<AutoGate<AutoCalibration>> gate_;
+  std::optional<Board> board_;
+  std::optional<detail::Sources> sources_;
+  std::string port_, serial_, session_, map_id_, initial_line_;
+  double ceiling_{}, horizon_{};
+  bool tuning_enabled_{};
+  Tuning tuning_;
+  std::array<std::string, 3> identity_;
+  std::vector<std::string> available_;
+  int64_t tuning_stamp_{}, next_graph_{}, next_open_{}, last_wall_{}, next_heartbeat_{};
+  std::tuple<std::string, bool, bool> reported_;
+  Json last_telemetry_;
+  rclcpp::Publisher<String>::SharedPtr publisher_, tuning_pub_;
+  rclcpp::Subscription<detail::Loc>::SharedPtr loc_;
+  rclcpp::Subscription<detail::Steer>::SharedPtr steer_;
+  rclcpp::Subscription<detail::Speed>::SharedPtr speed_;
+  rclcpp::Subscription<detail::TunedSteer>::SharedPtr tuned_steer_;
+  rclcpp::Subscription<detail::TunedSpeed>::SharedPtr tuned_speed_;
+  rclcpp::TimerBase::SharedPtr timer_;
+  rclcpp::node_interfaces::OnSetParametersCallbackHandle::SharedPtr validation_;
+  rclcpp::node_interfaces::PostSetParametersCallbackHandle::SharedPtr apply_;
+};
+}  // namespace atd_vehicle_interface

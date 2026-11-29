@@ -144,15 +144,12 @@ def check_rviz(rviz):
 
 
 def run_ros(args, meta, bag, topics, duration, report, output, *, trace=None, rviz=None):
-    import rclpy
     from atd_interfaces.msg import LocalizationStatus
-    from rclpy.signals import SignalHandlerOptions
+    from .observation_node import ObservationNode
 
     os.environ.update(ROS_DOMAIN_ID=str(args.domain), ROS_STATIC_PEERS='')
     with ExitStack() as stack:
-        rclpy.init(signal_handler_options=SignalHandlerOptions.NO)
-        stack.callback(rclpy.try_shutdown)
-        node = rclpy.create_node('atd_localization_replay_report')
+        node = ObservationNode('atd_localization_replay_report')
         stack.callback(node.destroy_node)
         view = None
         if rviz is not None:
@@ -196,7 +193,7 @@ def run_ros(args, meta, bag, topics, duration, report, output, *, trace=None, rv
                 lambda msg: cu_frames.add(stamp_ns(msg.header.stamp)), qos_profile_sensor_data)
         start = time.monotonic()
         while time.monotonic() - start < 1.:
-            rclpy.spin_once(node, timeout_sec=.1)
+            node.spin_once(timeout_sec=.1)
         feedback = [STATUS]
         if any(node.count_publishers(t) for t in [*topics, *feedback, '/tf', '/clock']):
             raise ValueError('検証 domain に既存の sensor/TF/clock/localization publisher があります')
@@ -209,7 +206,7 @@ def run_ros(args, meta, bag, topics, duration, report, output, *, trace=None, rv
         stack.callback(stop, launch)
         deadline = time.monotonic() + args.ready_timeout
         while time.monotonic() < deadline:
-            rclpy.spin_once(node, timeout_sec=.1)
+            node.spin_once(timeout_sec=.1)
             check_rviz(rviz)
             if launch.poll() is not None:
                 raise ValueError('自己位置推定 launch の起動に失敗しました')
@@ -246,7 +243,7 @@ def run_ros(args, meta, bag, topics, duration, report, output, *, trace=None, rv
         checked.remove(meta['workflow']['tf_static'])
         while not sensor.finished:
             check_launch()
-            rclpy.spin_once(node, timeout_sec=.05)
+            node.spin_once(timeout_sec=.05)
             if time.monotonic() > deadline:
                 raise ValueError('bag の再生がタイムアウトしました')
             if time.monotonic() >= next_check:
@@ -269,7 +266,7 @@ def run_ros(args, meta, bag, topics, duration, report, output, *, trace=None, rv
 
         while time.monotonic() < deadline and still_draining():
             check_launch()
-            rclpy.spin_once(node, timeout_sec=.05)
+            node.spin_once(timeout_sec=.05)
         if publisher_signature(node, feedback) != identity or launch.poll() is not None:
             raise ValueError('検証完了前に自己位置推定が終了・再起動しました')
         if not report.session_id:

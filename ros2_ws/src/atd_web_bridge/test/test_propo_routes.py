@@ -14,8 +14,8 @@ from atd_web_bridge.core import Cache, PropoProfileStore
 
 def load_bridge_module():
     definitions = {
-        'rclpy': {}, 'rclpy.node': {'Node': object}, 'rclpy.parameter': {'Parameter': object},
-        'rclpy.parameter_client': {'AsyncParameterClient': object},
+        'rclpy': {}, 'rclpy.parameter': {'Parameter': object},
+        'atd_localization.observation_node': {'ObservationNode': object},
         'rclpy.qos': {'qos_profile_sensor_data': object()},
         'rcl_interfaces': {}, 'rcl_interfaces.msg': {'ParameterDescriptor': object},
         'nav_msgs': {}, 'nav_msgs.msg': {'Odometry': object},

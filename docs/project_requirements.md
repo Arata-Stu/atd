@@ -161,6 +161,8 @@ bag の記録対象や各 bag の topic / frame は実データに合わせて�
 ### 2.8. Docker 内の Python 環境
 
 - Docker 内の Python 環境構築は uv を基盤とする。
+- Jetson の jtop は、ホストサービスと Docker クライアントに同じ固定版を使う。Jetson Docker の起動・再接続時に、ホストサービスからの応答で版を照合する。[セットアップ手順](setup/jetson.md#jtop)
+- Jetson の記録対応 bringup は、Isaac ROS の jtop を既定で起動する。全標準 rosbag 設定が `/system/jetson/diagnostics` を任意 topic として収録する。[bringup と記録設定](bringup.md#rosbagの記録)
 - 用途ごとに Python 環境を分離し、ROS 2 用の追加依存と AI 学習用の依存を別の環境で管理する。
 - 具体的な学習 framework、Python / CUDA wheel の組み合わせや、その他の用途別環境は必要になった段階で決める。
 

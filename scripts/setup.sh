@@ -8,7 +8,7 @@ usage() {
 
 引数なし: fzf の対話メニュー（未導入時は番号選択）
 ACTION: menu, check, tools, launcher, docker, runtime, isaac, storage, workspace, devices,
-        verify, build, start, web, all
+        jtop, verify, build, start, web, all
   check       ホスト・GPU・Docker 等の状態を表示
   tools       ホストの基本ツール・fzf を準備し、atd コマンドを登録
   launcher    この checkout の atd コマンドを ~/.local/bin/atd に登録
@@ -18,11 +18,13 @@ ACTION: menu, check, tools, launcher, docker, runtime, isaac, storage, workspace
   storage     記録・解析結果の保存先を設定
   workspace   ROS workspace と CLI 設定を準備・確認
   devices     D455 のホスト udev・Jetson の Bluetooth 等を準備
+  jtop        Jetson ホストに Docker と同じ固定版の jtop を準備
   verify      Docker / CLI / GPU runtime の起動を確認
   build       ATD イメージを build して入室
   start       ATD コンテナを起動、または再接続
   web         起動済み Notebook コンテナで Web UI をオフライン利用できるよう事前準備
   all         tools → docker → runtime → isaac → devices → storage → workspace → verify → build
+              Jetson では devices の後に jtop も準備
 
 --record-dir DIR / --result-dir DIR: storage の保存先を直接指定
 --workspace DIR: workspace のパスを直接指定（build / start では今回のみ適用）
@@ -66,7 +68,7 @@ while (($#)); do
 done
 if [[ "$task_host" = notebook ]]; then task_host=pc; fi
 case "$task_host" in ""|pc|jetson) ;; *) fail '--host は notebook、pc または jetson を指定してください'; exit 1 ;; esac
-case "$task_action" in menu|check|tools|launcher|docker|runtime|isaac|storage|workspace|devices|verify|build|start|web|all) ;;
+case "$task_action" in menu|check|tools|launcher|docker|runtime|isaac|storage|workspace|devices|jtop|verify|build|start|web|all) ;;
     *) fail "不明な action: $task_action"; exit 1 ;;
 esac
 
@@ -304,6 +306,10 @@ run_action() {
         docker|runtime|isaac|devices)
             run_command bash "${task_project_dir}/scripts/setup/host.sh" --host "$task_host" --action "$task_selected"
             ;;
+        jtop)
+            [[ "$task_host" = jetson ]] || { fail 'jtop の準備は Jetson ホスト専用です'; return 1; }
+            run_command sudo bash "${task_project_dir}/scripts/setup/jtop.sh" "$(command -v uv || true)"
+            ;;
         storage) configure_storage ;;
         workspace) prepare_workspace ;;
         verify) verify_environment ;;
@@ -321,7 +327,9 @@ run_action() {
             run_command "${task_dev_command[@]}"
             ;;
         all)
-            for task_step in tools docker runtime isaac devices storage workspace verify build; do
+            local -a task_steps=(tools docker runtime isaac devices)
+            if [[ "$task_host" = jetson ]]; then task_steps+=(jtop); fi
+            for task_step in "${task_steps[@]}" storage workspace verify build; do
                 run_action "$task_step" || return $?
             done
             ;;
@@ -333,6 +341,8 @@ choose_action() {
     task_choices=$'all\t初回セットアップ一式\ncheck\t現在の環境を確認\ntools\t基本ツール・fzf を準備\ndocker\tDocker を準備\nruntime\tNVIDIA GPU runtime を準備\nisaac\tIsaac ROS CLI を準備\nstorage\t記録・解析の保存先を設定\nworkspace\tROS workspace のパス・設定を準備\ndevices\tD455・Bluetooth 等を準備\nverify\tDocker・CLI・GPU runtime を確認\nbuild\tATD を build して入室\nstart\tATD に入室・再接続'
     if [[ "$task_host" = pc ]]; then
         task_choices+=$'\nweb\tWeb UI のオフライン利用を準備'
+    else
+        task_choices+=$'\njtop\tホストの jtop を Docker と同じ固定版で準備'
     fi
     task_choices+=$'\nlauncher\tatd コマンドをホームに登録\nquit\t終了'
     if command -v fzf >/dev/null 2>&1; then

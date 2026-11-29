@@ -7,7 +7,7 @@ usage() {
 使い方: scripts/bringup.sh [--dry-run] [--configure] [--dds shm|udp] [input|bridge|d455|joy-drive|manual|localization|autonomous|esc-trial|gazebo] [name:=value ...]
 
 引数なし: fzf で起動構成を選択（未導入時は番号選択）
-  input      Jetson の Joy・Pico入力、入力記録待機、観測・設定bridge
+  input      Jetson の Joy・Pico入力、jtop、入力記録待機、観測・設定bridge
   bridge     観測・設定bridgeのみ。入力・役割 node は別途起動する
   d455       D455・車両TF（bridgeなし）
   joy-drive  DualSense で手動走行（CH3 切替、カメラなし）・入力記録待機

@@ -1,0 +1,4 @@
+/jtop:
+  ros__parameters:
+    interval: 0.5  # 秒。ホストのサンプリング周期は接続状況にも依存する。
+    use_sim_time: false

@@ -37,6 +37,28 @@ docker グループへの追加は、実行中の setup や親シェルには即
 runtime の設定変更で Docker の再起動が必要な場合は、既存のコンテナで作業が動いていないことを確認してから反映する。
 保存先は storage の対話入力、または `--record-dir` / `--result-dir` で mount 済み SSD 等の絶対パスを指定する。
 
+### jtop
+
+Jetson ホストの `jtop.service` が統計を収集し、Docker の `jtop` は Isaac ROS CLI が共有する `/run/jtop.sock` に接続する。両方とも `docker/jetson-stats.env` の **7.2.0** とコミットに固定し、ATD が導入する場合は共通のパッチを適用する。[jetson-stats の構成](https://github.com/rbonghi/jetson_stats/blob/master/docs/jtop/how_is_it_works.rst)
+
+新規導入の場合は、Jetson ホストに [uv](https://docs.astral.sh/uv/getting-started/installation/) を導入して `PATH` に追加し、通常ユーザーで実行する。`all` でも同じ操作を行う。
+
+```bash
+./scripts/setup.sh --action jtop
+```
+
+同じバージョンのクライアントと稼働中のサービスが既にあれば再利用する。新規導入や版変更では `/opt/atd/jtop` に専用環境を作り、`jtop.service` を登録して再起動する。SSH の再接続または再ログインで `jtop` グループを反映し、旧コンテナの作業を終えてから次を実行する。
+
+```bash
+./scripts/dev.sh --build
+# 入室後
+jtop
+```
+
+通常起動と再接続の際に、クライアントの版と実際に応答したサービスの版を照合する。ホストサービスを再起動すると socket が作り直されるため、稼働中のコンテナは再作成する。ホスト側は `systemctl status jtop.service` で確認できる。
+
+Jetson イメージは NVIDIA 公式の `ros-lyrical-isaac-ros-jetson-stats` も導入する。車載 bringup が固定版 jtop の Python 環境でこの ROS 2 ノードを起動する。記録対象と起動設定は [bringup の記録手順](../bringup.md#rosbagの記録)を参照する。
+
 <a id="jetson-host-tools"></a>
 
 ### Jetson ホストの操作
@@ -154,10 +176,10 @@ Jetson 自身では通常 Chrome を開かない。実走行の処理は Jetson 
 入力・観測は起動済みコンテナに対して、Jetson ホストの別端末から明示的に起動する。
 
 ```bash
-./scripts/build.sh --packages-up-to atd_web_bridge
+./scripts/build.sh --packages-up-to atd_bringup
 ./scripts/bringup.sh input
 # 入力・役割nodeが別途起動済みならbridgeのみ
 ./scripts/bringup.sh bridge
 ```
 
-引数なしでは起動 profile を選べる。現在は `input` / `bridge` のみで、車両出力・bag 記録は開始しない。Pico が複数ある場合は `./scripts/bringup.sh input pico_serial:=<ID>` で選択する。Notebook の UI と SSH 接続、profile の操作は [Web アプリ](../../apps/web/README.md)と [bringup](../bringup.md)を参照する。実 DDS・USB・SSH の結合と実車確認は別途行う。
+引数なしでは起動 profile を選べる。上の `input` / `bridge` は車両出力・bag 記録を開始しない。Pico が複数ある場合は `./scripts/bringup.sh input pico_serial:=<ID>` で選択する。Notebook の UI と SSH 接続、profile の操作は [Web アプリ](../../apps/web/README.md)と [bringup](../bringup.md)を参照する。実 DDS・USB・SSH の結合と実車確認は別途行う。

@@ -4,6 +4,7 @@
 
 _atd_prepare_runtime() {
     local task_runtime_dir task_config_dir task_ready_temp task_image_dir task_python_path task_file
+    local task_jtop_gid task_jtop_group task_user
     if [[ "$(id -u)" != 0 ]]; then
         printf 'ATD runtime: コンテナの root 起動処理で実行してください。\n' >&2
         return 1
@@ -39,6 +40,34 @@ _atd_prepare_runtime() {
     if ! bash "${task_image_dir}/scripts/install-dependencies.sh" --check; then
         printf 'ATD runtime: イメージの apt 依存を確認できません。\n' >&2
         return 1
+    fi
+    if [[ "${ATD_SERIAL_ACCESS:-0}" == 1 ]]; then
+        if ! cmp -s -- "${task_runtime_dir}/jetson-stats.env" "${task_image_dir}/jetson-stats.env" \
+            || ! cmp -s -- "${task_runtime_dir}/dependencies.jetson.apt" "${task_image_dir}/dependencies.jetson.apt" \
+            || [[ ! -x "${task_image_dir}/jtop/bin/python" ]]; then
+            printf 'ATD runtime: jtop のイメージ設定が古いか不足しています。--build で再構築してください。\n' >&2
+            return 1
+        fi
+        if ! bash "${task_image_dir}/scripts/install-dependencies.sh" --check "${task_image_dir}/dependencies.jetson.apt"; then
+            return 1
+        fi
+        task_user="${USERNAME:-admin}"
+        if [[ -S /run/jtop.sock ]]; then
+            task_jtop_gid="$(stat -c %g /run/jtop.sock)" || return 1
+            # 上流の jtop グループ作成が既存 GID と衝突した場合は、その GID のグループを使う。
+            if [[ "$task_jtop_gid" != 0 && " $(id -G "$task_user") " != *" $task_jtop_gid "* ]]; then
+                task_jtop_group="$(getent group "$task_jtop_gid" | cut -d: -f1)"
+                if [[ -z "$task_jtop_group" ]] || ! usermod -aG "$task_jtop_group" "$task_user"; then
+                    printf 'ATD runtime: jtop socket のグループ権限を設定できません。\n' >&2
+                    return 1
+                fi
+            fi
+        fi
+        if ! gosu "$task_user" timeout 15s "${task_image_dir}/jtop/bin/python" -I \
+            "${task_image_dir}/scripts/check-jtop.py"; then
+            printf 'ATD runtime: jtop の接続を確認できません。ホストのサービスと socket 共有を確認してください。\n' >&2
+            return 1
+        fi
     fi
     if ! bash "${task_runtime_dir}/scripts/configure-serial-access.sh"; then
         printf 'ATD runtime: USB serial のアクセス設定に失敗しました。\n' >&2

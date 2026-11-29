@@ -22,6 +22,7 @@
   <!-- GUI for the Notebook replay executable. The ATD image provisions it only on amd64. -->
   <exec_depend>rviz2</exec_depend><exec_depend>rviz_default_plugins</exec_depend>
   <exec_depend>isaac_ros_cuvslam</exec_depend><exec_depend>rclcpp_components</exec_depend>
+  <exec_depend condition="$ATD_SERIAL_ACCESS == '1'">isaac_ros_jetson_stats</exec_depend>
   <depend>isaac_ros_visual_slam_interfaces</depend>
   <depend>rclcpp</depend><depend>nlohmann-json-dev</depend>
   <exec_depend>rclpy</exec_depend><depend>nav_msgs</depend>

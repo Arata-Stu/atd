@@ -56,8 +56,8 @@ NVIDIA は apt 版 CLI、workspace YAML、`Dockerfile.<image_key>` による拡�
 イベントカメラ関連の依存は完全に対象外とする。依存一覧への関連名の追加も起動スクリプトで拒否する。
 YOLO / ByteTrack、学習、MuJoCo は、現在の基盤セットアップには含めない。
 cuVSLAM / VGL の公式地図処理と保存地図の点群取得、HDMap・ライン生成は共通アプリへ実装した。最小曲率の依存は Notebook 専用の独立した `raceline` 環境で同期する。設定・コードの実装と、対象 Docker / GPU / 実 bag での動作確認は区別する。現在の手順は [Web アプリ](../apps/web/README.md)を参照する。
-同様に、kart 固有の PyTorch / torchvision、NumPy / Shapely の補正、jetson-stats の pin / patch は一括移植しない。
-必要になった機能ごとに依存と互換性を検討する。
+kart 固有の PyTorch / torchvision と NumPy / Shapely の補正は、必要になった機能ごとに依存と互換性を検討する。
+Jetson の jtop には kart の固定コミットとパッチを採用した。導入は [Jetson セットアップ](setup/jetson.md#jtop)を参照する。
 
 kart の `/workspaces/ros2_ws` 固定パスや独自 CLI の mount 規則も移植せず、ATD の標準 workspace `/workspaces/isaac_ros-dev` を維持する。
 ATD の Git checkout を `/workspaces/atd` に、ホストの記録・解析結果を `/data/record` と `/data/results` に、それぞれ rw で mount する。

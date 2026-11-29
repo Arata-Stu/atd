@@ -11,10 +11,12 @@ import sys
 
 root = Path(sys.argv[1])
 paths = [
-    'docker/Dockerfile.atd', 'docker/dependencies.apt',
+    'docker/Dockerfile.atd', 'docker/dependencies.apt', 'docker/dependencies.jetson.apt',
     'docker/scripts/install-dependencies.sh',
     'docker/scripts/atd-entrypoint.sh', 'docker/scripts/atd-dispatch.sh',
+    'docker/jetson-stats.env', 'docker/scripts/install-jtop.sh', 'docker/scripts/check-jtop.py',
 ]
+paths.extend(str(path.relative_to(root)) for path in sorted((root / 'docker/patches').glob('*.patch')))
 if sys.argv[2] == 'runtime':
     # 起動時に適用する設定。手動で呼ぶコマンドや用途別 venv は checkout の次回実行で更新する。
     paths.extend([

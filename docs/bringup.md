@@ -18,7 +18,7 @@
 | `autonomous` | 低速・前進限定の自動走行。Pico の CH3 でプロポと自動運転を切替 | `atd_bringup autonomous.launch.py` |
 | `d455` | D455 と車体static TF | `atd_bringup d455.launch.py` |
 | `esc-trial` | ESC 試験用 bridge と端末での手順実行 | `atd_bringup esc_trial_session` |
-| `input` | Joy・Pico入力、役割処理、入力記録待機、bridge | `atd_web_bridge input.launch.py` |
+| `input` | Joy・Pico入力、役割処理、入力記録待機、jtop、bridge | `atd_bringup input.launch.py` |
 | `bridge` | 観測・設定bridgeのみ | `atd_web_bridge bridge.launch.py` |
 | `gazebo` | Notebook で Gazebo の左右画像・CameraInfo・TF を使い、`/clock` に同期して cuVSLAM のステレオ VO を実行 | `atd_bringup gazebo.launch.py` |
 
@@ -89,6 +89,8 @@ TTY で D455 profile を選び、launch引数を付けなかった場合に設�
 ## rosbagの記録
 
 `manual` は `recording_profile:=mapping`、`input` は `recording_profile:=inputs` が既定。車両モデル用のプロポ手動走行には `./scripts/bringup.sh manual recording_profile:=calibration` を使う。`recording:=false` でmanagerを除外し、`recording_config:=絶対パス` で独自YAMLを使える。保存先は `/data/record/rosbags/<bag_id>/`、形式はMCAP。開始処理・記録中・終了処理・保存確定をNotebook UIのコントローラ画面で観測できる。[ボタン割当と記録手順](recording.md)
+
+Jetson の記録対応 profile（`manual`、`joy-drive`、`localization`、`autonomous`、`input`）は Isaac ROS の `/jtop` を既定で1つ起動する。CPU・GPU・温度・電力などを `/system/jetson/diagnostics` に配信し、全標準記録設定でこの topic を収録する。既定の設定周期は0.5秒で、`jtop_config:=絶対パス` で設定を切り替え、`jtop:=false` で配信を止められる。[jtop 設定](../ros2_ws/src/atd_bringup/config/jetson_stats.yaml)
 
 ## 車両の配置設定
 

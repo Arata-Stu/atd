@@ -45,7 +45,7 @@ Notebook と Jetson は driver / BSP と CLI の apt suite が異なるため、
 ./scripts/setup.sh --action build
 ```
 
-`all` は tools → docker → runtime → isaac → devices → storage → workspace → verify → build の順に実行する。
+`all` は tools → docker → runtime → isaac → devices → storage → workspace → verify → build の順に実行する。Jetson では devices の後に jtop も準備する。
 docker グループへの追加は、実行中の setup や親シェルには即時反映されない。途中で権限エラーになった場合は再ログインまたは SSH 再接続を行い、メニューから失敗した段階以降を再実行する。
 Docker サービスの反映が必要な場合も、表示された案内に従ってから再実行する。
 OS のフラッシュ、GPU driver の自動置換、ディスクの初期化、カメラ firmware の自動更新は行わない。
@@ -68,6 +68,7 @@ Notebook・Jetson の開発コンテナでは `atd-shell` への再入室後か�
 | `isaac` | NVIDIA の apt repository と apt 版 Isaac ROS CLI の準備 |
 | `storage` | 記録・解析結果の保存先を設定・作成 |
 | `devices` | D455 のホスト側 udev、Jetson の Bluetooth / 入力準備 |
+| `jtop` | Jetson ホストに Docker と同じ固定版の jtop を準備。[手順](jetson.md#jtop) |
 | `workspace` | workspace のパスを対話入力してホスト別に保存し、`src` と CLI 設定を準備 |
 | `verify` | Docker、CLI の Docker モード、NVIDIA runtime の起動確認 |
 | `build` | `dev.sh --build` で初回イメージを build・起動 |
@@ -221,7 +222,7 @@ Docker 起動時は root hook が追加 apt 依存の導入状態を検査する
 Jetson の入力・監視を起動する場合は、別端末から次を実行する。Docker の起動だけでは ROS node は起動しない。
 
 ```bash
-./scripts/build.sh --packages-up-to atd_web_bridge
+./scripts/build.sh --packages-up-to atd_bringup
 ./scripts/bringup.sh input
 # 入力・役割nodeが別途起動済みならbridgeのみ
 ./scripts/bringup.sh bridge

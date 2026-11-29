@@ -3,6 +3,7 @@
     profile_name: inputs
     record_root: /data/record/rosbags
     topics:
+      - /system/jetson/diagnostics
       - /tf
       - /tf_static
       - /joy/raw

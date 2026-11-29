@@ -376,6 +376,28 @@ class CompositionTests(unittest.TestCase):
         self.assertEqual(declarations['recording_profile'], 'mapping')
         self.assertEqual(declarations['recording_config'], '')
 
+    def test_jetson_recording_profiles_start_one_configured_jtop(self):
+        launch_dir = Path(__file__).resolve().parents[1] / 'launch'
+        for profile in ('input', 'joy_drive', 'manual', 'localization', 'autonomous', 'd455'):
+            for jetson in ('0', '1'):
+                with self.subTest(profile=profile, jetson=jetson), fake_launch(), \
+                        patch.dict(os.environ, ATD_SERIAL_ACCESS=jetson):
+                    entry = runpy.run_path(str(launch_dir / f'{profile}.launch.py'))
+                    entities = entry['generate_launch_description']().entities
+                    nodes = [e for e in entities if getattr(e, 'package', None) == 'isaac_ros_jetson_stats']
+                    if jetson == '0' or profile == 'd455':
+                        self.assertEqual(nodes, [])
+                        continue
+                    node, = nodes
+                    arguments = {e.args[0]: e.default_value for e in entities if hasattr(e, 'default_value')}
+                    self.assertEqual(arguments['jtop'], 'true')
+                    self.assertEqual(arguments['jtop_config'], '/share/atd_bringup/config/jetson_stats.yaml')
+                    self.assertEqual((node.executable, node.name, node.prefix),
+                                     ('jtop', 'jtop', '/opt/atd/jtop/bin/python'))
+                    self.assertEqual(node.parameters[0].name, 'jtop_config')
+                    self.assertEqual(node.condition.args[0].name, 'jtop')
+                    self.assertEqual(node.remappings, [('diagnostics', '/system/jetson/diagnostics')])
+
     def test_drive_profiles_select_joy_writer_and_matching_pico_with_or_without_camera(self):
         launch_dir = Path(__file__).resolve().parents[1] / 'launch'
         for profile, drive_default, recording_default, camera in (

@@ -33,6 +33,8 @@ Jetson ホストのプロジェクト直下で実行する。
 
 `recording:=false` は manager の起動を除外する。`recording_config` はコンテナ内の独自 ROS parameter YAML の絶対パス。設定ファイルは [atd_recording/config](../ros2_ws/src/atd_recording/config/) を基に作り、対象topic・保存先・空き容量等を起動時に指定する。記録は明示したtopicを対象にする。
 
+`inputs`、`mapping`、`calibration` は `/system/jetson/diagnostics`（`diagnostic_msgs/msg/DiagnosticArray`）を配信中なら既定で記録する。診断は任意 topic なので、`jtop:=false` や診断ノードの停止中も、通常の記録条件を満たせば保存できる。記録後は `ros2 bag info <bagディレクトリ>` で診断 topic の件数を確認できる。
+
 ## ボタンの割当て
 
 Notebook の Docker 内で `atd-web` を起動し、Notebook の Chrome で `http://127.0.0.1:8766` を開く。Jetson の SSH 接続先を設定し、「コントローラ」画面を使う。

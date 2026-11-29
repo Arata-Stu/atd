@@ -1,6 +1,8 @@
 """D455/vehicle/input の launch 引数を scope ごとに分離する。"""
 from pathlib import Path
 
+from atd_bringup.jetson_stats import jetson_stats_actions
+
 CAMERA_ARGUMENTS = ('enable_infra1', 'enable_infra2', 'enable_color', 'enable_depth',
                     'enable_accel', 'enable_gyro', 'infra_profile', 'color_profile',
                     'depth_profile', 'accel_fps', 'gyro_fps', 'unite_imu_method')
@@ -88,6 +90,7 @@ def description(manual=False, localization=False, camera=True, autonomous=False)
         if autonomous:
             inputs['drive_tuning'] = 'true'
         actions.append(include('atd_web_bridge', 'input.launch.py', inputs))
+        actions.extend(jetson_stats_actions())
     if manual and not autonomous:
         actions.append(Node(package='atd_vehicle_interface', executable='joy_drive', name='atd_joy_drive',
                             output='screen', condition=IfCondition(AndSubstitution(arguments['teleop'], arguments['joy_drive'])),

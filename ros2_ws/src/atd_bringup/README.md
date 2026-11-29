@@ -12,6 +12,7 @@ Jetson 内でセンサ・入力・車両 I/O を起動する。`joy-drive` と `
 | `joy_drive.launch.py` | カメラなしの入力一式と `joy_drive`。プロポ許可時の DualSense 手動走行 |
 | `autonomous.launch.py` | D455・自己位置・planner・Pure Pursuit・FF＋PID と専用 `auto_drive`。計算した指令を CH3 の許可中に Pico へ送り、追跡喪失時は停止を要求する。[校正と起動](../../../docs/bringup.md#低速前進の自動走行) |
 | `manual.launch.py` | `d455` の内容と入力一式・`joy_drive`。bridge は1つ |
+| `input.launch.py` | 入力・役割処理、記録待機、bridge と Jetson ハードウェア診断 |
 
 ```bash
 ./scripts/build.sh --packages-up-to atd_bringup
@@ -26,6 +27,8 @@ Jetson 内でセンサ・入力・車両 I/O を起動する。`joy-drive` と `
 設定TUIとカメラの要求初期値・実機照会は [atd_sensors](../atd_sensors/README.md) を参照する。`camera_config`（既定 `/data/results/runs/bringup/d455.yaml`）、`camera_serial` と各streamの引数を受け、cameraの子scopeへ渡す。`vehicle_config`、`vehicle_profile`（既定 `/data/results/runs/vehicle/layout.yaml`）は車両TFへ渡す。
 
 manual では既存inputの `config`、`profile`、`joy_config`、`teleop`、`teleop_profile`、`teleop_config`、`propo`、`pico_config`、`pico_serial`、`pico_sensor_path`、`rc_config`、`rc_profile` も使える。監視・設定bridgeにも同じ `vehicle_profile` を渡す。`recording`（既定true）はmanager起動、`recording_profile`（manual既定mapping、車両校正はcalibration）は記録topicの選択、`recording_config`（既定空）は独自ROS parameter YAMLを指定する。managerはinput由来の1つだけで、別のrecording.launch.pyを重ねて起動しない。[記録手順](../../../docs/recording.md)を参照する。各includeを `GroupAction(scoped=True)` で分離し、`config` / `profile`等を別の子launchへ漏らさない。
+
+記録対応の起動構成では `jtop:=true` が既定。Isaac ROS の jtop は [jetson_stats.yaml](config/jetson_stats.yaml) を読み、`/system/jetson/diagnostics` へ配信する。独自設定には `jtop_config:=絶対パス` を使う。
 
 vehicle の未知の寸法・取付姿勢を補完しない。camera_linkの車体取付TFは有効な設定があるときだけ車両packageが配信し、D455内部のframeは公式driverが配信する。カメラ・車両・入力の保存と再起動はそれぞれの契約に従う。
 

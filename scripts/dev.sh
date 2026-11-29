@@ -219,6 +219,15 @@ printf ' %q' "${task_cli_args[@]}"
 printf '\n'
 if $task_dry_run; then exit 0; fi
 
+task_check_jtop=false
+if [[ "$task_host" = jetson && "$(uname -s)" = Linux && "$(uname -m)" = aarch64 ]]; then
+    task_check_jtop=true
+    task_jtop_python=/opt/atd/jtop/bin/python
+    if [[ ! -x "$task_jtop_python" ]]; then task_jtop_python=/usr/bin/python3; fi
+    timeout 15s "$task_jtop_python" -I "${task_project_dir}/docker/scripts/check-jtop.py" \
+        || fail 'ホストの jtop に接続できません。./scripts/setup.sh --action jtop と再ログインを確認してください'
+fi
+
 # 任意の workspace でも公式 CLI が ATD 設定を発見できるようにする。
 # 既存の別設定は上書きせず停止する。ユーザーの bashrc は変更しない。
 atd_prepare_workspace "$task_project_dir" "$ISAAC_ROS_WS" || exit 1
@@ -310,6 +319,11 @@ if $task_attach; then
     task_ready="$(docker exec "$task_container_name" cat /etc/atd/runtime.ready)" \
         || fail "コンテナの初期設定が完了していません。起動ログを確認してください"
     [[ "$task_ready" = "$ATD_RUNTIME_REV" ]] || fail "コンテナの初期設定が未完了、または現在の設定と異なります"
+    if $task_check_jtop; then
+        docker exec -u admin "$task_container_name" timeout 15s /opt/atd/jtop/bin/python -I \
+            /opt/atd/scripts/check-jtop.py \
+            || fail 'コンテナの jtop に接続できません。ホストのサービス再起動後はコンテナを再作成してください'
+    fi
     task_exec_args=(exec -i)
     if [[ -t 0 && -t 1 ]]; then task_exec_args+=(-t); fi
     printf '初期設定済みのコンテナに再接続します: %s\n' "$task_container_name"

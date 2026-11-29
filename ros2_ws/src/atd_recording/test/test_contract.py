@@ -44,6 +44,8 @@ class RecordingContractTest(unittest.TestCase):
                 self.assertIn('/vehicle/joy_drive/status', best_effort)
                 self.assertIn('/localization/status', topics)
                 self.assertNotIn('/localization/status', required)
+                self.assertIn('/system/jetson/diagnostics', topics)
+                self.assertNotIn('/system/jetson/diagnostics', required)
                 autonomous = {'/planning/status', '/control/status', '/control/speed_status', '/vehicle/auto_drive/status'}
                 self.assertTrue(autonomous <= set(topics))
                 self.assertTrue(autonomous.isdisjoint(required))

@@ -41,6 +41,20 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
 # checkout をマウントせずに使う場合は、ビルド時のスクリプト・設定を使う。
 COPY Dockerfile.atd /opt/atd/Dockerfile.atd
 COPY scripts/ /opt/atd/scripts/
+COPY jetson-stats.env /opt/atd/jetson-stats.env
+COPY patches/ /opt/atd/patches/
+COPY dependencies.jetson.apt /opt/atd/dependencies.jetson.apt
+RUN --mount=type=cache,target=/root/.cache/uv,sharing=locked \
+    --mount=type=cache,target=/var/cache/apt,sharing=locked \
+    --mount=type=cache,target=/var/lib/apt/lists,sharing=locked \
+    if [ "$(dpkg --print-architecture)" = arm64 ]; then \
+        bash /opt/atd/scripts/install-dependencies.sh --install /opt/atd/dependencies.jetson.apt \
+        && uv venv --python /usr/bin/python3 --system-site-packages /opt/atd/jtop \
+        && bash /opt/atd/scripts/install-jtop.sh /usr/local/bin/uv \
+        && ln -sfn /opt/atd/jtop/bin/jtop /usr/local/bin/jtop \
+        && source /opt/ros/lyrical/setup.bash \
+        && /opt/atd/jtop/bin/python -c 'from isaac_ros_jetson_stats.ros2_jtop_node import JTOPPublisher'; \
+    fi
 COPY middleware_profiles/fastdds.xml /opt/atd/middleware_profiles/fastdds.xml
 COPY python/ /opt/atd/python/
 # entrypoint が動く前にも Fast DDS は loopback を使う。起動時に checkout の設定を適用する。

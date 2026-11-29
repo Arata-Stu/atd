@@ -26,7 +26,7 @@
 
 Jetson の `localization` と `autonomous` は D455、cuVSLAM、cuVGL を `/atd_localization_container` にロードする。ステレオ画像は同じプロセス内で渡し、rosbag など別プロセスの購読者には loopback UDP で配信する。保存地図の補正元は `map_correction_source:=cuvslam`（既定）または `map_correction_source:=vgl` で選ぶ。後者は `vgl_frequency:=1.0` で毎秒1回を目安に照合し、`0` で初回成功後は手動要求を待つ。
 
-Hobbywing RPM と D455 ジャイロの独立 EKF は `localization` で実測した `rpm_pulses_per_meter` を指定して並列起動する。[校正・記録・比較の手順](../ros2_ws/src/atd_localization/README.md#hobbywing-rpmd455-ジャイロと地図補正の比較)
+Hobbywing RPM と D455 ジャイロの独立 EKF は、Web UI「車両設定」の保存済み RPM 校正値を `localization` / `autonomous` 起動時に読み込む。その回だけ値を上書きする場合は `rpm_pulses_per_meter` を指定する。[校正・記録・比較の手順](../ros2_ws/src/atd_localization/README.md#hobbywing-rpmd455-ジャイロと地図補正の比較)
 
 ## DualSense で手動走行する
 

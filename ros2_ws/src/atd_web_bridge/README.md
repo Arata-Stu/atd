@@ -66,6 +66,10 @@ Notebook の「記録した走行」画面では、この package の `extract_d
 
 `GET /vehicle/status` は `/vehicle/layout/status` の元stampと受信後経過時間から鮮度を返す。`GET/PUT /vehicle/profile` は保存設定・revision・path・frames・CAD参考metadataと、`saved` / `applied` / `pending_restart` / `active_profile` を返す。PUTはbridgeの `instance_id` とrevisionを要求する。TF node未起動でも保存できるが、適用済みにはしない。保存済みとactive profile/pathが一致し、新鮮な `profile_valid=true` / `tf_published=true` 状態を受信した場合だけ適用済みとする。
 
+`GET /vehicle/rpm-calibration` は保存済みの距離校正と現在の測定を返す。POST は bridge の `instance_id` を要求する。
+`start` / `finish` で同じ Pico 接続の新しい累積エッジを取得し、`save` で実測距離から求めた換算値を Jetson に保存する。
+終了・保存の要求には開始時に返された測定 ID を含める。保存値は次回の実車 EKF 起動時に読み込まれる。
+
 未計測値はnull、保存はm／rad。カメラ取付TFの有効化には全6値を要求する。保存後も既存のstatic TFは変えず、node再起動で反映する。CADはreadonly参考情報で、profileやTFへ自動転記しない。[車両配置・TFの手順](../../../docs/vehicle_layout.md)
 
 ## 設定操作

@@ -9,6 +9,8 @@ import unittest
 from unittest.mock import Mock, patch
 
 from atd_web_bridge.core import Cache, VehicleProfileStore
+from atd_web_bridge.rpm_calibration import RpmCalibration
+from atd_localization.rpm_calibration import load_calibration
 
 
 def fake_node_module():
@@ -47,6 +49,40 @@ class VehicleRoutesTests(unittest.TestCase):
     def save(self):
         value = self.dispatch('/vehicle/profile')
         return self.dispatch('/vehicle/profile', 'PUT', {'profile': self.profile, 'revision': value['revision']})
+
+    def test_capture_rpm_rejects_stale_or_reconnected_pico_and_saves_measurement(self):
+        path = self.node.vehicle_profiles.path.with_name('rpm.json')
+        self.node.rpm_calibration = RpmCalibration(path)
+        self.node.observation_gid = Mock(return_value='expected')
+        route = '/vehicle/rpm-calibration'
+
+        def sample(stamp, edges, session='pico-start', stale=False):
+            telemetry = dict(serial='001', instance_id=session, board_us=stamp, rpm_edges=edges,
+                             age_s=.01, stale=stale, channels=[992] * 16)
+            self.node.cache.put('pico_status', dict(serial='001', instance_id=session, telemetry=telemetry,
+                                                     connected=True, streaming=True, publisher_gid='expected'))
+
+        self.assertIsNone(self.dispatch(route)['saved'])
+        with self.assertRaisesRegex(ValueError, 'テレメトリ'):
+            self.dispatch(route, 'POST', dict(action='start'))
+        sample(10, 2**32 - 20)
+        started = self.dispatch(route, 'POST', dict(action='start'))['measurement']
+        identity = dict(measurement_id=started['id'])
+        for session, stale, message in [('pico-start', True, 'テレメトリ'), ('reset', False, '同じ Pico')]:
+            sample(20, 580, session, stale)
+            with self.assertRaisesRegex(ValueError, message):
+                self.dispatch(route, 'POST', dict(action='finish', **identity))
+        sample(20, 580)
+        result = self.dispatch(route, 'POST', dict(action='finish', **identity))
+        self.assertEqual(result['measurement']['pulses'], 600)
+        with self.assertRaisesRegex(ValueError, '実測距離'):
+            self.dispatch(route, 'POST', dict(action='save', distance_m=0, **identity))
+        self.assertFalse(path.exists())
+        saved = self.dispatch(route, 'POST', dict(action='save', distance_m=5., **identity))['saved']
+        self.assertEqual(saved['rpm_pulses_per_meter'], 120.)
+        self.assertEqual(load_calibration(path), saved)
+        self.assertEqual(RpmCalibration(path).status()['saved'], saved)
+        self.assertFalse(self.node.vehicle_profiles.path.exists())
 
     def test_node_missing_can_save_but_never_claim_applied(self):
         initial = self.dispatch('/vehicle/profile')

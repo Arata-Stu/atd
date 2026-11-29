@@ -208,6 +208,19 @@ class CompositionTests(unittest.TestCase):
             self.assertEqual(ekf.parameters[0]['pulses_per_meter'], 125.5)
             with self.assertRaises(ValueError):
                 launch['setup'](dict(defaults, map_id='odaiba', rpm_pulses_per_meter='nan'))
+            from atd_localization.rpm_calibration import save_calibration
+            with TemporaryDirectory() as directory:
+                path = str(Path(directory) / 'rpm.json')
+                save_calibration(path, '001', 600, 5.)
+                context = dict(defaults, map_id='odaiba', rpm_calibration_path=path)
+                _, calibrated = launch['setup'](context)
+                rpm = calibrated.composable_node_descriptions[-1].parameters[0]
+                self.assertEqual(rpm['pulses_per_meter'], 120.)
+                self.assertEqual(rpm['pico_serial'].args[0], '001')
+                _, overridden = launch['setup'](dict(context, rpm_pulses_per_meter='99'))
+                self.assertEqual(overridden.composable_node_descriptions[-1].parameters[0]['pulses_per_meter'], 99.)
+                _, simulated = launch['setup'](dict(context, use_sim_time='true', gazebo_model_speed='true'))
+                self.assertNotIn('pulses_per_meter', simulated.composable_node_descriptions[-1].parameters[0])
             _, replay = launch['setup'](dict(defaults, map_id='odaiba', use_sim_time='true',
                                             replay_bag='/record/test', replay_rate='0.5'))
             slam, vgl, source = replay.composable_node_descriptions
@@ -408,7 +421,7 @@ class CompositionTests(unittest.TestCase):
         self.assertEqual(dict(included[0].launch_arguments)['target_container'], '/atd_localization_container')
         self.assertEqual({k: v.name for k, v in included[-3].launch_arguments},
                          {k: k for k in ('map_id', 'results_root', 'engine_dir', 'map_correction_source', 'vgl_frequency',
-                                         'rpm_pulses_per_meter', 'rpm_gyro_topic')})
+                                         'rpm_pulses_per_meter', 'rpm_calibration_path', 'rpm_gyro_topic')})
         self.assertEqual({k: v.name for k, v in included[-2].launch_arguments if k != 'horizon_m'},
                          {k: k for k in ('map_id', 'results_root', 'line')})
         self.assertEqual({k: v.name for k, v in included[-1].launch_arguments}, {

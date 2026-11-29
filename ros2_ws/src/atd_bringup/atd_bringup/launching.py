@@ -52,6 +52,7 @@ def description(manual=False, localization=False, camera=True, autonomous=False)
         if not autonomous:
             defaults.update(joy_drive='false' if localization else 'true', joy_drive_port='')
     if localization:
+        from atd_localization.rpm_calibration import RPM_CALIBRATION_PATH
         from atd_control.core import LookaheadConfig
         from atd_control.speed import DEFAULT_FEEDFORWARD_PATH, PIDConfig
         from atd_planning.core import DEFAULT_HORIZON_M
@@ -59,6 +60,7 @@ def description(manual=False, localization=False, camera=True, autonomous=False)
         controller = LookaheadConfig()
         defaults.update(map_id='', results_root='/data/results', engine_dir='', line='raceline',
                         map_correction_source='cuvslam', vgl_frequency='1.0', rpm_pulses_per_meter='',
+                        rpm_calibration_path=RPM_CALIBRATION_PATH,
                         rpm_gyro_topic='/camera/camera/gyro/sample')
         defaults.update({key: str(getattr(controller, key)) for key in tuning})
         pid = PIDConfig()
@@ -94,7 +96,7 @@ def description(manual=False, localization=False, camera=True, autonomous=False)
     if localization:
         actions.append(include('atd_localization', 'localization.launch.py',
                                {key: arguments[key] for key in ('map_id', 'results_root', 'engine_dir', 'map_correction_source', 'vgl_frequency',
-                                                               'rpm_pulses_per_meter', 'rpm_gyro_topic')}))
+                                                               'rpm_pulses_per_meter', 'rpm_calibration_path', 'rpm_gyro_topic')}))
         def planning(context):
             if autonomous:
                 import json

@@ -50,6 +50,7 @@ allowed = {
     '/propo/status': ('GET',), '/propo/profile': ('GET', 'PUT'),
     '/propo/reload': ('POST',), '/propo/configure': ('POST',),
     '/vehicle/status': ('GET',), '/vehicle/profile': ('GET', 'PUT'),
+    '/vehicle/rpm-calibration': ('GET', 'POST'),
     '/recording/status': ('GET',),
     '/esc/status': ('GET',), '/esc/prepare': ('POST',), '/esc/cancel': ('POST',),
 }

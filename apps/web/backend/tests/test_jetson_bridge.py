@@ -45,6 +45,7 @@ class JetsonAdapterTests(unittest.TestCase):
                              ('/propo/profile', 'GET'), ('/propo/profile', 'PUT'),
                              ('/propo/configure', 'POST'), ('/propo/reload', 'POST'),
                              ('/vehicle/status', 'GET'), ('/vehicle/profile', 'GET'), ('/vehicle/profile', 'PUT'),
+                             ('/vehicle/rpm-calibration', 'GET'), ('/vehicle/rpm-calibration', 'POST'),
                              ('/recording/status', 'GET'), ('/esc/status', 'GET'),
                              ('/esc/prepare', 'POST'), ('/esc/cancel', 'POST')):
             with self.subTest(path=path, method=method), patch('urllib.request.build_opener') as opener:

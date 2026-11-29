@@ -15,6 +15,7 @@ from launch_ros.parameter_descriptions import ParameterValue
 from atd_mapping.capture_config import component_configuration
 from atd_localization.assets import prepare_runtime
 from atd_localization.bag_source import stereo_bag_input
+from atd_localization.rpm_calibration import load_calibration
 
 
 def setup(context):
@@ -62,6 +63,11 @@ def setup(context):
                                     extra_arguments=[{'use_intra_process_comms': True}]))
     scale = value('rpm_pulses_per_meter')
     model_speed = value('gazebo_model_speed') == 'true'
+    calibration_path = value('rpm_calibration_path')
+    calibration = load_calibration(calibration_path) if calibration_path and not (scale or sim_time) else None
+    if calibration:
+        scale = str(calibration['rpm_pulses_per_meter'])
+        print(f"ATD RPM EKF: {scale} pulses/m, Pico {calibration['pico_serial']} ({calibration_path})", flush=True)
     if model_speed and (scale or not sim_time):
         raise ValueError('Gazebo 車速は模擬時刻で使用し、実車 RPM と同時指定できません')
     if scale or model_speed:
@@ -71,6 +77,8 @@ def setup(context):
         if not math.isfinite(pulses) or pulses <= 0:
             raise ValueError('rpm_pulses_per_meter には実測した正のパルス数/mを指定してください')
         params['pulses_per_meter'] = pulses
+        if calibration:
+            params['pico_serial'] = ParameterValue(calibration['pico_serial'], value_type=str)
     if model_speed:
         params['model_speed_topic'] = '/atd/gazebo/model_speed'
     if scale or model_speed:
@@ -109,6 +117,7 @@ def generate_launch_description():
         DeclareLaunchArgument('map_correction_source', default_value='cuvslam', choices=['cuvslam', 'vgl']),
         DeclareLaunchArgument('vgl_frequency', default_value='1.0'),
         DeclareLaunchArgument('rpm_pulses_per_meter', default_value=''),
+        DeclareLaunchArgument('rpm_calibration_path', default_value=''),
         DeclareLaunchArgument('gazebo_model_speed', default_value='false', choices=['true','false']),
         DeclareLaunchArgument('rpm_gyro_topic', default_value='/camera/camera/gyro/sample'),
         DeclareLaunchArgument('replay_bag', default_value=''),

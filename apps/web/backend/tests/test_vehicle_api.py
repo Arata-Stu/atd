@@ -20,6 +20,8 @@ def client():
 @pytest.mark.parametrize(('path', 'method', 'body'), [
     ('/vehicle/status', 'GET', None), ('/vehicle/profile', 'GET', None),
     ('/vehicle/profile', 'PUT', {'profile': {}, 'revision': 'r', 'instance_id': 'target'}),
+    ('/vehicle/rpm-calibration', 'GET', None),
+    ('/vehicle/rpm-calibration', 'POST', {'action': 'start', 'instance_id': 'target'}),
 ])
 def test_layout_routes_forward_once(client, path, method, body):
     with patch('atd_api.live_input.bridge_request', return_value={'connected': True}) as bridge:

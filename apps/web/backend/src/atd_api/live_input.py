@@ -151,6 +151,16 @@ def save_vehicle_profile(request: Request, body: dict):
     return call(request, '/vehicle/profile', 'PUT', body)
 
 
+@router.get('/vehicle/rpm-calibration')
+def rpm_calibration(request: Request):
+    return call(request, '/vehicle/rpm-calibration')
+
+
+@router.post('/vehicle/rpm-calibration')
+def measure_rpm(request: Request, body: dict):
+    return call(request, '/vehicle/rpm-calibration', 'POST', body)
+
+
 @router.get('/recording/status')
 def recording_status(request: Request):
     return call(request, '/recording/status')

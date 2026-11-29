@@ -30,6 +30,7 @@ from .localization import live_observations, observation
 from .planning import live_plan, observation as planning_observation
 from .control import live_control, observation as control_observation
 from .speed_control import SpeedWindow
+from .rpm_calibration import RpmCalibration
 from .drive_monitor import drive_monitor, joy_sample, publisher_gid, receive_feedback
 from .gazebo import GazeboDriveWindow, ground_truth_sample, live_gazebo_sample, vehicle_hold_sample
 from .core import Cache, ProfileStore, TeleopProfileStore, PropoProfileStore, VehicleProfileStore, prepare_parameter_value
@@ -156,6 +157,7 @@ class BridgeNode(ObservationNode):
         self.teleop_profiles = TeleopProfileStore(self.settings['teleop_profile_path'])
         self.propo_profiles = PropoProfileStore(self.settings['rc_profile_path'])
         self.vehicle_profiles = VehicleProfileStore(self.settings['vehicle_profile_path'])
+        self.rpm_calibration = RpmCalibration()
         self.subscribe(SpeedControlStatus, 'speed_control_topic', self.speed_window.receive)
         self.subscribe(String, 'auto_drive_topic', self.receive_auto_drive, 10)
         self.speed_table_client = self.create_client(SetSpeedTable, '/control/set_speed_table')
@@ -565,6 +567,12 @@ class BridgeNode(ObservationNode):
                 return self.propo_profiles.write(body.get('profile'), body.get('revision'), self.cache.propo_status())
             if path in ('/propo/reload', '/propo/configure') and method == 'POST':
                 return self.configure_propo(path, body)
+            if path == '/vehicle/rpm-calibration':
+                if method == 'GET':
+                    return self.rpm_calibration.status()
+                if method == 'POST':
+                    gid = self.observation_gid('pico_status_topic', '/atd_vehicle_interface')
+                    return self.rpm_calibration.operate(body, self.cache.propo_status()['board'], gid)
             if path == '/vehicle/status' and method == 'GET':
                 return self.cache.vehicle_status()
             if path == '/vehicle/profile' and method == 'GET':

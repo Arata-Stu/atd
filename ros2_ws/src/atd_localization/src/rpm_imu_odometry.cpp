@@ -45,6 +45,7 @@ public:
       rclcpp::SensorDataQoS(), [this](Imu::ConstSharedPtr m) {gyro(*m);});
     if (model_topic.empty()) {
       pulses_ = positive("pulses_per_meter", 0.);
+      pico_serial_ = declare_parameter<std::string>("pico_serial", "");
       wheel_sub_ = create_subscription<Pico>("/vehicle/pico/telemetry", 10,
         [this](Pico::ConstSharedPtr m) {wheel(*m);});
     } else {
@@ -89,6 +90,10 @@ private:
 
   void wheel(const Pico & msg)
   {
+    if (!pico_serial_.empty() && msg.serial != pico_serial_) {
+      RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 5000, "RPM calibration Pico serial mismatch");
+      return;
+    }
     Wheel w{rclcpp::Time(msg.header.stamp).nanoseconds(), msg.board_us, msg.rpm_edges, msg.instance_id};
     if (w.time <= 0 || w.session.empty() || !msg.rpm_seen) {return;}
     if (wheel_) {
@@ -194,7 +199,7 @@ private:
   }
 
   double pulses_{0.}, speed_sd_, gyro_sd_, speed_walk_, rate_walk_;
-  std::string frame_;
+  std::string frame_, pico_serial_;
   uint64_t segment_{0};
   RpmImuFilter filter_;
   tf2_ros::Buffer buffer_;

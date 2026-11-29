@@ -74,15 +74,19 @@ atd-shell env ROS_DOMAIN_ID=95 ros2 service call /localization/request_hint std_
 
 前進走行用の平面 EKF は後輪軸中心の位置・ヨー角・前後速度・ヨー角速度を推定する。
 Hobbywing のパルスには回転方向の情報がない。後退区間は評価から除く。
-滑りの少ない既知距離を低速で直進し、同じ Pico 接続区間の
-`/vehicle/pico/telemetry.rpm_edges` の増分を距離 [m] で割ってパルス数/mを求める。
-この実測値があるときだけ比較を有効にする。
+Jetson で `atd bringup input` を起動し、ATD Studio の「車両設定」から「RPM センサーの距離校正」を開く。
+停車して開始カウントを取得し、滑りの少ない区間をプロポで低速直進する。完全に停車してから終了カウントを取得し、
+後輪軸が実際に進んだ距離 [m] を入力する。開始・終了は同じ Pico 接続で取得する。
+画面は `rpm_edges` の増分を距離で割り、`rpm_pulses_per_meter` を表示する。
+保存先は Jetson の `/data/results/runs/vehicle/rpm_calibration.json`。測定距離・パルス差分・Pico シリアルも保存する。
 
 Eigen 開発ヘッダーを含むプロジェクトの Docker 内で `atd-build --packages-up-to atd_bringup` を実行する。
-Jetson ホストで次のように起動し、手動走行を記録する。変数には対象地図と実測値を設定する。
+保存値は `localization` / `autonomous` の次回起動時に読み込まれ、校正した Pico の信号を使って並列 EKF を起動する。
+換算値をその回だけ上書きする場合は `rpm_pulses_per_meter:=実測値` を指定する。
+校正ファイルがなく、明示指定もない場合は RPM EKF を起動しない。手動走行しながら比較を記録する例を以下に示す。
 
 ```bash
-scripts/bringup.sh localization "map_id:=${MAP_ID}" "rpm_pulses_per_meter:=${PULSES_PER_M:?実測値が必要}" recording_profile:=calibration
+atd bringup localization recording_profile:=calibration
 ```
 
 ジャイロの既定入力は `/camera/camera/gyro/sample`。D455 の統合 IMU を使う場合は

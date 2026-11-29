@@ -47,7 +47,7 @@ Jetson ホストで通常ユーザーから実行する。`all` でも同じ操�
 ./scripts/setup.sh --action jtop
 ```
 
-同じバージョンのクライアントと稼働中のサービスが既にあれば再利用する。新規導入や版変更では `/opt/atd/jtop` に専用環境を作り、`jtop.service` を登録して再起動する。SSH の再接続または再ログインで `jtop` グループを反映し、旧コンテナの作業を終えてから次を実行する。
+ホストと Docker の両方で、固定版を `uv pip install --python /usr/bin/python3 --break-system-packages` でシステム Python に導入する。kart で導入済みの同版クライアントと稼働中のサービスがあれば再利用する。旧 ATD の専用 venv から移行する場合も同じ `jtop` 操作を実行する。新規導入・移行時は公式の `jtop.service` を登録して再起動する。SSH の再接続または再ログインで `jtop` グループを反映し、旧コンテナの作業を終えてから次を実行する。
 
 ```bash
 ./scripts/dev.sh --build
@@ -57,7 +57,7 @@ jtop
 
 通常起動と再接続の際に、クライアントの版と実際に応答したサービスの版を照合する。ホストサービスを再起動すると socket が作り直されるため、稼働中のコンテナは再作成する。ホスト側は `systemctl status jtop.service` で確認できる。
 
-Jetson イメージは NVIDIA 公式の `ros-lyrical-isaac-ros-jetson-stats` も導入する。車載 bringup が固定版 jtop の Python 環境でこの ROS 2 ノードを起動する。記録対象と起動設定は [bringup の記録手順](../bringup.md#rosbagの記録)を参照する。
+Jetson イメージは NVIDIA 公式の `ros-lyrical-isaac-ros-jetson-stats` も導入する。車載 bringup で起動した ROS 2 ノードは、システム Python に入った固定版 jtop を読み込む。記録対象と起動設定は [bringup の記録手順](../bringup.md#rosbagの記録)を参照する。
 
 <a id="jetson-host-tools"></a>
 

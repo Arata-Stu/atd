@@ -22,8 +22,6 @@ def jetson_stats_actions():
         actions.append(Node(
             package='isaac_ros_jetson_stats', executable='jtop', name='jtop', output='screen',
             condition=IfCondition(LaunchConfiguration('jtop')),
-            # apt の ROS 環境と、ホストと揃えた専用 venv の jtop を同時に使う。
-            prefix='/opt/atd/jtop/bin/python',
             parameters=[LaunchConfiguration('jtop_config')],
             remappings=[('diagnostics', '/system/jetson/diagnostics')],
         ))

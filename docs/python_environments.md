@@ -16,7 +16,7 @@ Python の追加依存と仮想環境の管理には uv を使い、ROS 2 用、
 
 ROS 2 の apt 依存を PyPI から入れ直す手順にはしない。`uv.lock` が固定する対象は各 project の追加 Python 依存であり、ベースイメージや apt パッケージの全状態ではない。再現にはそれらのバージョン・digest も記録する。
 
-OS Python への `pip install`、`uv pip install --system`、`--break-system-packages` は標準の導入手順に含めない。追加・更新する依存は用途別の project へ記録し、更新した lockfile を管理する。
+OS Python への `pip install`、`uv pip install --system`、`--break-system-packages` は標準の導入手順に含めない。追加・更新する依存は用途別の project へ記録し、更新した lockfile を管理する。Jetson の `jetson-stats` は例外として、ホストサービスと Docker の Isaac ROS ノードが同じ固定版をシステム Python から読み込む。[jtop の導入手順](setup/jetson.md#jtop)
 
 ## 操作と保存先
 

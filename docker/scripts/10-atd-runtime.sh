@@ -43,8 +43,7 @@ _atd_prepare_runtime() {
     fi
     if [[ "${ATD_SERIAL_ACCESS:-0}" == 1 ]]; then
         if ! cmp -s -- "${task_runtime_dir}/jetson-stats.env" "${task_image_dir}/jetson-stats.env" \
-            || ! cmp -s -- "${task_runtime_dir}/dependencies.jetson.apt" "${task_image_dir}/dependencies.jetson.apt" \
-            || [[ ! -x "${task_image_dir}/jtop/bin/python" ]]; then
+            || ! cmp -s -- "${task_runtime_dir}/dependencies.jetson.apt" "${task_image_dir}/dependencies.jetson.apt"; then
             printf 'ATD runtime: jtop のイメージ設定が古いか不足しています。--build で再構築してください。\n' >&2
             return 1
         fi
@@ -63,7 +62,7 @@ _atd_prepare_runtime() {
                 fi
             fi
         fi
-        if ! gosu "$task_user" timeout 15s "${task_image_dir}/jtop/bin/python" -I \
+        if ! gosu "$task_user" timeout 15s /usr/bin/python3 -I \
             "${task_image_dir}/scripts/check-jtop.py"; then
             printf 'ATD runtime: jtop の接続を確認できません。ホストのサービスと socket 共有を確認してください。\n' >&2
             return 1

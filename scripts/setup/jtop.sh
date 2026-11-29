@@ -13,11 +13,11 @@ if [[ "$EUID" != 0 || -z "${SUDO_USER:-}" || "$SUDO_USER" == root ]]; then
     exit 1
 fi
 
-task_client=/opt/atd/jtop/bin/python
-# kart 等で導入済みの場合も、同版のクライアントと稼働中サービスを再利用できる。
-if [[ ! -x "$task_client" ]]; then task_client=/usr/bin/python3; fi
 task_check="${task_project_dir}/docker/scripts/check-jtop.py"
-if ! timeout 15s "$task_client" -I "$task_check" >/dev/null 2>&1; then
+# kart 等の同版サービスは再利用し、旧 ATD の venv を参照する unit は移行する。
+task_service_exec="$(systemctl show --property=ExecStart --value jtop.service 2>/dev/null || true)"
+if [[ "$task_service_exec" == *'/opt/atd/jtop/'* ]] \
+    || ! timeout 15s /usr/bin/python3 -I "$task_check" >/dev/null 2>&1; then
     task_setup_dir="$(mktemp -d)"
     trap 'rm -rf -- "$task_setup_dir"' EXIT
     if [[ "$task_uv" != /* || ! -x "$task_uv" ]]; then
@@ -29,29 +29,12 @@ if ! timeout 15s "$task_client" -I "$task_check" >/dev/null 2>&1; then
         fi
     fi
     bash "${task_project_dir}/docker/scripts/install-jtop.sh" "$task_uv"
-    getent group jtop >/dev/null || groupadd --system jtop
-    task_unit="$task_setup_dir/jtop.service"
-    cat > "$task_unit" <<'UNIT'
-[Unit]
-Description=ATD Jetson statistics (jtop)
-After=systemd-modules-load.service
-
-[Service]
-Environment=JTOP_SERVICE=True
-ExecStart=/opt/atd/jtop/bin/python -I -m jtop --force
-Restart=on-failure
-RestartSec=10s
-
-[Install]
-WantedBy=multi-user.target
-UNIT
-    install -m 0644 -- "$task_unit" /etc/systemd/system/jtop.service
-    systemctl daemon-reload
+    /usr/bin/python3 -I -m jtop --install-service
     systemctl enable jtop.service
     systemctl restart jtop.service
     # systemd の起動完了後、jtop が初期化して socket を作るまで待つ。
     timeout 15s bash -c 'until [[ -S /run/jtop.sock ]]; do sleep 0.2; done'
-    timeout 15s /opt/atd/jtop/bin/python -I "$task_check"
+    timeout 15s /usr/bin/python3 -I "$task_check"
 fi
 usermod -aG jtop "$SUDO_USER"
 printf '再ログイン後に jtop グループが反映されます。\n'

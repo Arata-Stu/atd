@@ -222,9 +222,7 @@ if $task_dry_run; then exit 0; fi
 task_check_jtop=false
 if [[ "$task_host" = jetson && "$(uname -s)" = Linux && "$(uname -m)" = aarch64 ]]; then
     task_check_jtop=true
-    task_jtop_python=/opt/atd/jtop/bin/python
-    if [[ ! -x "$task_jtop_python" ]]; then task_jtop_python=/usr/bin/python3; fi
-    if ! timeout 15s "$task_jtop_python" -I "${task_project_dir}/docker/scripts/check-jtop.py"; then
+    if ! timeout 15s /usr/bin/python3 -I "${task_project_dir}/docker/scripts/check-jtop.py"; then
         if [[ " $(id -nG "$(id -un)") " == *" jtop "* && " $(id -nG) " != *" jtop "* ]]; then
             fail '現在のシェルに jtop グループが反映されていません。SSH を接続し直すか、newgrp jtop で新しいシェルを開いて再実行してください'
         fi
@@ -324,7 +322,7 @@ if $task_attach; then
         || fail "コンテナの初期設定が完了していません。起動ログを確認してください"
     [[ "$task_ready" = "$ATD_RUNTIME_REV" ]] || fail "コンテナの初期設定が未完了、または現在の設定と異なります"
     if $task_check_jtop; then
-        docker exec -u admin "$task_container_name" timeout 15s /opt/atd/jtop/bin/python -I \
+        docker exec -u admin "$task_container_name" timeout 15s /usr/bin/python3 -I \
             /opt/atd/scripts/check-jtop.py \
             || fail 'コンテナの jtop に接続できません。ホストのサービス再起動後はコンテナを再作成してください'
     fi

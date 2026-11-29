@@ -392,8 +392,8 @@ class CompositionTests(unittest.TestCase):
                     arguments = {e.args[0]: e.default_value for e in entities if hasattr(e, 'default_value')}
                     self.assertEqual(arguments['jtop'], 'true')
                     self.assertEqual(arguments['jtop_config'], '/share/atd_bringup/config/jetson_stats.yaml')
-                    self.assertEqual((node.executable, node.name, node.prefix),
-                                     ('jtop', 'jtop', '/opt/atd/jtop/bin/python'))
+                    self.assertEqual((node.executable, node.name), ('jtop', 'jtop'))
+                    self.assertFalse(hasattr(node, 'prefix'))
                     self.assertEqual(node.parameters[0].name, 'jtop_config')
                     self.assertEqual(node.condition.args[0].name, 'jtop')
                     self.assertEqual(node.remappings, [('diagnostics', '/system/jetson/diagnostics')])

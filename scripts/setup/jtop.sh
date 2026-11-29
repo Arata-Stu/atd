@@ -17,15 +17,27 @@ task_client=/opt/atd/jtop/bin/python
 # kart 等で導入済みの場合も、同版のクライアントと稼働中サービスを再利用できる。
 if [[ ! -x "$task_client" ]]; then task_client=/usr/bin/python3; fi
 task_check="${task_project_dir}/docker/scripts/check-jtop.py"
-if ! timeout 15s "$task_client" -I "$task_check"; then
+if ! timeout 15s "$task_client" -I "$task_check" >/dev/null 2>&1; then
+    task_setup_dir="$(mktemp -d)"
+    trap 'rm -rf -- "$task_setup_dir"' EXIT
     if [[ "$task_uv" != /* || ! -x "$task_uv" ]]; then
-        printf 'ホストに uv を導入して再実行してください。手順: docs/setup/jetson.md\n' >&2
-        exit 1
+        # Docker と同じ固定版の Jetson 用公式バイナリを一時利用する。
+        task_uv_version=0.13.8
+        task_uv_platform=uv-aarch64-unknown-linux-gnu
+        task_uv_sha256=74f2f5c6024d397481db228db8fc25eed420db192243f88438c118e7e013e585
+        task_uv_archive="$task_setup_dir/$task_uv_platform.tar.gz"
+        printf 'jtop の導入に使う uv %s を一時取得します。\n' "$task_uv_version"
+        curl --fail --silent --show-error --location --retry 2 \
+            "https://github.com/astral-sh/uv/releases/download/$task_uv_version/$task_uv_platform.tar.gz" \
+            --output "$task_uv_archive"
+        printf '%s  %s\n' "$task_uv_sha256" "$task_uv_archive" | sha256sum --check --status \
+            || { printf 'uv アーカイブの SHA-256 が一致しません。\n' >&2; exit 1; }
+        tar -xzf "$task_uv_archive" -C "$task_setup_dir" "$task_uv_platform/uv"
+        task_uv="$task_setup_dir/$task_uv_platform/uv"
     fi
     bash "${task_project_dir}/docker/scripts/install-jtop.sh" "$task_uv"
     getent group jtop >/dev/null || groupadd --system jtop
-    task_unit="$(mktemp)"
-    trap 'rm -f -- "$task_unit"' EXIT
+    task_unit="$task_setup_dir/jtop.service"
     cat > "$task_unit" <<'UNIT'
 [Unit]
 Description=ATD Jetson statistics (jtop)

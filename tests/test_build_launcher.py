@@ -71,11 +71,11 @@ class BuildLauncherTests(unittest.TestCase):
             'atd_pc_dev', '/usr/local/bin/atd-shell', HELPER]])
         self.assertFalse(self.sentinel.exists())
 
-    def test_colcon_options_need_no_profile_action_or_separator(self):
-        result = self.invoke('--packages-up-to', 'atd_web_bridge', '--symlink-install')
+    def test_build_options_need_no_profile_action_or_separator(self):
+        result = self.invoke('--jobs', '3', '--packages-up-to', 'atd_web_bridge', '--symlink-install')
         self.assertEqual(result.returncode, 0, result.stderr)
         command, = self.commands()
-        self.assertEqual(command[-4:], [HELPER, '--packages-up-to', 'atd_web_bridge', '--symlink-install'])
+        self.assertEqual(command[-6:], [HELPER, '--jobs', '3', '--packages-up-to', 'atd_web_bridge', '--symlink-install'])
         self.assertFalse(self.sentinel.exists())
 
     def test_host_override_and_dry_run_do_not_call_docker(self):

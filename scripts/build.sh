@@ -8,13 +8,15 @@ while (($#)); do
     case "$1" in
         -h|--help)
             cat <<'EOF'
-使い方: scripts/build.sh [--host notebook|pc|jetson] [--dry-run] [colcon build の引数...]
+使い方: scripts/build.sh [--host notebook|pc|jetson] [--dry-run] [--jobs N] [colcon build の引数...]
 
 例: scripts/build.sh
     scripts/build.sh --packages-up-to atd_web_bridge
+    scripts/build.sh --jobs 4 --packages-up-to atd_web_bridge
     scripts/build.sh --dry-run --packages-select atd_teleop
 
 PC / Jetson は自動判定します。--host / --dry-run は build 引数より前に指定します。
+--jobs N はパッケージを順次処理し、各 CMake ビルドの並列ジョブを N に制限します。
 起動済み Docker を使用します。先に scripts/dev.sh で起動してください。
 EOF
             exit 0 ;;

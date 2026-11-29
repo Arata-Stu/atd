@@ -36,7 +36,8 @@ if sys.argv[1:2] == ['-I']:
     os.execv(sys.executable, [sys.executable, *sys.argv[1:]])
 with open(os.environ['ATD_TEST_BUILD_LOG'], 'w') as stream:
     json.dump({'args': sys.argv[1:], 'cwd': os.getcwd(), 'venv': os.environ.get('VIRTUAL_ENV'),
-               'env': {key: os.environ.get(key) for key in ('RMW_IMPLEMENTATION', 'ROS_DISCOVERY_SERVER', 'ATD_TEST_OVERLAY', 'PYTHONPATH', 'PATH')}}, stream)
+               'env': {key: os.environ.get(key) for key in ('RMW_IMPLEMENTATION', 'ROS_DISCOVERY_SERVER',
+                       'ATD_TEST_OVERLAY', 'PYTHONPATH', 'PATH', 'MAKEFLAGS', 'CMAKE_BUILD_PARALLEL_LEVEL')}}, stream)
 sys.exit(int(os.environ.get('ATD_TEST_BUILD_EXIT', '0')))
 """)
         python.chmod(0o755)

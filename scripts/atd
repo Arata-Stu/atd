@@ -76,7 +76,7 @@ usage() {
         atd --list                この環境で使えるコマンドを表示
         atd COMMAND [引数...]     選択したスクリプトを直接実行
 
-例: atd build --packages-up-to atd_bringup
+例: atd build --jobs 4 --packages-up-to atd_bringup
     atd bluetooth status
     atd hotspot on --band 5
     atd web prepare
@@ -245,8 +245,18 @@ run_from_menu() {
     action="$(choose "$title" "${options[@]}" back '前のメニューへ')" || return 0
     [[ "$action" != back ]] || return 0
     case "$key/$action" in
-        build/all|performance/apply|cache/prune) "$@" ;;
-        build/*) "$@" --packages-up-to "$action" ;;
+        build/*)
+            local jobs
+            while true; do
+                printf '並列ビルド数（正の整数、空 Enter で既定）> ' >&2
+                IFS= read -r jobs || return 0
+                if [[ -z "$jobs" || "$jobs" =~ ^[1-9][0-9]*$ ]]; then break; fi
+                printf '正の整数を入力してください。\n' >&2
+            done
+            if [[ "$action" != all ]]; then set -- "$@" --packages-up-to "$action"; fi
+            if [[ -n "$jobs" ]]; then set -- "$@" --jobs "$jobs"; fi
+            "$@" ;;
+        performance/apply|cache/prune) "$@" ;;
         replay/saved-map)
             local correction display
             correction="$(choose "$title / 地図補正" cuvslam 'cuVSLAM（cuVGL で初期位置を推定・既定）' \

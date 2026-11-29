@@ -48,6 +48,26 @@ class BuildRuntimeTests(PythonEnvironmentFixture, unittest.TestCase):
             '/usr/bin/colcon', 'build', '--base-paths', str(self.workspace / 'src'), '--cmake-args',
             '-DPython3_EXECUTABLE=' + str(self.venv('ros') / 'bin/python'), '-DCMAKE_BUILD_TYPE=Release'])
 
+    def test_jobs_limits_cmake_build_with_one_package_at_a_time(self):
+        result = self.invoke('--packages-select', 'atd_example', '--jobs', '3',
+                             env={'MAKEFLAGS': '-j12', 'CMAKE_BUILD_PARALLEL_LEVEL': '12'})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        build = self.build()
+        self.assertEqual(build['args'][4:8], ['--packages-select', 'atd_example', '--executor', 'sequential'])
+        self.assertEqual(build['env']['MAKEFLAGS'], '-j3')
+        self.assertEqual(build['env']['CMAKE_BUILD_PARALLEL_LEVEL'], '3')
+
+    def test_invalid_jobs_do_not_start_build_preparation(self):
+        for arguments in (('--jobs',), ('--jobs=0',), ('--jobs', '-2'),
+                          ('--jobs=2', '--jobs', '3'), ('--executor=parallel', '--jobs=2'),
+                          ('--jobs=2', '--parallel-workers', '3')):
+            with self.subTest(arguments=arguments):
+                result = self.invoke(*arguments)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn('--jobs', result.stderr)
+                self.assertEqual(self.calls(), [])
+                self.assertFalse(self.build_log.exists())
+
     def test_python_cmake_override_and_repeated_cmake_groups_are_rejected(self):
         for arguments in (
                 ('--cmake-args', '-DPython3_EXECUTABLE:FILEPATH=/usr/bin/python3'),

@@ -4,13 +4,16 @@ set -euo pipefail
 
 usage() {
     cat <<'EOF'
-使い方: atd-build [colcon build の引数...]
+使い方: atd-build [--jobs N] [colcon build の引数...]
 
 例: atd-build
     atd-build --packages-up-to atd_web_bridge
+    atd-build --jobs 4 --packages-up-to atd_web_bridge
     atd-build --packages-select atd_teleop --cmake-args -DCMAKE_BUILD_TYPE=Release
 
 ROS 用 Python・CMake interpreter と workspace の src を使います。
+--jobs N はパッケージを順次処理し、各 CMake ビルドの並列ジョブを N に制限します。
+colcon の --executor / --parallel-workers とは併用できません。
 通常のコンテナユーザーから実行してください。
 EOF
 }
@@ -30,7 +33,11 @@ for task_arg in "$@"; do
 done
 if ! $task_has_base_paths; then task_build+=(--base-paths "${task_workspace}/src"); fi
 task_has_cmake=false
-for task_arg in "$@"; do
+task_jobs=''
+task_has_executor=false
+while (($#)); do
+    task_arg="$1"
+    shift
     task_cmake_value="$task_arg"
     case "$task_arg" in --cmake-args=*) task_cmake_value="${task_arg#*=}" ;; esac
     case "$task_cmake_value" in
@@ -38,6 +45,20 @@ for task_arg in "$@"; do
             fail 'Python interpreter は ros 環境に固定します。Python executable の CMake 上書きは指定しないでください' ;;
     esac
     case "$task_arg" in
+        --jobs|--jobs=*)
+            [[ -z "$task_jobs" ]] || fail '--jobs は一度だけ指定してください'
+            if [[ "$task_arg" = --jobs ]]; then
+                task_jobs="${1:-}"
+            else
+                task_jobs="${task_arg#*=}"
+            fi
+            [[ "$task_jobs" =~ ^[1-9][0-9]*$ ]] || fail '--jobs には正の整数を指定してください'
+            if [[ "$task_arg" = --jobs ]]; then shift; fi
+            ;;
+        --executor|--executor=*|--parallel-workers|--parallel-workers=*)
+            task_has_executor=true
+            task_build+=("$task_arg")
+            ;;
         --cmake-args|--cmake-args=*)
             $task_has_cmake && fail '--cmake-args は一度だけ指定してください'
             task_has_cmake=true
@@ -47,9 +68,17 @@ for task_arg in "$@"; do
         *) task_build+=("$task_arg") ;;
     esac
 done
+if [[ -n "$task_jobs" ]]; then
+    ! $task_has_executor || fail '--jobs と --executor / --parallel-workers は併用できません'
+    task_build+=(--executor sequential)
+fi
 if ! $task_has_cmake; then task_build+=(--cmake-args "-DPython3_EXECUTABLE=${task_venv}/bin/python"); fi
 atd_python_describe
 atd_python_sync
 atd_python_activate
 cd -- "$task_workspace"
+if [[ -n "$task_jobs" ]]; then
+    # MAKEFLAGS の -j で colcon-cmake の CPU 数に基づく引数追加を抑え、CMake 側にも上限を渡す。
+    export MAKEFLAGS="-j${task_jobs}" CMAKE_BUILD_PARALLEL_LEVEL="$task_jobs"
+fi
 exec "${task_build[@]}"

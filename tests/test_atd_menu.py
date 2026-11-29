@@ -372,8 +372,10 @@ exit 130
         package = self.root / 'ros2_ws/src/atd_teleop'
         package.mkdir(parents=True)
         (package / 'package.xml').touch()
-        self.menu(picks=['build', 'atd_teleop', 'quit'])
-        self.assert_call('build.sh', '--packages-up-to', 'atd_teleop')
+        self.menu(picks=['build', 'atd_teleop', 'quit'], keys=b'0\n3\n')
+        self.assert_call('build.sh', '--packages-up-to', 'atd_teleop', '--jobs', '3')
+        self.menu(picks=['build', 'all', 'quit'], keys=b'\n')
+        self.assert_call('build.sh')
 
     def test_fzf_cancel_and_quit_do_not_dispatch(self):
         for picks in (['cancel'], ['quit'], ['hotspot', 'cancel', 'quit']):

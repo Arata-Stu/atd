@@ -30,6 +30,35 @@ class CacheTests(unittest.TestCase):
             self.assertFalse(cache.input_status()['ready'])
             self.assertEqual(cache.input_status()['availability']['status'], 'stale')
 
+    def test_button_capture_keeps_a_tap_between_observations_and_ignores_sticks(self):
+        cache = Cache()
+        raw = {'axes': [0.] * 18, 'buttons': [0] * 305, 'frame': 'atd_joy_raw_1'}
+        cache.put('raw', raw)
+        raw['axes'][0] = 1.
+        cache.put('raw', raw)
+        self.assertEqual(cache.input_status()['button_capture']['sequence'], 0)
+        raw['buttons'][304] = 1
+        cache.put('raw', raw)
+        cache.put('raw', raw)
+        raw['buttons'][304] = 0
+        cache.put('raw', raw)
+        state = cache.input_status()
+        self.assertEqual(state['raw']['buttons'][304], 0)
+        self.assertEqual(state['button_capture'], {'sequence': 1, 'presses': [
+            {'sequence': 1, 'bindings': [dict(source='button', code=304, direction=1, threshold=.5)]},
+        ]})
+
+    def test_button_capture_uses_dpad_direction_and_resets_on_device_change(self):
+        cache = Cache()
+        raw = {'axes': [0.] * 18, 'buttons': [0], 'frame': 'atd_joy_raw_1'}
+        cache.put('raw', raw)
+        raw['axes'][17] = -1.
+        cache.put('raw', raw)
+        self.assertEqual(cache.input_status()['button_capture']['presses'][0]['bindings'],
+                         [dict(source='axis', code=17, direction=-1, threshold=.5)])
+        cache.put('raw', {**raw, 'frame': 'atd_joy_raw_2', 'buttons': [1]})
+        self.assertEqual(cache.input_status()['button_capture'], {'sequence': 1, 'presses': []})
+
     def test_profile_requires_fresh_config_state_and_revision(self):
         with tempfile.TemporaryDirectory() as folder:
             store = ProfileStore(Path(folder) / 'profile.yaml')

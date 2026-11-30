@@ -5,7 +5,7 @@ import { sameTeleopProfile, teleopCanResume, teleopConnectionMatches, teleopEven
 import type { AxisRole, BridgeIdentity, ButtonRole, JoySample, TeleopProfile, TeleopProfileResult, TeleopState } from './teleop_profile';
 
 const AXIS_LABELS: Record<string, string> = { left_x: '左スティック X', left_y: '左スティック Y', right_x: '右スティック X', right_y: '右スティック Y', l2: 'L2', r2: 'R2', dpad_x: '十字キー X', dpad_y: '十字キー Y' };
-const BUTTON_LABELS: Record<string, string> = { cross: '×', circle: '○', triangle: '△', square: '□', l1: 'L1', r1: 'R1', l2: 'L2', r2: 'R2', create: 'Create', options: 'Options', ps: 'PS', l3: 'L3', r3: 'R3', dpad_up: '↑', dpad_down: '↓', dpad_left: '←', dpad_right: '→' };
+export const BUTTON_LABELS: Record<string, string> = { cross: '×', circle: '○', triangle: '△', square: '□', l1: 'L1', r1: 'R1', l2: 'L2', r2: 'R2', create: 'Create', options: 'Options', ps: 'PS', l3: 'L3', r3: 'R3', dpad_up: '↑', dpad_down: '↓', dpad_left: '←', dpad_right: '→' };
 const ROLE_LABELS: Record<ButtonRole, string> = { enable: '運転許可の要求（押下中）', record_start: '記録開始の要求', record_stop: '記録終了の要求' };
 
 export function TeleopSettingsPanel({ normalized, inputReady, inputReceivedAt, notify, onDirty }: {

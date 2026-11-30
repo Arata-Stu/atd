@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import copy
+from collections import deque
 import hashlib
 import json
 import math
@@ -20,10 +21,40 @@ class Cache:
         self.fresh_s = fresh_s
         self.lock = threading.RLock()
         self.samples = {}
+        self.button_sequence = 0
+        self.button_presses = deque(maxlen=16)
 
     def put(self, key, value):
         with self.lock:
-            self.samples[key] = (time.monotonic(), copy.deepcopy(value))
+            now = time.monotonic()
+            if key == 'raw':
+                self._capture_button_presses(value, now)
+            self.samples[key] = (now, copy.deepcopy(value))
+
+    def _capture_button_presses(self, raw, now):
+        previous = self.samples.get('raw')
+        if previous is None or now - previous[0] > self.fresh_s or previous[1]['frame'] != raw['frame']:
+            self.button_presses.clear()
+            return
+        old = previous[1]
+        presses = [
+            dict(source='button', code=code, direction=1, threshold=.5)
+            for code, (before, after) in enumerate(zip(old['buttons'], raw['buttons']))
+            if after and not before
+        ]
+        if not presses:
+            # DualSense reports the directional pad as Linux ABS_HAT0X/Y.
+            # Stick and trigger axes are calibrated separately.
+            presses = [
+                dict(source='axis', code=code, direction=direction, threshold=.5)
+                for code in (16, 17)
+                if code < min(len(old['axes']), len(raw['axes']))
+                for direction in (-1, 1)
+                if old['axes'][code] * direction < .5 <= raw['axes'][code] * direction
+            ]
+        if presses:
+            self.button_sequence += 1
+            self.button_presses.append(dict(sequence=self.button_sequence, bindings=presses))
 
     def invalidate(self, *keys):
         with self.lock:
@@ -40,11 +71,13 @@ class Cache:
             return {**copy.deepcopy(value), 'age_s': age, 'stale': age > self.fresh_s}
 
     def input_status(self):
-        raw, normalized, status = (self.get(k) for k in ('raw', 'normalized', 'status'))
+        with self.lock:
+            raw, normalized, status = (self.get(k) for k in ('raw', 'normalized', 'status'))
+            button_capture = dict(sequence=self.button_sequence, presses=list(self.button_presses))
         fresh = bool(status and not status['stale'])
         # Raw and status must describe the same physical device generation.
         generation_ok = bool(raw and status and raw.get('frame') == 'atd_joy_raw_' + str(status.get('generation')))
-        return dict(raw=raw, normalized=normalized, status=status,
+        return dict(raw=raw, normalized=normalized, status=status, button_capture=button_capture,
                     device_connected=bool(fresh and status.get('connected') and raw and not raw['stale'] and generation_ok),
                     ready=bool(fresh and status.get('ready') and generation_ok and raw and not raw['stale'] and normalized and not normalized['stale']),
                     configuring=status.get('configuring') if fresh else None,

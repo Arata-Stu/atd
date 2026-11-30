@@ -11,13 +11,14 @@ import yaml
 AXES = ("left_x", "left_y", "right_x", "right_y", "l2", "r2", "dpad_x", "dpad_y")
 BUTTONS = ("cross", "circle", "triangle", "square", "l1", "r1", "l2", "r2",
            "create", "options", "ps", "l3", "r3", "dpad_up", "dpad_down", "dpad_left", "dpad_right")
+BUTTON_ROLES = ("enable", "auto_enable", "record_start", "record_stop")
 
 
 def default_profile():
     return {"version": 1, "axes": {
         role: {"axis": "", "subtract_axis": "", "scale": 1.0}
         for role in ("steering", "throttle")},
-        "buttons": {role: "" for role in ("enable", "record_start", "record_stop")}}
+        "buttons": dict.fromkeys(BUTTON_ROLES, "")}
 
 
 def _keys(value, keys):
@@ -36,7 +37,11 @@ def validate(profile):
     if type(profile["version"]) is not int or profile["version"] != 1:
         raise ValueError("操作割り当ての version は整数 1 を指定してください")
     _keys(profile["axes"], ("steering", "throttle"))
-    _keys(profile["buttons"], ("enable", "record_start", "record_stop"))
+    buttons = profile["buttons"]
+    if isinstance(buttons, dict) and "auto_enable" in buttons:
+        _keys(buttons, BUTTON_ROLES)
+    else:
+        _keys(buttons, ("enable", "record_start", "record_stop"))
     result = default_profile()
     for role, binding in profile["axes"].items():
         _keys(binding, ("axis", "subtract_axis", "scale"))

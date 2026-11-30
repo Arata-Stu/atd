@@ -11,5 +11,6 @@ axes:
     scale: 1.0
 buttons:
   enable: ''
+  auto_enable: ''
   record_start: ''
   record_stop: ''

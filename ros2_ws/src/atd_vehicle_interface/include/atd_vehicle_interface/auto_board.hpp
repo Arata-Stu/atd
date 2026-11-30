@@ -58,6 +58,20 @@ public:
     return true;
   }
 
+  bool drive_manual(double steering, double throttle)
+  {
+    if (braking()) {return false;}
+    manual_write_ = true;
+    try {
+      const bool sent = ManualBoard::drive(steering, throttle);
+      manual_write_ = false;
+      return sent;
+    } catch (...) {
+      manual_write_ = false;
+      throw;
+    }
+  }
+
   void stop_forward()
   {
     if (braking()) {return;}
@@ -100,7 +114,8 @@ protected:
     }
     const auto steer = quantize(steering), drive = quantize(throttle);
     command_ = BoardCommand{wall_ns(), seq,
-      !enabled ? "disable" : drive < 0 ? "brake" : phase() == Phase::arming ? "arm" : "drive",
+      !enabled ? "disable" : manual_write_ ? "manual" :
+      drive < 0 ? "brake" : phase() == Phase::arming ? "arm" : "drive",
       steer / 1000., drive / 1000., enabled ? std::optional(1500 + steer / 2) : std::nullopt,
       enabled ? std::optional(1500 - drive / 2) : std::nullopt};
   }
@@ -125,6 +140,7 @@ private:
   }
 
   double level_;
+  bool manual_write_{};
   int64_t hold_;
   std::optional<int64_t> brake_until_;
   std::optional<uint32_t> first_forward_;

@@ -463,6 +463,7 @@ class CompositionTests(unittest.TestCase):
             entities = runpy.run_path(str(launch))['generate_launch_description']().entities
         arguments = {e.args[0]: e.default_value for e in entities if hasattr(e, 'default_value')}
         self.assertNotIn('joy_drive', arguments)
+        self.assertEqual(arguments['joy_modes'], 'false')
         self.assertEqual(arguments['max_speed_mps'], '0.5')
         self.assertEqual(arguments['auto_calibration_path'], '/data/results/runs/vehicle/auto_drive.yaml')
         writer, = [e for e in entities if getattr(e, 'package', None) == 'atd_vehicle_interface']
@@ -475,6 +476,8 @@ class CompositionTests(unittest.TestCase):
         self.assertEqual(params['serial'].args[0].name, 'pico_serial')
         self.assertEqual(params['map_id'].args[0].name, 'map_id')
         self.assertEqual(params['line'].args[0].name, 'line')
+        self.assertEqual(params['joy_modes'].args[0].name, 'joy_modes')
+        self.assertIs(params['joy_modes'].value_type, bool)
         self.assertTrue(params['drive_tuning'])
         self.assertEqual(params['results_root'].args[0].name, 'results_root')
         groups = [e.actions[0] for e in entities if hasattr(e, 'actions')]

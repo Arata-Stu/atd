@@ -21,19 +21,26 @@ public:
   }
 
   template<typename Message>
-  void receive(const Message & msg, int64_t wall, int64_t steady)
+  static int64_t valid_stamp(const Message & msg, int64_t wall)
   {
     const auto & stamp = msg.header.stamp;
     const auto source = static_cast<int64_t>(stamp.sec) * 1000000000 + stamp.nanosec;
-    std::pair<double, double> axes{msg.steering, msg.throttle};
     if (!msg.valid || msg.source != "joy" || msg.header.frame_id != "atd_gamepad" ||
       stamp.sec < 0 || stamp.nanosec >= 1000000000 || source <= 0 || wall < source ||
-      wall - source >= kTimeoutNs || !std::isfinite(axes.first) || !std::isfinite(axes.second) ||
-      std::abs(axes.first) > 1. || std::abs(axes.second) > 1.)
+      wall - source >= kTimeoutNs || !std::isfinite(msg.steering) || !std::isfinite(msg.throttle) ||
+      std::abs(msg.steering) > 1. || std::abs(msg.throttle) > 1.)
     {
-      invalidate();
-      return;
+      return 0;
     }
+    return source;
+  }
+
+  template<typename Message>
+  void receive(const Message & msg, int64_t wall, int64_t steady)
+  {
+    const auto source = valid_stamp(msg, wall);
+    const std::pair<double, double> axes{msg.steering, msg.throttle};
+    if (!source) {invalidate(); return;}
     if (source <= stamp_) {
       if (source != stamp_ || axes_ != std::optional(axes)) {invalidate();}
       return;

@@ -21,7 +21,7 @@ class ProfileTests(unittest.TestCase):
         value = profile.default_profile()
         value['axes']['steering'] = dict(axis='left_x', subtract_axis='', scale=-.6)
         value['axes']['throttle'] = dict(axis='r2', subtract_axis='l2', scale=.3)
-        value['buttons'].update(enable='r1', record_start='cross', record_stop='circle')
+        value['buttons'].update(enable='triangle', auto_enable='square', record_start='cross', record_stop='circle')
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / 'nested' / 'teleop.yaml'
             profile.save(path, value)
@@ -33,6 +33,12 @@ class ProfileTests(unittest.TestCase):
                 profile.save(path, invalid)
             self.assertEqual(path.read_bytes(), before)
             self.assertEqual(list(path.parent.iterdir()), [path])
+
+    def test_legacy_manual_binding_loads_without_automatic_permission(self):
+        value = profile.default_profile()
+        value['buttons']['enable'] = 'triangle'
+        del value['buttons']['auto_enable']
+        self.assertEqual(profile.validate(value)['buttons'], {**value['buttons'], 'auto_enable': ''})
 
     def test_unknown_keys_names_duplicate_buttons_and_strict_types_are_rejected(self):
         cases = []
@@ -50,6 +56,9 @@ class ProfileTests(unittest.TestCase):
             cases.append(value)
         value = profile.default_profile()
         value['buttons']['enable'] = value['buttons']['record_start'] = 'r1'
+        cases.append(value)
+        value = profile.default_profile()
+        value['buttons']['enable'] = value['buttons']['auto_enable'] = 'square'
         cases.append(value)
         value = profile.default_profile()
         value['axes']['steering']['extra'] = True

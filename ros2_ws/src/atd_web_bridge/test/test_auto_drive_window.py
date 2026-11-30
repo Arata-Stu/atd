@@ -87,6 +87,18 @@ def test_reject_bad_or_stale_fields_independently():
     assert frame['source'] == 'host' and frame['board']['ch3'] == 'jetson' and frame['command'] is None
 
 
+def test_dualsense_manual_output_is_distinct_from_autonomous_and_requires_fresh_command():
+    window = AutoDriveWindow()
+    data = packet(START, 'joy_manual')
+    data['command'].update(kind='manual', throttle=-.3, esc_us=1650)
+    window.receive(data, 'gid', START, 0)
+    frame = window.current('gid', START, 0)['current']
+    assert frame['source'] == 'joy' and frame['command']['throttle'] == -.3
+    data = packet(START + 100 * MS, 'joy_manual')
+    window.receive(data, 'gid', START + 100 * MS, 100 * MS)
+    assert window.current('gid', START + 100 * MS, 100 * MS)['current']['source'] == 'host'
+
+
 def test_publisher_session_clock_and_history_boundaries():
     window = AutoDriveWindow()
     for i in range(800):

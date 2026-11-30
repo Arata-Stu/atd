@@ -8,7 +8,7 @@ from .drive_monitor import CDC0_TIMEOUT_S, ch3_position
 NS = 1_000_000_000
 STATUS_TTL = .5
 HISTORY_S = 15.
-STATES = ('driving', 'braking', 'latched_stop', 'arming', 'propo', 'standby', 'disconnected')
+STATES = ('driving', 'joy_manual', 'braking', 'latched_stop', 'arming', 'propo', 'standby', 'disconnected')
 
 
 def _integer(value, lo, hi):
@@ -50,7 +50,7 @@ def _command(doc, now):
     kind = doc.get('kind')
     steer, throttle = doc.get('steering'), doc.get('throttle')
     servo, esc = doc.get('servo_us'), doc.get('esc_us')
-    if (kind not in ('drive', 'arm', 'disable', 'brake') or not _number(steer, -1, 1)
+    if (kind not in ('drive', 'manual', 'arm', 'disable', 'brake') or not _number(steer, -1, 1)
             or not _number(throttle, -1, 1) or kind == 'drive' and throttle < 0
             or kind == 'brake' and throttle >= 0 or kind in ('arm', 'disable') and (steer or throttle)):
         return None
@@ -83,6 +83,8 @@ def _source(board, state, command):
     if path == 1 and board['selector'] == 0:
         return 'propo'
     if path == 2 and board['selector'] == 1:
+        if state == 'joy_manual' and command and command['kind'] == 'manual':
+            return 'joy'
         active_kind = {'braking': 'brake', 'driving': 'drive'}.get(state)
         return 'autonomous' if command and command['kind'] == active_kind else 'host'
     return 'standby' if path == 0 else 'unknown'

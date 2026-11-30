@@ -1,12 +1,15 @@
 import { useEffect, useRef, useState } from 'react';
 import { api } from './api';
 import { Icon, Tag } from './workspace_ui';
-import { sameTeleopProfile, teleopCanResume, teleopConnectionMatches, teleopEventReasonText, teleopFresh, teleopPreview, teleopProfileIssue, teleopReasonText, teleopRecordingAssigned, teleopRolesAssigned } from './teleop_profile';
+import { TELEOP_BUTTON_ROLES, sameTeleopProfile, teleopCanResume, teleopConnectionMatches, teleopEventReasonText, teleopFresh, teleopPreview, teleopProfileIssue, teleopReasonText, teleopRecordingAssigned, teleopRolesAssigned } from './teleop_profile';
 import type { AxisRole, BridgeIdentity, ButtonRole, JoySample, TeleopProfile, TeleopProfileResult, TeleopState } from './teleop_profile';
 
 const AXIS_LABELS: Record<string, string> = { left_x: '左スティック X', left_y: '左スティック Y', right_x: '右スティック X', right_y: '右スティック Y', l2: 'L2', r2: 'R2', dpad_x: '十字キー X', dpad_y: '十字キー Y' };
 export const BUTTON_LABELS: Record<string, string> = { cross: '×', circle: '○', triangle: '△', square: '□', l1: 'L1', r1: 'R1', l2: 'L2', r2: 'R2', create: 'Create', options: 'Options', ps: 'PS', l3: 'L3', r3: 'R3', dpad_up: '↑', dpad_down: '↓', dpad_left: '←', dpad_right: '→' };
-const ROLE_LABELS: Record<ButtonRole, string> = { enable: '運転許可の要求（押下中）', record_start: '記録開始の要求', record_stop: '記録終了の要求' };
+const ROLE_LABELS: Record<ButtonRole, string> = {
+  enable: '手動運転介入（押している間）', auto_enable: '自動運転許可（停止付近で押す）',
+  record_start: '記録開始の要求', record_stop: '記録終了の要求',
+};
 
 export function TeleopSettingsPanel({ normalized, inputReady, inputReceivedAt, notify, onDirty }: {
   normalized: JoySample | null; inputReady: boolean; inputReceivedAt: number;
@@ -106,7 +109,7 @@ export function TeleopSettingsPanel({ normalized, inputReady, inputReceivedAt, n
       </div>
       {saved && fresh && matching && !applied && <p className="small-note">保存した設定と、Jetsonで読み込まれた設定が一致していません。</p>}
       {profile && <>
-        <div className="mapping-scroll"><table className="mapping-table"><thead><tr><th>役割</th><th>主入力</th><th>差し引く入力</th><th>倍率・反転</th><th>編集内容のプレビュー</th></tr></thead><tbody>
+        <div className="mapping-scroll"><table className="mapping-table"><thead><tr><th>役割</th><th>＋側の入力</th><th>−側の入力</th><th>倍率・反転</th><th>編集中の値</th></tr></thead><tbody>
           {(['steering', 'throttle'] as const).map(role => <tr key={role}>
             <td><strong>{role === 'steering' ? '操舵' : 'スロットル'}</strong><small>{role === 'steering' ? '＋ 左 / − 右' : '＋ 前進要求 / − 後退要求'}</small></td>
             <td><select aria-label={`${role} 主入力`} disabled={!configuring || busy} value={profile.axes[role].axis} onChange={e => editAxis(role, { axis: e.target.value })}>{selectOptions(axes, AXIS_LABELS)}</select></td>
@@ -115,9 +118,15 @@ export function TeleopSettingsPanel({ normalized, inputReady, inputReceivedAt, n
             <td>{preview?.[role]?.toFixed(2) ?? '—'}</td>
           </tr>)}
         </tbody></table></div>
-        <p className="small-note">値は（主入力 − 差し引く入力）× 倍率を −1 ～ 1 に制限します。片方の入力だけでも割り当てられます。</p>
+        <div className="button-row">
+          <button className="button" disabled={!configuring || busy || !axes.includes('r2') || !axes.includes('l2')}
+            onClick={() => editAxis('throttle', {axis: 'r2', subtract_axis: 'l2', scale: Math.abs(profile.axes.throttle.scale)})}>
+            R2 で前進・L2 で後退を割り当て
+          </button>
+        </div>
+        <p className="small-note">スロットルは（＋側の入力 − −側の入力）× 倍率です。R2 と L2 を同じ深さまで押すと中立になります。</p>
         <div className="mapping-scroll"><table className="mapping-table"><thead><tr><th>ボタンの役割</th><th>標準ボタン</th></tr></thead><tbody>
-          {(['enable', 'record_start', 'record_stop'] as const).map(role => <tr key={role}><td><strong>{ROLE_LABELS[role]}</strong></td><td><select aria-label={`${role} 標準ボタン`} disabled={!configuring || busy} value={profile.buttons[role]} onChange={e => editButton(role, e.target.value)}>{selectOptions(buttons, BUTTON_LABELS)}</select></td></tr>)}
+          {TELEOP_BUTTON_ROLES.map(role => <tr key={role}><td><strong>{ROLE_LABELS[role]}</strong></td><td><select aria-label={ROLE_LABELS[role]} disabled={!configuring || busy} value={profile.buttons[role] ?? ''} onChange={e => editButton(role, e.target.value)}>{selectOptions(buttons, BUTTON_LABELS)}</select></td></tr>)}
         </tbody></table></div>
         {issue && <p className="inline-note" role="alert">{issue}</p>}
         {!driveAssigned && <p className="small-note">操舵とスロットルが揃っていないため、運転指令は無効です。{recordingAssigned ? '記録ボタンの操作要求だけを再開できます。' : '記録開始・停止のどちらかを割り当てると、記録操作だけを再開できます。'}</p>}
@@ -125,7 +134,7 @@ export function TeleopSettingsPanel({ normalized, inputReady, inputReceivedAt, n
         <p className="small-note">プレビューは現在の入力と編集中の設定による計算値です。Jetsonの実際の出力とは別です。入力設定中・未接続時は表示しません。</p>
         {fresh && matching && status?.status && <><p className="small-note">運転指令: {status.status.ready ? '入力準備済み' : '無効'} · {teleopReasonText(status.status.reason)}</p><p className="small-note">記録イベント: {status.status.events_ready === true ? '入力準備済み' : status.status.events_ready === false ? '停止中／未準備' : '未確認'}{status.status.events_reason && ` · ${teleopEventReasonText(status.status.events_reason)}`}</p></>}
       </>}
-      <p className="small-note">手動走行ではプロポの CH3 を Jetson 側に切り替え、操舵とスロットルを中立にしてください。運転許可ボタンを割り当てた場合は、ボタンを保持して操作します。rosbag の記録状態はこのページ上部で確認できます。</p>
+      <p className="small-note">手動・自動を切り替えるには両方のボタンを割り当て、Jetson で autonomous joy_modes:=true を起動します。CH3 が Jetson 側のときに、手動介入ボタンで手動、離すと待機、自動運転許可ボタンで自動を選びます。</p>
     </div>
   </section>;
 }

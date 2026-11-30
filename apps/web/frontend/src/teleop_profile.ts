@@ -2,7 +2,8 @@
 export const TELEOP_AXES = ['left_x', 'left_y', 'right_x', 'right_y', 'l2', 'r2', 'dpad_x', 'dpad_y'] as const;
 export const TELEOP_BUTTONS = ['cross', 'circle', 'triangle', 'square', 'l1', 'r1', 'l2', 'r2', 'create', 'options', 'ps', 'l3', 'r3', 'dpad_up', 'dpad_down', 'dpad_left', 'dpad_right'] as const;
 export type AxisRole = 'steering' | 'throttle';
-export type ButtonRole = 'enable' | 'record_start' | 'record_stop';
+export const TELEOP_BUTTON_ROLES = ['enable', 'auto_enable', 'record_start', 'record_stop'] as const;
+export type ButtonRole = typeof TELEOP_BUTTON_ROLES[number];
 export interface TeleopAxis { axis: string; subtract_axis: string; scale: number }
 export interface TeleopProfile { version: number; axes: Record<AxisRole, TeleopAxis>; buttons: Record<ButtonRole, string> }
 export interface JoySample { axes: number[]; buttons: number[]; stale?: boolean; age_s?: number }
@@ -24,7 +25,7 @@ export function sameTeleopProfile(a: TeleopProfile | null | undefined, b: Teleop
   return (['steering', 'throttle'] as const).every(role => a.axes?.[role]?.axis === b.axes?.[role]?.axis
       && a.axes?.[role]?.subtract_axis === b.axes?.[role]?.subtract_axis
       && a.axes?.[role]?.scale === b.axes?.[role]?.scale)
-    && (['enable', 'record_start', 'record_stop'] as const).every(role => a.buttons?.[role] === b.buttons?.[role]);
+    && TELEOP_BUTTON_ROLES.every(role => (a.buttons?.[role] ?? '') === (b.buttons?.[role] ?? ''));
 }
 
 export function teleopProfileIssue(profile: TeleopProfile): string {

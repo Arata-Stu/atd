@@ -1,8 +1,8 @@
 import type { LineKind } from './types';
 
 type Switch = 'propo' | 'jetson' | 'middle' | 'unknown';
-type Source = 'autonomous' | 'propo' | 'standby' | 'host' | 'fault' | 'unknown';
-type State = 'driving' | 'braking' | 'latched_stop' | 'arming' | 'propo' | 'standby' | 'disconnected';
+type Source = 'autonomous' | 'joy' | 'propo' | 'standby' | 'host' | 'fault' | 'unknown';
+type State = 'driving' | 'joy_manual' | 'braking' | 'latched_stop' | 'arming' | 'propo' | 'standby' | 'disconnected';
 
 interface Stamped { stamp_s: number }
 interface Pulse { servo_us: number | null; esc_us: number | null }
@@ -10,7 +10,7 @@ interface AutoBoard extends Stamped, Pulse {
   serial: string; ch3: Switch; rx_mode_us: number | null; pwm_enabled: boolean;
 }
 interface SentCommand extends Stamped, Pulse {
-  kind: 'arm' | 'drive' | 'brake' | 'disable'; steering: number; throttle: number;
+  kind: 'arm' | 'drive' | 'manual' | 'brake' | 'disable'; steering: number; throttle: number;
 }
 interface AutoSpeed extends Stamped {
   target_mps: number; estimated_mps: number; tracking_session_id: string; epoch: number; validity_s: number;
@@ -25,17 +25,17 @@ export interface AutoObservation {
 }
 export const autoStates: Record<State, string> = {
   driving:'自動走行中', braking:'制動中', latched_stop:'停止要求・再開待ち', arming:'中立出力を確認中',
-  propo:'手動走行', standby:'待機', disconnected:'Pico 未接続',
+  joy_manual:'DualSense 手動走行中', propo:'手動走行', standby:'待機', disconnected:'Pico 未接続',
 };
 export const controlSources: Record<Source, string> = {
-  autonomous:'自動（Jetson）', propo:'プロポ（Pico）', standby:'待機', host:'HOST・操作元未確認',
+  autonomous:'自動（Jetson）', joy:'DualSense（Jetson）', propo:'プロポ（Pico）', standby:'待機', host:'HOST・操作元未確認',
   fault:'基板異常', unknown:'未確認',
 };
 export const switchPositions: Record<Switch, string> = {
   propo:'プロポ側', jetson:'Jetson 側', middle:'中間位置', unknown:'未確認',
 };
 export const commandLabels: Record<SentCommand['kind'], string> = {
-  arm:'中立で許可要求', drive:'走行指令', brake:'制動指令', disable:'HOST 解除',
+  arm:'中立で許可要求', drive:'走行指令', manual:'DualSense 手動指令', brake:'制動指令', disable:'HOST 解除',
 };
 const STATE_TTL = .5, IO_TTL = .15;
 export const AUTO_HISTORY_S = 15;
@@ -60,7 +60,7 @@ export function autoReadout(data: AutoObservation | null | undefined, elapsed: n
   const remaining = [deadline(state, STATE_TTL), deadline(board, IO_TTL), deadline(command, IO_TTL),
     deadline(speed, speedTtl(speed))].filter(t => t > now);
   let source: Source = board && state ? state.source : 'unknown';
-  if (source === 'autonomous' && !command) source = 'host';
+  if ((source === 'autonomous' || source === 'joy') && !command) source = 'host';
   return {state, board, command, speed, source, refreshIn: remaining.length ? Math.min(...remaining) - now : null};
 }
 

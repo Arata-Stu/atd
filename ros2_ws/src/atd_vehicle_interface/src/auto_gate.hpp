@@ -265,13 +265,19 @@ public:
   }
 
   template<typename Board>
+  void standby(Board & board)
+  {
+    if (requested) {board.disarm();}
+    requested = active = switching_ = false;
+    host_since.reset();
+  }
+
+  template<typename Board>
   std::string step(Board & board, const std::optional<BoardSample> & sample, int64_t wall, int64_t steady)
   {
     if (!sample || !sample->host) {
       const auto released = host_since.has_value();
-      if (requested) {board.disarm();}
-      requested = active = switching_ = false;
-      host_since.reset();
+      standby(board);
       if (sample && sample->report.selector == 0 && sample->report.path == 1 && !sample->report.fault &&
         1000 <= sample->report.rc_mode && sample->report.rc_mode <= 1300)
       {

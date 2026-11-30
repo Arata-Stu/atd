@@ -58,6 +58,8 @@ test('Invalid gains, unavailable names and duplicate button roles are rejected',
   for (const scale of [NaN, Infinity, -1.1, 1.1]) { const value = profile(); value.axes.steering.scale = scale; assert.match(teleopProfileIssue(value), /倍率/); }
   const invalid = profile(); invalid.axes.steering.axis = 'unknown'; assert.match(teleopProfileIssue(invalid), /標準軸/);
   const duplicate = profile(); duplicate.buttons.record_stop = duplicate.buttons.record_start; assert.match(teleopProfileIssue(duplicate), /異なるボタン/);
+  duplicate.buttons.record_stop = 'circle'; duplicate.buttons.auto_enable = duplicate.buttons.enable;
+  assert.match(teleopProfileIssue(duplicate), /異なるボタン/);
 });
 test('Saved and applied profiles compare by content rather than object key order', () => {
   const saved = profile(), active = { buttons: { record_stop: 'circle', record_start: 'cross', enable: 'r1' }, axes: { throttle: { scale: .5, subtract_axis: 'l2', axis: 'r2' }, steering: { scale: -1, subtract_axis: '', axis: 'left_x' } }, version: 1 };

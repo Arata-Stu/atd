@@ -13,6 +13,7 @@ Jetson の `atd_joy` が正規化した入力に、操舵・駆動要求と操�
 | 購読 | `/joy/status` | std_msgs/msg/String | YAML の ready / connected / configuring / profile_valid / generation / instance_id |
 | 配信 | `/teleop/command` | atd_interfaces/msg/DriveCommand | 既定100Hz、source=joy。利用不可時は valid=false・中立・enable=false |
 | 配信 | `/teleop/drive_command` | atd_interfaces/msg/DriveCommand | Jetson での手動走行用。enable が未割り当て、または割り当てボタンを保持中の有効な操作を配信。入力無効・ボタン解放時は valid=false・両軸0 |
+| 配信 | `/teleop/drive_mode` | atd_interfaces/msg/JoyDriveMode | Jetson 内の手動・自動切替用。手動介入と自動許可のボタン、操舵とスロットルがすべて割当済みのときだけ有効 |
 | 配信 | `/teleop/events` | atd_interfaces/msg/OperatorEvent | RECORD_START / RECORD_STOP の新規押下だけ。一回の要求であり、記録成功通知ではない |
 | 配信 | `/teleop/status` | std_msgs/msg/String | 1Hzと状態変化時。設定状態、理由、active profile、入力セッション、要求値 |
 
@@ -30,12 +31,15 @@ axes:
   steering: {axis: left_x, subtract_axis: '', scale: -1.0}
   throttle: {axis: r2, subtract_axis: l2, scale: 0.3}
 buttons:
-  enable: r1
+  enable: triangle
+  auto_enable: square
   record_start: cross
   record_stop: circle
 ```
 
 上記は設定形式の例であり、採用済みのボタン配置ではない。軸は `clamp((axis - subtract_axis) * scale, -1, 1)`。空文字の入力は0として扱い、scale は [-1,1]。軸名は left_x/left_y/right_x/right_y/l2/r2/dpad_x/dpad_y。ボタン名は atd_joy の17論理ボタン名。ボタンの空文字は未割り当て。同じボタンに複数の役割は割り当てられない。
+
+`enable` は手動介入ボタンの保持、`auto_enable` は自動走行許可に使う。従来の version 1 で `auto_enable` を省略している場合は未割当として読み込む。切替の起動と運転条件は [bringup](../../../docs/bringup.md#dualsense-で手動介入自動運転を切り替える) を参照する。
 
 運転要求には `steering` / `throttle` の両方に入力軸が必要。記録専用なら開始・停止ボタンを割り当てて再開できる。この場合はイベントを配信し、運転要求は中立・無効を維持する。`/teleop/status` の `ready` は運転要求、`events_ready` は操作イベントの利用可否を表す。Python の `atd_teleop_tools.profile` と C++ の読み込みが schema を検査する。保存は検証後の atomic rename。
 

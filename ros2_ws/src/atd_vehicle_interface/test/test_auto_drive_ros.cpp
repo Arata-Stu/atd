@@ -44,6 +44,7 @@ struct MockBoard
   }
   bool arm() {armed = true; return true;}
   bool drive(double s, double t) {++drives; turn = s; throttle = t; return true;}
+  bool drive_manual(double s, double t) {return drive(s, t);}
   void disarm() {++disarms; armed = braking_used = false;}
   void stop_forward() {++brakes; braking_used = true;}
 };

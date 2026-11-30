@@ -10,6 +10,7 @@
 #include <utility>
 
 #include "atd_interfaces/msg/drive_command.hpp"
+#include "atd_interfaces/msg/joy_drive_mode.hpp"
 #include "atd_interfaces/msg/operator_event.hpp"
 #include "rcl_interfaces/msg/parameter_descriptor.hpp"
 #include "rclcpp/rclcpp.hpp"
@@ -77,13 +78,19 @@ Profile load(const std::string & path)
   numeric(root["version"]);
   if (root["version"].as<int>() != 1) {throw std::invalid_argument("unsupported profile version");}
   keys(root["axes"], {"steering", "throttle"});
-  keys(root["buttons"], {"enable", "record_start", "record_stop"});
+  const auto buttons = root["buttons"];
+  if (buttons["auto_enable"].IsDefined()) {
+    keys(buttons, {"enable", "record_start", "record_stop", "auto_enable"});
+  } else {
+    keys(buttons, {"enable", "record_start", "record_stop"});
+  }
   Profile result;
   result.steering = axis(root["axes"]["steering"]);
   result.throttle = axis(root["axes"]["throttle"]);
-  result.enable = index(root["buttons"]["enable"], button_names);
-  result.record_start = index(root["buttons"]["record_start"], button_names);
-  result.record_stop = index(root["buttons"]["record_stop"], button_names);
+  result.enable = index(buttons["enable"], button_names);
+  result.record_start = index(buttons["record_start"], button_names);
+  result.record_stop = index(buttons["record_stop"], button_names);
+  if (buttons["auto_enable"].IsDefined()) {result.auto_enable = index(buttons["auto_enable"], button_names);}
   result.validate();
   return result;
 }
@@ -106,6 +113,7 @@ YAML::Node profile_yaml(const Profile & profile)
   result["buttons"]["enable"] = profile.enable < 0 ? "" : button_names[profile.enable];
   result["buttons"]["record_start"] = profile.record_start < 0 ? "" : button_names[profile.record_start];
   result["buttons"]["record_stop"] = profile.record_stop < 0 ? "" : button_names[profile.record_stop];
+  result["buttons"]["auto_enable"] = profile.auto_enable < 0 ? "" : button_names[profile.auto_enable];
   return result;
 }
 }  // namespace
@@ -134,6 +142,7 @@ public:
     const auto qos = rclcpp::QoS(1).reliable().durability_volatile();
     command_pub_ = create_publisher<atd_interfaces::msg::DriveCommand>("teleop/command", qos);
     drive_pub_ = create_publisher<atd_interfaces::msg::DriveCommand>("teleop/drive_command", qos);
+    mode_pub_ = create_publisher<atd_interfaces::msg::JoyDriveMode>("teleop/drive_mode", qos);
     event_pub_ = create_publisher<atd_interfaces::msg::OperatorEvent>("teleop/events", qos);
     status_pub_ = create_publisher<std_msgs::msg::String>("teleop/status", qos);
     joy_sub_ = create_subscription<sensor_msgs::msg::Joy>("joy", qos,
@@ -241,6 +250,13 @@ private:
     message.throttle = output.throttle;
     message.enable_requested = output.enable_requested;
     command_pub_->publish(message);
+    if (mode_pub_->get_subscription_count() > 0) {
+      atd_interfaces::msg::JoyDriveMode mode;
+      mode.command = message;
+      mode.command.valid = output.valid && core_.profile().enable >= 0 && core_.profile().auto_enable >= 0;
+      mode.autonomous_pressed = mode.command.valid && output.autonomous_pressed;
+      mode_pub_->publish(mode);
+    }
     // 観測用には実際の操作を残し、実車向けには同じ割り当てで enable も判定する。
     message.valid = core_.profile().drive_requested(output.valid, output.enable_requested);
     if (!message.valid) {
@@ -285,6 +301,7 @@ private:
   std_msgs::msg::Header input_header_;
   rclcpp::Publisher<atd_interfaces::msg::DriveCommand>::SharedPtr command_pub_;
   rclcpp::Publisher<atd_interfaces::msg::DriveCommand>::SharedPtr drive_pub_;
+  rclcpp::Publisher<atd_interfaces::msg::JoyDriveMode>::SharedPtr mode_pub_;
   rclcpp::Publisher<atd_interfaces::msg::OperatorEvent>::SharedPtr event_pub_;
   rclcpp::Publisher<std_msgs::msg::String>::SharedPtr status_pub_;
   rclcpp::Subscription<sensor_msgs::msg::Joy>::SharedPtr joy_sub_;

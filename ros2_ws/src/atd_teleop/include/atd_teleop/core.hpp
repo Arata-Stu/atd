@@ -41,7 +41,7 @@ struct Axis
 struct Profile
 {
   Axis steering, throttle;
-  int enable{-1}, record_start{-1}, record_stop{-1};
+  int enable{-1}, record_start{-1}, record_stop{-1}, auto_enable{-1};
   bool assigned() const {return steering.assigned() && throttle.assigned();}
   bool drive_requested(bool valid, bool enable_pressed) const
   {
@@ -53,7 +53,7 @@ struct Profile
   {
     steering.validate();
     throttle.validate();
-    const std::array<int, 3> buttons{enable, record_start, record_stop};
+    const std::array<int, 4> buttons{enable, record_start, record_stop, auto_enable};
     for (size_t i = 0; i < buttons.size(); ++i) {
       if (buttons[i] < -1 || buttons[i] >= 17) {throw std::invalid_argument("invalid button assignment");}
       for (size_t j = i + 1; j < buttons.size(); ++j) {
@@ -71,6 +71,7 @@ struct Output
   bool valid{false};
   float steering{0.0F}, throttle{0.0F};
   bool enable_requested{false};
+  bool autonomous_pressed{false};
 };
 
 // ROS 時刻と watchdog の steady 時刻を分離する。steady 時刻を注入できるため
@@ -176,6 +177,7 @@ public:
     result.steering = profile_.steering.map(axes_);
     result.throttle = profile_.throttle.map(axes_);
     result.enable_requested = profile_.enable >= 0 && buttons_[profile_.enable];
+    result.autonomous_pressed = profile_.auto_enable >= 0 && buttons_[profile_.auto_enable];
     return result;
   }
 

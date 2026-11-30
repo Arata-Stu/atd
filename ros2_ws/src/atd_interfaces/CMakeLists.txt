@@ -7,6 +7,7 @@ find_package(std_msgs REQUIRED)
 find_package(geometry_msgs REQUIRED)
 rosidl_generate_interfaces(${PROJECT_NAME}
   "msg/DriveCommand.msg"
+  "msg/JoyDriveMode.msg"
   "msg/OperatorEvent.msg"
   "msg/PicoTelemetry.msg"
   "msg/JoyDriveStatus.msg"

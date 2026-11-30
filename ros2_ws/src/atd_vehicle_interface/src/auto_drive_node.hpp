@@ -2,6 +2,7 @@
 
 #include "auto_calibration.hpp"
 #include "auto_gate.hpp"
+#include "joy_modes.hpp"
 #include "atd_control/pure_pursuit.hpp"
 #include "atd_planning/reference_document.hpp"
 #include "atd_planning/verify_assets.hpp"
@@ -16,6 +17,7 @@
 #include <vector>
 
 #include "atd_interfaces/msg/control_status.hpp"
+#include "atd_interfaces/msg/joy_drive_mode.hpp"
 #include "atd_interfaces/msg/localization_status.hpp"
 #include "atd_interfaces/msg/speed_control_status.hpp"
 #include "atd_interfaces/msg/tuned_control_status.hpp"
@@ -34,6 +36,7 @@ using Speed = atd_interfaces::msg::SpeedControlStatus;
 using TunedSteer = atd_interfaces::msg::TunedControlStatus;
 using TunedSpeed = atd_interfaces::msg::TunedSpeedControlStatus;
 using String = std_msgs::msg::String;
+using Mode = atd_interfaces::msg::JoyDriveMode;
 using Json = nlohmann::json;
 using Gid = std::array<uint8_t, RMW_GID_STORAGE_SIZE>;
 using Sources = std::array<Gid, 4>;
@@ -96,7 +99,8 @@ inline Json optional_int(const std::optional<int> & value)
 
 template<typename Board>
 Json telemetry(const AutoGate<AutoCalibration> & gate, const std::optional<Board> & board,
-  const std::string & session, const std::string & reason, int64_t wall, int64_t steady)
+  const std::string & session, const std::string & reason, int64_t wall, int64_t steady,
+  bool manual_active)
 {
   Json pico, command, speed, stopped;
   if (board && board->latest_report()) {
@@ -107,7 +111,8 @@ Json telemetry(const AutoGate<AutoCalibration> & gate, const std::optional<Board
       {"esc_us", report.esc}, {"fault_bits", report.fault}, {"stamp_ns", sample.stamp}, {"serial", board->serial()}};
   }
   const auto braking = board && board->braking();
-  const char * state = braking ? "braking" : gate.active ? "driving" : !gate.fault.empty() ? "latched_stop" :
+  const char * state = braking ? "braking" : manual_active ? "joy_manual" :
+    gate.active ? "driving" : !gate.fault.empty() ? "latched_stop" :
     gate.requested ? "arming" : !pico.is_null() && pico.at("active_path") == 1 ? "propo" :
     !pico.is_null() ? "standby" : "disconnected";
   if (auto sample = board ? board->latest_command(wall, steady) : std::optional<BoardCommand>(); sample) {
@@ -175,6 +180,20 @@ public:
     } else {
       steer_ = subscribe<Steer>(steering, "/control/status");
       speed_ = subscribe<Speed>(speed, "/control/speed_status");
+    }
+    if (declare_parameter("joy_modes", false, fixed)) {
+      modes_.emplace();
+      rclcpp::SubscriptionOptions verified_input;
+      verified_input.use_intra_process_comm = rclcpp::IntraProcessSetting::Disable;
+      mode_sub_ = create_subscription<Mode>("/teleop/drive_mode", 10,
+        [this](Mode::ConstSharedPtr message, const rclcpp::MessageInfo & info) {
+          const auto & gid = info.get_rmw_message_info().publisher_gid;
+          if (!mode_sources_ || !std::equal((*mode_sources_)[0].begin(), (*mode_sources_)[0].end(), gid.data)) {
+            modes_->invalidate();
+            return;
+          }
+          modes_->receive(*message, wall_ns(), steady_ns());
+        }, verified_input);
     }
     timer_ = create_wall_timer(20ms, [this]() {tick();});
   }
@@ -300,13 +319,28 @@ private:
       {tuning_enabled_ ? "/control/tuned_steering" : "/control/status", "atd_control"},
       {tuning_enabled_ ? "/control/tuned_speed" : "/control/speed_status", "atd_speed_control"},
       {"/planning/status", "atd_planning"}}};
+    return verified_graph(expected, sources_, next_graph_, steady);
+  }
+
+  std::optional<detail::Sources> joy_graph(int64_t steady)
+  {
+    const std::array<std::pair<const char *, const char *>, 4> expected{{
+      {"/teleop/drive_mode", "atd_teleop_node"}, {"/joy", "atd_joy_node"},
+      {"/joy/ready", "atd_joy_node"}, {"/joy/status", "atd_joy_node"}}};
+    return verified_graph(expected, mode_sources_, next_mode_graph_, steady);
+  }
+
+  std::optional<detail::Sources> verified_graph(
+    const std::array<std::pair<const char *, const char *>, 4> & expected,
+    const std::optional<detail::Sources> & previous, int64_t & next, int64_t steady)
+  {
     for (const auto & [topic, node] : expected) {
       if (count_publishers(topic) != 1) {
-        next_graph_ = 0;
+        next = 0;
         return std::nullopt;
       }
     }
-    if (steady < next_graph_) {return sources_;}
+    if (steady < next) {return previous;}
     detail::Sources result{};
     for (size_t i = 0; i < expected.size(); ++i) {
       const auto & [topic, name] = expected[i];
@@ -319,7 +353,7 @@ private:
         return std::nullopt;
       }
     }
-    next_graph_ = steady + 100000000;
+    next = steady + 100000000;
     return result;
   }
 
@@ -361,6 +395,9 @@ private:
     gate_->last_stop = std::move(last_stop);
     sources_.reset();
     next_graph_ = 0;
+    if (modes_) {modes_.emplace();}
+    mode_sources_.reset();
+    next_mode_graph_ = 0;
   }
 
   std::string update(int64_t wall, int64_t steady)
@@ -381,7 +418,11 @@ private:
       gate_->speeds.clear(wall);
       sources_ = std::move(verified);
     }
-    return gate_->step(*board_, sample, wall_ns(), steady_ns());
+    if (!modes_) {return gate_->step(*board_, sample, wall_ns(), steady_ns());}
+    auto joy_sources = joy_graph(steady);
+    if (joy_sources != mode_sources_ || !joy_sources) {modes_->invalidate();}
+    mode_sources_ = std::move(joy_sources);
+    return modes_->step(*gate_, *board_, sample, wall_ns(), steady_ns());
   }
 
   void tick()
@@ -396,7 +437,8 @@ private:
       reason = std::string("Pico CDC0 再接続待ち（") + error.what() + "）";
     }
     last_wall_ = wall;
-    auto payload = detail::telemetry(*gate_, board_, session_, reason, wall_ns(), steady_ns());
+    auto payload = detail::telemetry(*gate_, board_, session_, reason, wall_ns(), steady_ns(),
+      modes_ && modes_->manual_active());
     auto current = std::make_tuple(reason, gate_->active, board_ && board_->braking());
     auto fields = Json::array({payload.at("pico"), payload.at("command"), payload.at("speed"), payload.at("last_stop")});
     if (current != reported_) {
@@ -416,6 +458,8 @@ private:
   std::optional<AutoGate<AutoCalibration>> gate_;
   std::optional<Board> board_;
   std::optional<detail::Sources> sources_;
+  std::optional<detail::Sources> mode_sources_;
+  std::optional<JoyModes<Board>> modes_;
   std::string port_, serial_, session_, map_id_, initial_line_;
   double ceiling_{}, horizon_{};
   bool tuning_enabled_{};
@@ -423,6 +467,7 @@ private:
   std::array<std::string, 3> identity_;
   std::vector<std::string> available_;
   int64_t tuning_stamp_{}, next_graph_{}, next_open_{}, last_wall_{}, next_heartbeat_{};
+  int64_t next_mode_graph_{};
   std::tuple<std::string, bool, bool> reported_;
   Json last_telemetry_;
   rclcpp::Publisher<String>::SharedPtr publisher_, tuning_pub_;
@@ -431,6 +476,7 @@ private:
   rclcpp::Subscription<detail::Speed>::SharedPtr speed_;
   rclcpp::Subscription<detail::TunedSteer>::SharedPtr tuned_steer_;
   rclcpp::Subscription<detail::TunedSpeed>::SharedPtr tuned_speed_;
+  rclcpp::Subscription<detail::Mode>::SharedPtr mode_sub_;
   rclcpp::TimerBase::SharedPtr timer_;
   rclcpp::node_interfaces::OnSetParametersCallbackHandle::SharedPtr validation_;
   rclcpp::node_interfaces::PostSetParametersCallbackHandle::SharedPtr apply_;

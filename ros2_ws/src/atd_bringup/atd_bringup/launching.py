@@ -70,11 +70,11 @@ def description(manual=False, localization=False, camera=True, autonomous=False)
                            **{'speed_' + k: str(getattr(pid, k)) for k in ('kp', 'ki', 'kd')}}
         defaults.update(speed_arguments)
     if autonomous:
-        defaults.update(auto_drive_port='', max_speed_mps='0.5',
+        defaults.update(auto_drive_port='', max_speed_mps='0.5', joy_modes='false',
                         auto_calibration_path='/data/results/runs/vehicle/auto_drive.yaml')
     arguments = {key: LaunchConfiguration(key) for key in defaults}
     actions = [DeclareLaunchArgument(key, default_value=value,
-                                     choices=['true', 'false'] if key == 'joy_drive' else None)
+                                     choices=['true', 'false'] if key in ('joy_drive', 'joy_modes') else None)
                for key, value in defaults.items()]
     if camera:
         camera_args = {'config': arguments['camera_config'], 'serial': arguments['camera_serial'],
@@ -127,6 +127,7 @@ def description(manual=False, localization=False, camera=True, autonomous=False)
                        for key in ('map_id', 'results_root', 'line', 'auto_calibration_path', 'feedforward_path')}
         auto_params.update(port=ParameterValue(arguments['auto_drive_port'], value_type=str),
                            serial=ParameterValue(arguments['pico_serial'], value_type=str),
+                           joy_modes=ParameterValue(arguments['joy_modes'], value_type=bool),
                            drive_tuning=True)
         for key in ('max_speed_mps', *tuning, 'speed_kp', 'speed_ki', 'speed_kd'):
             auto_params[key] = ParameterValue(arguments[key], value_type=float)

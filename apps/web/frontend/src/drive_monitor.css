@@ -1,20 +1,43 @@
 .manual-drive-panel { margin: 0 0 18px; padding: 15px 19px; gap: 12px; }
-.manual-drive-heading, .manual-drive-sources > div {
-  display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 12px;
+.manual-drive-heading {
+  display: flex; align-items: baseline; gap: 6px 12px; justify-content: space-between;
 }
-.manual-drive-heading { justify-content: space-between; }
 .manual-drive-heading h3 { margin: 0; font-size: 14px; color: #294c3b; }
 .manual-drive-heading small, .manual-drive-sources small { color: #52705d; font-size: 11px; }
-.manual-drive-sources { display: flex; flex-wrap: wrap; gap: 7px 32px; }
+.manual-drive-sources { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.manual-drive-sources > div { display: grid; grid-template-rows: 1rem 2.5rem 1rem; align-items: start; }
 .manual-drive-sources span { font-size: 11px; color: #4d6655; }
-.manual-drive-sources strong { font-size: 15px; color: #245842; }
-.manual-drive-signals { width: 100%; border-collapse: collapse; text-align: left; }
+.manual-drive-sources strong { font-size: 15px; line-height: 1.25; color: #245842; overflow-wrap: anywhere; }
+.manual-drive-sources small { font-variant-numeric: tabular-nums; }
+.manual-drive-signals { width: 100%; table-layout: fixed; border-collapse: collapse; text-align: left; }
+.manual-drive-signals thead th:first-child { width: 24%; }
 .manual-drive-signals th, .manual-drive-signals td { padding: 7px 10px; border-bottom: 1px solid #e4ebe6; }
 .manual-drive-signals thead { background: #f1f6f2; }
 .manual-drive-signals th { font-size: 12px; color: #425f4f; font-weight: 550; }
 .manual-drive-signals small, .manual-drive-signals td span { font-size: 10px; font-weight: normal; color: #526d5e; }
 .manual-drive-signals td { font-size: 15px; color: #1e4e3b; font-variant-numeric: tabular-nums; }
 .manual-drive-panel .drive-note { margin: 0; font-size: 11px; line-height: 1.5; color: #556b5e; }
+.manual-drive-diagnostics { font-size: 11px; color: #52705d; }
+.manual-drive-diagnostics > div { block-size: 4.5rem; overflow: auto; padding: 6px 0; }
+.input-page .raw-input-summary > div {
+  block-size: 6.5rem;
+  overflow: auto;
+  align-content: start;
+  scrollbar-gutter: stable;
+}
+.input-page .recording-observation-grid :is(span, strong) {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.input-page :is(.recording-request-line, .recording-result-line) { flex-wrap: nowrap; }
+.input-page :is(.recording-request-line, .recording-result-line) > :is(strong, small) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.input-page .recording-diagnostics { block-size: 10rem; overflow: auto; }
 @media (max-width: 680px) {
   .manual-drive-signals th, .manual-drive-signals td { padding: 6px; }
   .manual-drive-signals small { display: block; }

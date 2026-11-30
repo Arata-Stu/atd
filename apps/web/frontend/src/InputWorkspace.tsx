@@ -55,7 +55,7 @@ export function InputWorkspace({notify, onDirty, jobs, onLog}: InputProps & {job
 }
 
 function LiveInput({notify, onDirty}: InputProps) {
-  const [status, setStatus] = useState<(InputState & {requestedAt: number}) | null>(null), [error, setError] = useState(''), [profile, setProfile] = useState<Profile | null>(null);
+  const [status, setStatus] = useState<(InputState & {requestedAt: number; receivedAt: number}) | null>(null), [error, setError] = useState(''), [profile, setProfile] = useState<Profile | null>(null);
   const [revision, setRevision] = useState<string | number | null>(null), [saved, setSaved] = useState(false), [dirty, setDirty] = useState(false), [needsReload, setNeedsReload] = useState(false), [busy, setBusy] = useState(false);
   const [section, setSection] = useState<'axes' | 'buttons'>('axes'), [capture, setCapture] = useState<Capture | null>(null);
   const [teleopDirty, setTeleopDirty] = useState(false), [inputReceivedAt, setInputReceivedAt] = useState(0);
@@ -77,7 +77,7 @@ function LiveInput({notify, onDirty}: InputProps) {
       const requestedAt = performance.now();
       try {
         const result = await api<InputState>('input/status');
-        if (!cancelled) { setStatus({...result, requestedAt}); setInputReceivedAt(Date.now()); setError(''); }
+        if (!cancelled) { setStatus({...result, requestedAt, receivedAt: performance.now()}); setInputReceivedAt(Date.now()); setError(''); }
       } catch (e) {
         if (!cancelled) { setError((e as Error).message); setStatus(null); }
       }
@@ -100,6 +100,9 @@ function LiveInput({notify, onDirty}: InputProps) {
   const rawAxes = raw && (axisCapabilities
     ? axisCapabilities.map(({ code, name }) => ({ code, name, value: raw.axes[code] })).filter(axis => Number.isFinite(axis.value))
     : raw.axes.flatMap((value, code) => Math.abs(value) > .04 ? [{ code, name: '', value }] : []));
+  const connectionIssue = error || (!status?.connected
+    ? availabilityText(status?.availability) || '観測bridgeへの接続を待っています。接続先は「データ転送」で設定します。'
+    : '');
   const edit = <K extends 'axes' | 'buttons'>(kind: K, name: string, patch: Partial<Profile[K][string]>) => {
     setProfile(current => current && { ...current, [kind]: { ...current[kind], [name]: { ...current[kind][name], ...patch } } });
     setDirty(true);
@@ -164,17 +167,18 @@ function LiveInput({notify, onDirty}: InputProps) {
     setCapture({ kind, name, sequence: current.button_capture.sequence, session: captureSession(current), requestedAt });
   }
   return <>
-    <ManualDrivePanel connected={status?.connected === true} observation={status?.drive_monitor} requestedAt={status?.requestedAt}/>
+    <ManualDrivePanel connected={status?.connected === true} observation={status?.drive_monitor}
+      requestedAt={status?.requestedAt} receivedAt={status?.receivedAt} bridgeId={status?.identity?.instance_id}
+      connectionIssue={connectionIssue}/>
     <RecordingStatusPanel/>
     <div className="tabs" role="tablist" aria-label="入力デバイス"><button role="tab" id="input-tab-joy" aria-controls="input-panel-joy" aria-selected={device === 'joy'} className={device === 'joy' ? 'active' : ''} onClick={() => setDevice('joy')}>Bluetooth コントローラ{dirty || teleopDirty ? '（未保存）' : ''}</button><button role="tab" id="input-tab-propo" aria-controls="input-panel-propo" aria-selected={device === 'propo'} className={device === 'propo' ? 'active' : ''} onClick={() => setDevice('propo')}>プロポ・Pico{propoDirty ? '（未保存）' : ''}</button></div>
     <div role="tabpanel" id="input-panel-joy" aria-labelledby="input-tab-joy" style={{ display: device === 'joy' ? undefined : 'none' }}>
-    {(error || !status?.connected) && <div className="inline-note"><Icon name="info" size={17}/><span>{error || availabilityText(status?.availability) || '観測bridgeへの接続を待っています。接続先は「データ転送」で設定します。'}</span></div>}
     <div className="controller-summary"><span className="controller-symbol"><Icon name="live" size={36}/></span><div><span className="eyebrow">CONNECTED DEVICE</span><h3>{status?.status?.device?.name || 'DualSense'}</h3><p>{status?.status?.device?.path || 'Bluetooth / USB · 接続先はJetson'}</p></div><div className="controller-state"><span className={'connection-indicator ' + (fresh ? 'online' : '')}><i/>{fresh ? '入力を受信中' : 'デバイス未接続'}</span><small>{status?.configuring ? '設定モード · 正規化出力は中立' : status?.ready ? 'Joy出力中' : 'Joy出力待機'}</small></div></div>
     <div className="input-columns">
       <section className="content-card monitor-card">
         <div className="card-heading">
           <h3>入力モニター</h3>
-          <Tag>{raw ? `${raw.age_s?.toFixed(2) ?? '—'} 秒前` : '未受信'}</Tag>
+          <Tag>{raw ? '受信中' : '未受信'}</Tag>
         </div>
         {configuring && <p className="small-note">スティックとトリガーは、編集中の校正値でプレビューします。</p>}
         <div className="stick-monitors">

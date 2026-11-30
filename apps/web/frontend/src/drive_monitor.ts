@@ -14,6 +14,12 @@ export interface ManualDriveObservation {
 
 // SSH／ブラウザからの更新途絶を検出する。ROS 側の元フレームの有効期限とは別。
 export const MONITOR_RESPONSE_MS = 1000;
+export const PREVIOUS_BOARD_MS = 2000;
+
+export function monitorResponseDeadline(requestedAt: number, receivedAt: number) {
+  return receivedAt >= requestedAt && receivedAt - requestedAt < MONITOR_RESPONSE_MS
+    ? receivedAt + MONITOR_RESPONSE_MS : receivedAt;
+}
 
 function inRange(value: unknown, lo: number, hi: number): value is number {
   return typeof value === 'number' && Number.isFinite(value) && value >= lo && value <= hi;

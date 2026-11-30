@@ -1,10 +1,16 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {driveReadout} from '../src/drive_monitor.ts';
+import {driveReadout, monitorResponseDeadline} from '../src/drive_monitor.ts';
 
 const board = {source:'cdc0', ch3:'propo', rx_mode_us:1100, active_path:1,
   control_source:'propo', pwm_enabled:true, servo_us:1250, esc_us:1550};
 const joy = {steering:0, throttle:-.5};
+
+test('an accepted response is usable until the receipt deadline; an overlong request is discarded', () => {
+  assert.equal(monitorResponseDeadline(100, 950), 1950);
+  assert.equal(monitorResponseDeadline(100, 1100), 1100);
+  assert.equal(monitorResponseDeadline(100, 99), 99);
+});
 
 test('physical CH3 selection and active route may differ while the Pico switches', () => {
   const row = driveReadout({board:{...board, ch3:'jetson', rx_mode_us:1900}, joy});

@@ -53,6 +53,8 @@ def description(manual=False, localization=False, camera=True, autonomous=False)
         })
         if not autonomous:
             defaults.update(joy_drive='false' if localization else 'true', joy_drive_port='')
+            if not camera and not localization:
+                defaults['receiverless'] = 'false'
     if localization:
         from atd_localization.rpm_calibration import RPM_CALIBRATION_PATH
         from atd_control.core import LookaheadConfig
@@ -74,7 +76,7 @@ def description(manual=False, localization=False, camera=True, autonomous=False)
                         auto_calibration_path='/data/results/runs/vehicle/auto_drive.yaml')
     arguments = {key: LaunchConfiguration(key) for key in defaults}
     actions = [DeclareLaunchArgument(key, default_value=value,
-                                     choices=['true', 'false'] if key in ('joy_drive', 'joy_modes') else None)
+                                     choices=['true', 'false'] if key in ('joy_drive', 'joy_modes', 'receiverless') else None)
                for key, value in defaults.items()]
     if camera:
         camera_args = {'config': arguments['camera_config'], 'serial': arguments['camera_serial'],
@@ -92,10 +94,13 @@ def description(manual=False, localization=False, camera=True, autonomous=False)
         actions.append(include('atd_web_bridge', 'input.launch.py', inputs))
         actions.extend(jetson_stats_actions())
     if manual and not autonomous:
+        joy_drive_params = {'port': ParameterValue(arguments['joy_drive_port'], value_type=str),
+                            'serial': ParameterValue(arguments['pico_serial'], value_type=str)}
+        if 'receiverless' in arguments:
+            joy_drive_params['receiverless'] = ParameterValue(arguments['receiverless'], value_type=bool)
         actions.append(Node(package='atd_vehicle_interface', executable='joy_drive', name='atd_joy_drive',
                             output='screen', condition=IfCondition(AndSubstitution(arguments['teleop'], arguments['joy_drive'])),
-                            parameters=[{'port': ParameterValue(arguments['joy_drive_port'], value_type=str),
-                                         'serial': ParameterValue(arguments['pico_serial'], value_type=str)}]))
+                            parameters=[joy_drive_params]))
     if localization:
         actions.append(include('atd_localization', 'localization.launch.py',
                                {key: arguments[key] for key in ('map_id', 'results_root', 'engine_dir', 'map_correction_source', 'vgl_frequency',

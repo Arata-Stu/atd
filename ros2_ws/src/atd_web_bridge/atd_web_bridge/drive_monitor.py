@@ -52,7 +52,7 @@ def feedback_sample(msg, info):
     pulse = msg.rx_mode_us or None
     ch3 = ch3_position(pulse)
     enabled = not bool(msg.fault_bits & 1)
-    joy_active = msg.joy_active and msg.selector == 1 and ch3 == 'jetson'
+    joy_active = msg.joy_active and msg.selector == 1 and (ch3 == 'jetson' or pulse is None)
     return dict(data, source='cdc0', ch3=ch3, rx_mode_us=pulse, ch3_raw=None,
                 active_path=msg.active_path, control_source=_path(msg.active_path, msg.fault_bits, joy_active),
                 fault_bits=msg.fault_bits, pwm_enabled=enabled, servo_us=msg.servo_us if enabled else None,

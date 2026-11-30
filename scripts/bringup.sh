@@ -22,6 +22,7 @@ usage() {
 
 例: scripts/bringup.sh input
     scripts/bringup.sh joy-drive
+    scripts/bringup.sh joy-drive receiverless:=true
     scripts/bringup.sh input pico_serial:=PICO_SERIAL rc_profile:=/data/results/runs/input/propo.yaml
     scripts/bringup.sh bridge config:=/absolute/path/bridge.yaml
     scripts/bringup.sh --dry-run input propo:=false
@@ -114,6 +115,9 @@ for task_arg in ${task_launch_arguments[@]+"${task_launch_arguments[@]}"}; do
     case "$task_arg" in
         use_sim_time:=[Tt][Rr][Uu][Ee]|use_sim_time:=1)
             [[ "$task_setup" == simulation ]] || fail 'use_sim_time:=true は Notebook の gazebo 構成で使用してください' ;;
+        receiverless:=*)
+            [[ "$task_profile" == joy-drive ]] || fail 'receiverless は joy-drive 構成で使用してください'
+            [[ "$task_arg" == receiverless:=true || "$task_arg" == receiverless:=false ]] || fail 'receiverless は true または false を指定してください' ;;
     esac
 done
 task_use_setup=false

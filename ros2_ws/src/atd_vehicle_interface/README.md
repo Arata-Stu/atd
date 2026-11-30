@@ -14,6 +14,8 @@ firmware は独立した CMake project で、通常の `colcon build` は ROS no
 
 通常は `./scripts/bringup.sh joy-drive` を使う。CDC0 は排他で開き、ESC 手順試験と同時には使用できない。[CH3 切替と起動](../../../docs/bringup.md#dualsense-で手動走行する)
 
+受信機を接続しない場合は `./scripts/bringup.sh joy-drive receiverless:=true` を使う。Pico の HOST 許可、全 RC パルス値 0、異常なしを確認し、運転許可ボタンをいったん離してから中立で押したときだけ HOST を要求する。[受信機なしでの起動](../../../docs/bringup.md#受信機なしで-dualsense-を使う)
+
 この node は CDC0 の JPB1 状態フレームを `/vehicle/joy_drive/status` に公開する。CH3 の受信パルス幅、操作経路、電源などの異常、サーボ・ESC の出力値、Joy の運転状態を Notebook から確認できる。出力値の基準時刻は Jetson が基板報告を受けた時刻で、元の操作時刻は `/teleop/command` が保持する。
 
 ## 機器の識別と受信

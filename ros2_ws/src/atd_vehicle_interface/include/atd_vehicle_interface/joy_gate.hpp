@@ -11,6 +11,8 @@ namespace atd_vehicle_interface
 class JoyGate
 {
 public:
+  JoyGate() = default;
+  explicit JoyGate(bool require_enable) : require_enable_(require_enable) {}
   static constexpr int64_t kTimeoutNs = 250000000;
   bool active() const {return active_ && !interrupted_;}
 
@@ -18,6 +20,7 @@ public:
   {
     axes_.reset();
     interrupted_ = true;
+    enable_released_ = false;
   }
 
   template<typename Message>
@@ -41,12 +44,29 @@ public:
     const auto source = valid_stamp(msg, wall);
     const std::pair<double, double> axes{msg.steering, msg.throttle};
     if (!source) {invalidate(); return;}
+    if (require_enable_ && !msg.enable_requested) {
+      if (source < stamp_ || (source == stamp_ && axes_)) {invalidate(); return;}
+      if (source == stamp_) {return;}
+      enable_released_ = true;
+      axes_.reset();
+      interrupted_ |= requested_;
+      stamp_ = source;
+      received_ = steady;
+      return;
+    }
     if (source <= stamp_) {
       if (source != stamp_ || axes_ != std::optional(axes)) {invalidate();}
       return;
     }
-    if (axes_ && (source - stamp_ >= kTimeoutNs || steady - received_ >= kTimeoutNs)) {
+    if ((axes_ || (require_enable_ && enable_released_)) &&
+      (source - stamp_ >= kTimeoutNs || steady < received_ || steady - received_ >= kTimeoutNs))
+    {
       invalidate();
+    }
+    if (require_enable_ && !enable_released_) {return;}
+    if (require_enable_ && !axes_ && (axes.first != 0. || axes.second != 0.)) {
+      invalidate();
+      return;
     }
     axes_ = axes;
     stamp_ = source;
@@ -70,9 +90,20 @@ public:
     }
     if (!sample || !sample->host) {
       stop(board);
+      if (require_enable_) {
+        invalidate();
+        return "Pico の受信機なし HOST 許可を待機中";
+      }
       return "プロポ CH3 の HOST 選択を待機中";
     }
     if (!host_since_) {host_since_ = wall;}
+    if (require_enable_) {
+      if (wall < stamp_ || wall - stamp_ >= kTimeoutNs || steady < received_ || steady - received_ >= kTimeoutNs) {
+        stop(board);
+        invalidate();
+      }
+      if (!axes_) {return "運転許可ボタンを離してから中立で押してください";}
+    }
     if (!axes_ || stamp_ <= *host_since_ || wall < stamp_ || wall - stamp_ >= kTimeoutNs ||
       steady < received_ || steady - received_ >= kTimeoutNs)
     {
@@ -104,7 +135,7 @@ public:
       stop(board);
       return "プロポ CH3 の HOST 選択を待機中";
     }
-    return "DualSense 手動運転中（CH3 HOST）";
+    return require_enable_ ? "DualSense 手動運転中（受信機なし）" : "DualSense 手動運転中（CH3 HOST）";
   }
 
 private:
@@ -112,5 +143,6 @@ private:
   int64_t stamp_{}, received_{};
   std::optional<std::pair<double, double>> axes_;
   bool requested_{}, active_{}, interrupted_{};
+  bool require_enable_{}, enable_released_{};
 };
 }  // namespace atd_vehicle_interface

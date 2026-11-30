@@ -416,8 +416,14 @@ class CompositionTests(unittest.TestCase):
                 self.assertEqual((writer.package, writer.name), ('atd_vehicle_interface', 'atd_joy_drive'))
                 self.assertEqual([v.name for v in writer.condition.args[0].args], ['teleop', 'joy_drive'])
                 params, = writer.parameters
-                self.assertEqual({k: (v.args[0].name, v.value_type) for k, v in params.items()},
-                                 {'port': ('joy_drive_port', str), 'serial': ('pico_serial', str)})
+                expected = {'port': ('joy_drive_port', str), 'serial': ('pico_serial', str)}
+                if profile == 'joy_drive':
+                    self.assertEqual(arguments['receiverless'].default_value, 'false')
+                    self.assertEqual(arguments['receiverless'].choices, ['true', 'false'])
+                    expected['receiverless'] = ('receiverless', bool)
+                else:
+                    self.assertNotIn('receiverless', arguments)
+                self.assertEqual({k: (v.args[0].name, v.value_type) for k, v in params.items()}, expected)
                 included = [e.actions[0].args[0].args[0] for e in entities if hasattr(e, 'actions')]
                 self.assertEqual(included.count('/share/atd_web_bridge/launch/input.launch.py'), 1)
                 self.assertEqual('/share/atd_sensors/launch/d455.launch.py' in included, camera)

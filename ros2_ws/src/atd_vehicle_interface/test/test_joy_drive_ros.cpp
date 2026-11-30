@@ -29,7 +29,7 @@ struct MockBoard
 
   bool connected() const {return is_open;}
   const std::string & serial() const {return id;}
-  void open(const std::string &, const std::string &) {is_open = true;}
+  void open(const std::string &, const std::string &, bool) {is_open = true;}
   void close() {is_open = false; sample.reset();}
   std::optional<BoardSample> poll()
   {

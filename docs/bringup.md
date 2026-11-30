@@ -39,6 +39,12 @@ D455 も使う日は `./scripts/bringup.sh manual`、保存地図・速度比較
 
 Notebook の Docker 内で `atd-web` を起動し、[コントローラ](http://127.0.0.1:8766/#input) を開く。CH3 を切り替えると、スイッチの位置と現在の運転元を確認できる。Jetson 側に切り替えて Joy が中立になるのを待っている間は、運転元が待機になる。DualSense の操舵・スロットルは −1〜+1、Pico が報告したサーボ・ESC のパルス幅は µs で表示する。プロポ側で Joy を動かしても、運転元はプロポのままになる。走行後は同じ画面の「記録した走行」でこれらの信号を振り返れる。[記録と時系列表示の手順](recording.md#手動走行を-notebook-で振り返る)
 
+### 受信機なしで DualSense を使う
+
+駆動輪を浮かせ、使用中の bringup を停止する。ESC/BEC と Pico の USB 給電を切ってから、Pico につながる受信機の S.BUS 信号線を外し、Pico を電源投入し直す。ESC の PWM 配線は維持し、試験時は ESC/BEC を給電する。Pico は一度でも S.BUS を検出した起動中は受信機なしの許可に戻らない。
+
+`./scripts/bringup.sh joy-drive receiverless:=true` で起動する。「手動運転介入」にボタン（例 △）を設定して再開し、操舵・スロットルを中立にしてからボタンを押す。保持中だけ手動指令を送り、解放・Bluetooth 途絶では HOST 出力を解除する。通常の `joy-drive` は CH3 の HOST 選択を使う。[Rev6 の受信機なしモード](../ros2_ws/src/atd_vehicle_interface/firmware/pico_rev6/README.md)
+
 ## D455 の TUI
 
 ```bash

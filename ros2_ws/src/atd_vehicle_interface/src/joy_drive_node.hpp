@@ -39,10 +39,13 @@ public:
     fixed.read_only = true;
     port_ = declare_parameter<std::string>("port", "", fixed);
     serial_ = declare_parameter<std::string>("serial", "", fixed);
+    receiverless_ = declare_parameter("receiverless", false, fixed);
+    if (receiverless_) {expected_[0].first = "teleop/command";}
+    gate_ = JoyGate(receiverless_);
     feedback_ = create_publisher<Status>("vehicle/joy_drive/status", rclcpp::QoS(1).best_effort());
     rclcpp::SubscriptionOptions verified_input;
     verified_input.use_intra_process_comm = rclcpp::IntraProcessSetting::Disable;
-    command_ = create_subscription<Command>(sources[0].first, 10,
+    command_ = create_subscription<Command>(expected_[0].first, 10,
       [this](Command::ConstSharedPtr cmd, const rclcpp::MessageInfo & info) {
         const auto & gid = info.get_rmw_message_info().publisher_gid;
         if (!sources_ || !std::equal((*sources_)[0].begin(), (*sources_)[0].end(), gid.data)) {
@@ -59,7 +62,8 @@ private:
 
   std::optional<Endpoints> live_sources(int64_t now)
   {
-    for (const auto & [topic, name] : sources) {
+    for (const auto & source : expected_) {
+      const auto * topic = source.first;
       if (count_publishers(topic) != 1) {
         next_graph_ = 0;
         return std::nullopt;
@@ -67,8 +71,8 @@ private:
     }
     if (now < next_graph_) {return sources_;}
     Endpoints result{};
-    for (size_t i = 0; i < sources.size(); ++i) {
-      const auto & [topic, name] = sources[i];
+    for (size_t i = 0; i < expected_.size(); ++i) {
+      const auto & [topic, name] = expected_[i];
       const auto endpoints = get_publishers_info_by_topic(topic);
       if (endpoints.size() != 1 || endpoints[0].node_name() != name ||
         endpoints[0].node_namespace() != get_namespace())
@@ -90,7 +94,7 @@ private:
     session_.clear();
     sources_.reset();
     next_graph_ = 0;
-    gate_ = {};
+    gate_ = JoyGate(receiverless_);
   }
 
   void report(std::string message)
@@ -114,7 +118,7 @@ private:
     try {
       if (!board_.connected()) {
         if (now < next_open_) {return;}
-        board_.open(port_, serial_);
+        board_.open(port_, serial_, receiverless_);
         session_ = session_id();
       }
       const auto sample = board_.poll();
@@ -122,7 +126,7 @@ private:
         auto verified = live_sources(now);
         if (verified != sources_) {
           gate_.stop(board_);
-          gate_ = {};
+          gate_ = JoyGate(receiverless_);
           sources_ = std::move(verified);
         }
         if (!sources_) {
@@ -175,6 +179,8 @@ private:
 
   Board board_;
   JoyGate gate_;
+  std::array<std::pair<const char *, const char *>, sources.size()> expected_ = sources;
+  bool receiverless_{};
   std::string port_, serial_, session_, message_;
   std::optional<Endpoints> sources_;
   std::optional<Status> last_feedback_;

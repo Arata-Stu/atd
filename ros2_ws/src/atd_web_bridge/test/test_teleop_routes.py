@@ -283,7 +283,7 @@ class ManualMonitorTests(unittest.TestCase):
     def test_ch3_switch_and_output_path_are_separate(self):
         for path, pulse, route, position in [(1, 1900, 'propo', 'jetson'), (0, 1700, 'standby', 'jetson'),
                                              (0, 1550, 'standby', 'middle'), (1, 1300, 'propo', 'propo'),
-                                             (0, 0, 'standby', 'unknown')]:
+                                             (0, 0, 'standby', 'unknown'), (2, 0, 'dualsense', 'unknown')]:
             with self.subTest(path=path, pulse=pulse):
                 self.status.active_path, self.status.rx_mode_us = path, pulse
                 self.publish()

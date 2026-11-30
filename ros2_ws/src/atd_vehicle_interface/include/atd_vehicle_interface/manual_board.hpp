@@ -57,11 +57,15 @@ struct ControlReport
 
 inline bool receiver_pulse(uint32_t value) {return value >= 1000 && value <= 2000;}
 
-inline bool host_selected(const ControlReport & sample)
+inline bool host_selected(const ControlReport & sample, bool receiverless = false)
 {
-  return sample.selector == 1 && !sample.fault && sample.rc_mode >= 1700 && sample.rc_mode <= 2000 &&
-         receiver_pulse(sample.rc_steer) && receiver_pulse(sample.rc_throttle) &&
-         (sample.path == 0 || sample.path == 2);
+  if (sample.selector != 1 || sample.fault || (sample.path != 0 && sample.path != 2)) {return false;}
+  if (receiverless) {
+    // Rev6 only reports HOST permission without RC pulses before its first S.BUS frame.
+    return sample.rc_mode == 0 && sample.rc_steer == 0 && sample.rc_throttle == 0;
+  }
+  return sample.rc_mode >= 1700 && sample.rc_mode <= 2000 &&
+         receiver_pulse(sample.rc_steer) && receiver_pulse(sample.rc_throttle);
 }
 
 inline ControlReport decode_control_report(std::string_view line)
@@ -170,7 +174,7 @@ public:
   static constexpr int64_t kFreshNs = 150000000;
   virtual ~ManualBoard() {close();}
 
-  void open(const std::string & port, const std::string & wanted)
+  void open(const std::string & port, const std::string & wanted, bool receiverless = false)
   {
     if (serial_port_.connected()) {throw std::runtime_error("CDC0 は開かれています");}
     auto path = port;
@@ -196,6 +200,7 @@ public:
     buffer_.clear();
     sample_.reset();
     sequence_ = 0;
+    receiverless_ = receiverless;
     short_write_ = false;
     phase_ = Phase::disarming;
     try {
@@ -233,7 +238,7 @@ public:
           throw std::runtime_error("Pico の状態シーケンスが途切れました");
         }
         received_ = steady_ns();
-        const bool host = host_selected(report);
+        const bool host = host_selected(report, receiverless_);
         sample_ = BoardSample{report, received_wall, host};
         if (++count > 3) {throw std::runtime_error("CDC0 に古い Pico 状態フレームが滞留しています");}
         lost = lost || !host;
@@ -358,5 +363,6 @@ private:
   int64_t received_{}, sent_{};
   uint32_t sequence_{};
   bool short_write_{};
+  bool receiverless_{};
 };
 }  // namespace atd_vehicle_interface

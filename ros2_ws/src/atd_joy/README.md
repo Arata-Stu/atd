@@ -14,6 +14,8 @@ package / component は `atd_joy` / `atd_joy::JoyNode`、既定 node は `/atd_j
 
 初回の profile は `/data/results/runs/input/dualsense.yaml`。存在しなければ入力出力を無効にして待機する。Web の「入力」で設定開始、配置の保存、再読込、全入力解放後の入力出力再開を個別に行う。通常起動では保存済み profile と機器が有効なら入力取得が成立し、PC や Web UI の接続を必要としない。設定作業では明示的に設定モードへ入り、設定開始後に自動で入力出力を再開しない。起動時から設定モードにする場合は start_configuring=true を指定する。Joy の ready は物理入力の利用可否であり、車両の走行許可・停止確認ではない。設定モード中は raw のみ操作値を配信し、正規化 Joy は中立、ready は false。未接続・同期中・必要コード不足も ready は false。
 
+初回の設定モードでは保存済み profile がなくても、標準 DualSense（Sony `054c:0ce6`）を探索して生入力を表示する。配置を保存して再読込し、全入力を離して「Joy出力を再開」を押す。
+
 配置 profile は ROS parameter と別の version 1 YAML。`device` は vendor/product/name/unique、`axes` は left_x/left_y/right_x/right_y/l2/r2/dpad_x/dpad_y、`buttons` は cross/circle/triangle/square/l1/r1/l2/r2/create/options/ps/l3/r3/dpad_up/dpad_down/dpad_left/dpad_right。各 axis は evdev code、bipolar/unipolar、negative/center/positive、deadzone。各 button は source(button/axis)、code、direction、threshold。code=-1 は無効。DualSense 初期候補は Sony `054c:0ce6`。スティック・十字キーは [-1,1]、トリガーは [0,1]。この物理配置を throttle 等の車両動作に対応付ける実装は含まない。
 
 未接続時は再探索し、複数一致デバイスは任意選択しない。unique で識別する。切断・同期不良時は中立に戻す。設定保存は atomic rename、profile の不正再読込時は以前の有効設定を保持する。

@@ -202,7 +202,9 @@ private:
 
   void scan()
   {
-    if (device_ || !profile_valid_) {return;}
+    // In first-time setup, the default device identity lets the UI observe
+    // raw input before it can save a profile. Normalized output still needs a valid profile.
+    if (device_ || (!profile_valid_ && !configuring_)) {return;}
     std::vector<std::unique_ptr<Device>> matches;
     bool permission_denied = false;
     std::error_code ec;

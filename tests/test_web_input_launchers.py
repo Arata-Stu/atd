@@ -148,8 +148,9 @@ class EntryTests(unittest.TestCase):
         fake_bin = self.root / 'menu-bin'
         fake_bin.mkdir()
         picker = fake_bin / 'fzf'
-        picker.write_text('#!/bin/sh\ncat >/dev/null\n'
+        picker.write_text('#!/bin/sh\nIFS= read -r first; cat >/dev/null\n'
                           '[ "$ATD_TEST_PICK" != cancel ] || exit 130\n'
+                          'case "$first:$ATD_TEST_PICK" in manual*:bridge*) printf "setup\\n"; exit 0 ;; esac\n'
                           'printf "%s\\n" "$ATD_TEST_PICK"\n')
         picker.chmod(0o755)
         for selected in ('bridge\tmonitor', 'quit\tquit', 'cancel'):
@@ -183,8 +184,9 @@ class EntryTests(unittest.TestCase):
         awk = shutil.which('awk')
         self.assertIsNotNone(awk)
         (commands / 'awk').symlink_to(awk)
-        for response, expected in (('2\n', 'bridge'), ('3\n', 'd455'), ('5\n', 'localization'),
-                                   ('6\n', 'esc-trial'), ('7\n', 'joy-drive'), ('8\n', 'autonomous'), ('9\n', 'quit'),
+        for response, expected in (('1\n', 'manual'), ('2\n', 'autonomous'), ('3\n', 'localization'), ('5\n', 'quit'),
+                                   ('4\n1\n', 'd455'), ('4\n2\n', 'joy-drive'), ('4\n3\n', 'input'),
+                                   ('4\n4\n', 'bridge'), ('4\n5\n', 'esc-trial'), ('4\n6\n2\n', 'autonomous'),
                                    ('\n', ''), ('90\n', '')):
             with self.subTest(response=response):
                 result = subprocess.run(['/bin/bash', '-c', 'source "$1"; atd_bringup_choose jetson',
@@ -199,6 +201,14 @@ class EntryTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.strip(), 'gazebo')
         self.assertNotIn('(jetson)', result.stderr)
+
+        for response, expected in (('1\n', 'false'), ('2\n', 'true'), ('\n', '')):
+            with self.subTest(controller=response):
+                result = subprocess.run(['/bin/bash', '-c', 'source "$1"; atd_bringup_choose_joy_modes',
+                    'picker-test', str(helper)], input=response, text=True, capture_output=True,
+                    timeout=10, env={**self.env, 'PATH': str(commands)})
+                self.assertEqual(result.stdout.strip(), expected)
+                self.assertEqual(result.returncode == 0, bool(expected))
 
     def test_camera_profiles_are_direct_in_noninteractive_execution(self):
         for profile in ('d455', 'manual'):
@@ -240,6 +250,52 @@ class EntryTests(unittest.TestCase):
         result = self.invoke('bringup.sh', '--dry-run', 'autonomous', 'map_id:=track', 'joy_drive:=true')
         self.assertNotEqual(result.returncode, 0)
         self.assertNotEqual(self.invoke('bringup.sh', '--dry-run', 'localization', '--', '--autonomous').returncode, 0)
+
+    def test_autonomous_interactive_controller_selection_and_bypass(self):
+        fake_bin = self.root / 'autonomous-bin'
+        fake_bin.mkdir()
+        picker = fake_bin / 'fzf'
+        picker.write_text('''#!/bin/sh
+IFS= read -r first
+case "$first" in
+    manual*) cat >/dev/null; printf 'autonomous\\n' ;;
+    autonomous*)
+        selected=$(printf '%s\\n' "$first"; cat)
+        printf '%s\\n' "$selected" | awk -F '\\t' '$1 == (ENVIRON["ATD_TEST_PICK"] == "ftg" ? "ftg" : "autonomous")'
+        ;;
+    false*)
+        selected=$(printf '%s\\n' "$first"; cat)
+        [ "$ATD_TEST_PICK" != cancel ] || exit 130
+        printf '%s\\n' "$selected" | awk -F '\\t' '$1 == ENVIRON["ATD_TEST_PICK"]'
+        ;;
+esac
+''')
+        picker.chmod(0o755)
+        for arguments, selected, expected in (
+                ((), 'true', ['choose_localization_map', '--autonomous', 'joy_modes:=true']),
+                ((), 'ftg', ['atd_bringup', 'ftg.launch.py']),
+                (('autonomous', 'map_id:=track', 'line:=centerline'), 'false',
+                 ['autonomous.launch.py', 'map_id:=track', 'line:=centerline', 'joy_modes:=false']),
+                (('autonomous',), 'cancel', None),
+                (('autonomous', 'joy_modes:=true'), 'cancel',
+                 ['choose_localization_map', '--autonomous', 'joy_modes:=true']),
+                (('--dry-run', 'autonomous'), 'cancel', ['choose_localization_map', '--autonomous'])):
+            with self.subTest(arguments=arguments, selected=selected):
+                self.output.unlink(missing_ok=True)
+                master, slave = pty.openpty()
+                try:
+                    result = subprocess.run(['/bin/bash', str(self.scripts / 'bringup.sh'), *arguments],
+                        stdin=slave, stdout=slave, stderr=subprocess.PIPE, timeout=10,
+                        env={**self.env, 'PATH': str(fake_bin) + os.pathsep + os.defpath,
+                             'ATD_TEST_HOST': 'jetson', 'ATD_TEST_PICK': selected})
+                    self.assertEqual(result.returncode, 0, result.stderr.decode())
+                finally:
+                    os.close(master)
+                    os.close(slave)
+                if expected is None:
+                    self.assertFalse(self.output.exists())
+                else:
+                    self.assertEqual(self.args()[-len(expected):], expected)
 
     def test_camera_dry_run_has_no_tui_and_marks_capabilities_unqueried(self):
         result = self.invoke('bringup.sh', '--dry-run', 'd455')

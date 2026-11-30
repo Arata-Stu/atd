@@ -56,20 +56,32 @@ class VehicleRoutesTests(unittest.TestCase):
         self.node.observation_gid = Mock(return_value='expected')
         route = '/vehicle/rpm-calibration'
 
-        def sample(stamp, edges, session='pico-start', stale=False):
+        def sample(stamp, edges, session='pico-start', stale=False, seen=True):
             telemetry = dict(serial='001', instance_id=session, board_us=stamp, rpm_edges=edges,
-                             age_s=.01, stale=stale, channels=[992] * 16)
+                             rpm_seen=seen, age_s=.01, stale=stale, channels=[992] * 16)
             self.node.cache.put('pico_status', dict(serial='001', instance_id=session, telemetry=telemetry,
                                                      connected=True, streaming=True, publisher_gid='expected'))
 
         self.assertIsNone(self.dispatch(route)['saved'])
+        self.assertIsNone(self.dispatch(route)['current'])
         with self.assertRaisesRegex(ValueError, 'テレメトリ'):
             self.dispatch(route, 'POST', dict(action='start'))
         sample(10, 2**32 - 20)
         started = self.dispatch(route, 'POST', dict(action='start'))['measurement']
         identity = dict(measurement_id=started['id'])
+        sample(11, started['start_edges'])
+        self.assertEqual(self.dispatch(route)['current'],
+                         {'pico_serial': '001', 'edges': started['start_edges'], 'rpm_seen': True, 'same_session': True})
+        with self.assertRaisesRegex(ValueError, '増えていません'):
+            self.dispatch(route, 'POST', dict(action='finish', **identity))
+        self.assertIsNone(self.dispatch(route)['measurement']['end_edges'])
         for session, stale, message in [('pico-start', True, 'テレメトリ'), ('reset', False, '同じ Pico')]:
             sample(20, 580, session, stale)
+            current = self.dispatch(route)['current']
+            if stale:
+                self.assertIsNone(current)
+            else:
+                self.assertFalse(current['same_session'])
             with self.assertRaisesRegex(ValueError, message):
                 self.dispatch(route, 'POST', dict(action='finish', **identity))
         sample(20, 580)
@@ -83,6 +95,10 @@ class VehicleRoutesTests(unittest.TestCase):
         self.assertEqual(load_calibration(path), saved)
         self.assertEqual(RpmCalibration(path).status()['saved'], saved)
         self.assertFalse(self.node.vehicle_profiles.path.exists())
+
+        sample(30, 0, 'new-board', seen=False)
+        self.assertEqual(self.dispatch(route)['current'],
+                         {'pico_serial': '001', 'edges': 0, 'rpm_seen': False, 'same_session': False})
 
     def test_node_missing_can_save_but_never_claim_applied(self):
         initial = self.dispatch('/vehicle/profile')

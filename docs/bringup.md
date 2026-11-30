@@ -8,14 +8,17 @@
 ./scripts/bringup.sh
 ```
 
-引数なしでは fzf（未導入時は番号）で profile を選ぶ。`manual` / `d455` ではストリーム設定、`localization` / `autonomous` では保存地図と走行ラインを選ぶ。
+引数なしでは fzf（未導入時は番号）で profile を選ぶ。Jetson の最初の画面は「手動走行・地図用の記録」「自動走行」「手動走行・自己位置確認」「設定・試験」。カメラのみ、カメラなしのDualSense手動、入力監視、bridge、ESC試験は「設定・試験」から選ぶ。どの profile も従来どおり名前で直接指定できる。
+
+「自動走行」は「地図走行」と「FTG評価」に分かれる。地図走行ではプロポ／DualSense、保存地図、走行ラインの順に選ぶ。`manual` / `d455` ではストリーム設定、`localization` では保存地図と走行ラインを選ぶ。
 
 | profile | 起動する処理 | 起動先 |
 | --- | --- | --- |
 | `joy-drive` | DualSense 手動走行、入力監視、入力記録待機、bridge。カメラ不要 | `atd_bringup joy_drive.launch.py` |
 | `manual` | DualSense 手動走行、D455、車体static TF、Joy・Pico入力、地図用記録待機、bridge | `atd_bringup manual.launch.py` |
 | `localization` | センサ・入力と cuVGL・cuVSLAM・前方軌道・制御計算を監視。DualSense 走行は `joy_drive:=true` で有効 | `atd_bringup localization.launch.py` |
-| `autonomous` | 低速・前進限定の自動走行。Pico の CH3 でプロポと自動運転を切替 | `atd_bringup autonomous.launch.py` |
+| `autonomous` | 低速・前進限定の自動走行。プロポ／DualSenseの切替操作を選択 | `atd_bringup autonomous.launch.py` |
+| `ftg` | 地図なしFTGの実機センサー評価。車両はプロポで手動操作 | `atd_bringup ftg.launch.py` |
 | `d455` | D455 と車体static TF | `atd_bringup d455.launch.py` |
 | `esc-trial` | ESC 試験用 bridge と端末での手順実行 | `atd_bringup esc_trial_session` |
 | `input` | Joy・Pico入力、役割処理、入力記録待機、jtop、bridge | `atd_bringup input.launch.py` |
@@ -27,6 +30,12 @@
 Jetson の `localization` と `autonomous` は D455、cuVSLAM、cuVGL を `/atd_localization_container` にロードする。ステレオ画像は同じプロセス内で渡し、rosbag など別プロセスの購読者には loopback UDP で配信する。保存地図の補正元は `map_correction_source:=cuvslam`（既定）または `map_correction_source:=vgl` で選ぶ。後者は `vgl_frequency:=1.0` で毎秒1回を目安に照合し、`0` で初回成功後は手動要求を待つ。
 
 Hobbywing RPM と D455 ジャイロの独立 EKF は、Web UI「車両設定」の保存済み RPM 校正値を `localization` / `autonomous` 起動時に読み込む。その回だけ値を上書きする場合は `rpm_pulses_per_meter` を指定する。[校正・記録・比較の手順](../ros2_ws/src/atd_localization/README.md#hobbywing-rpmd455-ジャイロと地図補正の比較)
+
+## 地図なしFTGを実機センサーで評価する
+
+「自動走行 → FTG評価」または `./scripts/bringup.sh ftg` を使う。D455 の左右IR・Depth・ジャイロを有効にし、左右IRとDepthは既定で640×480 @ 30 Hzを要求する。実機SDKで同時構成を検査する。`infra_profile` と `depth_profile` でモードを指定できる。D455 とFTGは同じcomponent containerに入り、FTGはDepthとCameraInfoを購読する。
+
+実測したカメラ取付TFと車速を使う。既定の車速入力は保存済みRPM校正から起動したRPM／IMUオドメトリで、初回パルス検出後に出力を始める。別のオドメトリは `ftg_odometry_topic` で指定できる。実測の車体寸法・操舵範囲・減速特性は `ftg_config:=コンテナ内の絶対パス` で `depth_ftg` のROSパラメータYAMLを渡す。出力は `/depth_ftg/target_twist` と `/depth_ftg/status`。車両の操舵・スロットルはプロポで操作し、FTGの目標は車両に送らない。[FTGの入出力とパラメータ](../ros2_ws/src/atd_ftg/README.md#ros-2-ノード)
 
 ## DualSense で手動走行する
 
@@ -158,7 +167,7 @@ Notebook の別 bag 検証では同じ設定を画面で変更して、同じ時
    ./scripts/bringup.sh autonomous
    ```
 
-   対話画面で地図とラインを選ぶ。引数での指定例は `./scripts/bringup.sh autonomous map_id:=course_a line:=centerline max_speed_mps:=0.4`。既定は 0.5 m/s、設定できる上限は 1.0 m/s。速度目標を FF＋PID の計算前に制限し、前進スロットルもこの速度に対応する校正範囲に制限する。
+   対話画面で「地図走行 → プロポ」、地図、走行ラインを選ぶ。引数での指定例は `./scripts/bringup.sh autonomous joy_modes:=false map_id:=course_a line:=centerline max_speed_mps:=0.4`。既定は 0.5 m/s、設定できる上限は 1.0 m/s。速度目標を FF＋PID の計算前に制限し、前進スロットルもこの速度に対応する校正範囲に制限する。
 
 4. 追跡が成立して停車を確認したら CH3 を Jetson 側に切り替える。切替後の同じ観測時刻・地図・追跡区間に対する自己位置、Pure Pursuit、FF＋PID の結果と、基板の中立出力がそろうと発進する。CH3 を手動側へ戻すと Pico 自身が受信機の CH1・CH2 に切り替える。Rev6 の手動側のスイッチ確定時間は 40 ms で、Jetson との往復を必要としない。
 5. 追跡喪失・観測の期限切れ・過速度では前進指令を取り消す。直前に正の速度と Pico の前進出力を確認済みなら、計測したブレーキを一続きで送り、中立にして HOST 出力を解除する。前進を確認できない場合は直接中立にする。USB 断では Pico の通信監視が HOST 出力を解除する。追跡が戻った後は、停車して CH3 を手動側から Jetson 側へ入れ直す。
@@ -167,9 +176,9 @@ Notebook の別 bag 検証では同じ設定を画面で変更して、同じ時
 
 Notebook の「運転・記録操作の割り当て」で「手動運転介入」に △、「自動運転許可」に □ を割り当てる。スロットルは「R2 で前進・L2 で後退を割り当て」を押す。操舵も指定し、役割を保存・再読込して、全入力を離して操作要求を再開する。
 
-`./scripts/bringup.sh autonomous joy_modes:=true` を使う。地図・ラインや速度上限も同じ引数で指定できる。プロポから CH3 を Jetson 側へ切り替えると待機し、停止付近（推定速度の絶対値が 0.05 m/s 以下）かつ操舵・スロットル中立で □ を新たに押すと、自動運転の許可条件を検査する。△ を押すと自動指令を解除し、Pico の HOST 待機と中立を確認してから、△を保持する間だけ DualSense で手動走行できる。△ を離すと HOST 出力を解除して待機し、停止付近で □ を押し直すまで自動には戻らない。CH3 をプロポ側へ戻すと Pico がプロポ操作へ切り替える。DualSense の途絶で自動停止に入った場合は CH3 をプロポ側から入れ直し、改めて □ を押す。
+`./scripts/bringup.sh autonomous` の対話画面で「地図走行 → DualSense」を選ぶ。`joy_modes:=true` の明示指定でも同じ設定になる。地図・ラインや速度上限も引数で指定できる。プロポから CH3 を Jetson 側へ切り替えると待機し、停止付近（推定速度の絶対値が 0.05 m/s 以下）かつ操舵・スロットル中立で □ を新たに押すと、自動運転の許可条件を検査する。△ を押すと自動指令を解除し、Pico の HOST 待機と中立を確認してから、△を保持する間だけ DualSense で手動走行できる。△ を離すと HOST 出力を解除して待機し、停止付近で □ を押し直すまで自動には戻らない。CH3 をプロポ側へ戻すと Pico がプロポ操作へ切り替える。DualSense の途絶で自動停止に入った場合は CH3 をプロポ側から入れ直し、改めて □ を押す。
 
-`joy_modes` の既定値は `false`。切替を使う場合も、CDC0 の出力担当は `atd_auto_drive` の1ノード。
+非対話起動の既定はプロポ（`joy_modes:=false`）。どちらの設定でも CDC0 の出力担当は `atd_auto_drive` の1ノード。
 
 走行中の調整は Notebook の「ライブ」→「Jetson（SSH）」→「走行設定」で行う。その地図に保存した速度付きライン、速度上限、先読みの最小距離・時間・最大距離、速度 PID の各ゲインをまとめて適用できる。実車の速度上限は前進 FF 表の校正域内かつ起動時の上限まで。先読みの最大距離は起動時に確保した planner の前方軌道長までとなる。
 

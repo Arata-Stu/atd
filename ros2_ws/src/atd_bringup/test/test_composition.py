@@ -45,7 +45,8 @@ def fake_launch():
             get_package_share_directory=lambda name: '/share/' + name),
         'launch': module('launch', LaunchDescription=Description),
         'launch.actions': module('launch.actions', DeclareLaunchArgument=Action,
-                                 GroupAction=Action, IncludeLaunchDescription=Action, OpaqueFunction=Action, Shutdown=Shutdown),
+                                 GroupAction=Action, IncludeLaunchDescription=Action, LogInfo=Action,
+                                 OpaqueFunction=Action, Shutdown=Shutdown),
         'launch.conditions': module('launch.conditions', IfCondition=Action),
         'launch.launch_description_sources': module('launch.launch_description_sources',
                                                     PythonLaunchDescriptionSource=Action),
@@ -462,6 +463,36 @@ class CompositionTests(unittest.TestCase):
         declarations = {value.args[0] for value in entities if hasattr(value, 'default_value')}
         self.assertTrue({'recording', 'recording_profile', 'recording_config', 'joy_drive'}.isdisjoint(declarations))
         self.assertFalse(any(getattr(e, 'executable', None) == 'joy_drive' for e in entities))
+
+    def test_ftg_uses_live_depth_and_stereo_without_a_pico_writer(self):
+        launch = Path(__file__).resolve().parents[1] / 'launch/ftg.launch.py'
+        with fake_launch():
+            entities = runpy.run_path(str(launch))['generate_launch_description']().entities
+            arguments = {e.args[0]: e.default_value for e in entities if hasattr(e, 'default_value')}
+            groups = [e.actions[0] for e in entities if hasattr(e, 'actions')]
+            included = {e.args[0].args[0]: dict(e.launch_arguments) for e in groups}
+            camera = included['/share/atd_sensors/launch/d455.launch.py']
+            for stream in ('enable_infra1', 'enable_infra2', 'enable_depth', 'enable_gyro'):
+                self.assertEqual(camera[stream], 'true')
+            self.assertEqual(camera['target_container'], '/atd_ftg_container')
+            self.assertNotIn('map_id', arguments)
+            self.assertFalse(any(getattr(e, 'package', None) == 'atd_vehicle_interface' for e in entities))
+            setup = next(e.function for e in entities if hasattr(e, 'function'))
+            calibration = {'pico_serial': '001', 'rpm_pulses_per_meter': 100.0}
+            with patch('atd_localization.rpm_calibration.load_calibration', return_value=calibration):
+                container = setup(arguments)[-1]
+                rpm, ftg = container.composable_node_descriptions
+                self.assertEqual(container.name, 'atd_ftg_container')
+                self.assertEqual(rpm.plugin, 'atd_localization::RpmImuOdometry')
+                self.assertEqual(ftg.plugin, 'atd_ftg::DepthFTGNode')
+                self.assertEqual(ftg.extra_arguments, [{'use_intra_process_comms': True}])
+                self.assertEqual(dict(ftg.remappings), {
+                    '~/depth': '/camera/camera/depth/image_rect_raw',
+                    '~/camera_info': '/camera/camera/depth/camera_info',
+                    '~/odometry': '/localization/rpm_imu/odom',
+                })
+                with self.assertRaisesRegex(ValueError, 'pico_serial'):
+                    setup({**arguments, 'pico_serial': '002'})
 
     def test_autonomous_uses_one_pico_writer_and_one_speed_limit(self):
         launch = Path(__file__).resolve().parents[1] / 'launch/autonomous.launch.py'

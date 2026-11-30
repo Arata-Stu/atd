@@ -5,12 +5,13 @@ atd_bringup_profiles() {
     printf '%s\n' \
         $'input\tjetson\tatd_bringup\tinput.launch.py\tJoy・Pico入力、jtop、記録待機、観測・設定bridge\tplain' \
         $'bridge\tjetson\tatd_web_bridge\tbridge.launch.py\t観測・設定bridgeのみ（入力は別途起動）\tplain' \
-        $'d455\tjetson\tatd_bringup\td455.launch.py\tD455・車両TF（bridgeなし）\tcamera' \
-        $'manual\tjetson\tatd_bringup\tmanual.launch.py\tD455・車両TF・CH3切替のDualSense走行・地図用記録待機\tcamera' \
-        $'localization\tjetson\tatd_bringup\tlocalization.launch.py\t手動走行・自己位置と前方軌道・操舵と速度制御の監視\tmap' \
+        $'d455\tjetson\tatd_bringup\td455.launch.py\tカメラのみ（D455・車両TF）\tcamera' \
+        $'manual\tjetson\tatd_bringup\tmanual.launch.py\t手動走行・地図用の記録\tcamera' \
+        $'localization\tjetson\tatd_bringup\tlocalization.launch.py\t手動走行・自己位置確認\tmap' \
         $'esc-trial\tjetson\tatd_bringup\tesc_trial_session\tESC 試験・手順受付と Jetson 端末での実行\ttrial' \
-        $'joy-drive\tjetson\tatd_bringup\tjoy_drive.launch.py\tCH3切替のDualSense走行・入力監視と記録待機（カメラなし）\tplain' \
-        $'autonomous\tjetson\tatd_bringup\tautonomous.launch.py\tCH3で切り替える低速・前進限定の自動走行（地図・ライン選択）\tmap' \
+        $'joy-drive\tjetson\tatd_bringup\tjoy_drive.launch.py\tDualSense手動（カメラなし）\tplain' \
+        $'autonomous\tjetson\tatd_bringup\tautonomous.launch.py\t自動走行\tmap' \
+        $'ftg\tjetson\tatd_bringup\tftg.launch.py\tFTG評価（左右IR・Depth、目標の計算のみ）\tplain' \
         $'gazebo\tpc\tatd_bringup\tgazebo.launch.py\tGazebo のステレオ画像と /clock で Visual SLAM を起動\tsimulation'
 }
 
@@ -33,19 +34,53 @@ atd_bringup_list() {
 }
 
 atd_bringup_choose() {
-    local task_current_host="$1" task_choices='' task_choice task_number task_index=0
+    local task_current_host="$1" task_choice
+    if [[ "$task_current_host" != jetson ]]; then
+        atd_bringup_pick "$(atd_bringup_rows "$task_current_host" gazebo)"$'\nquit\t終了' '起動する構成を選択'
+        return
+    fi
+    while true; do
+        task_choice="$(atd_bringup_pick "$(atd_bringup_rows jetson manual autonomous localization)"$'\nsetup\t設定・試験\nquit\t終了' '起動する構成を選択')" || return 1
+        if [[ "$task_choice" == setup ]]; then
+            task_choice="$(atd_bringup_pick "$(atd_bringup_rows jetson d455 joy-drive input bridge esc-trial)"$'\nback\t前のメニューへ' '設定・試験')" || return 1
+            [[ "$task_choice" != back ]] || continue
+        fi
+        printf '%s\n' "$task_choice"
+        return 0
+    done
+}
+
+atd_bringup_rows() {
+    local task_current_host="$1" task_requested
     local task_name task_host task_package task_launch task_label task_setup
-    while IFS=$'\t' read -r task_name task_host task_package task_launch task_label task_setup; do
-        [[ "$task_host" == "$task_current_host" ]] || continue
-        task_choices+="${task_name}"$'\t'"${task_label} (${task_host})"$'\n'
-    done < <(atd_bringup_profiles)
-    task_choices+=$'quit\t終了'
+    shift
+    for task_requested in "$@"; do
+        while IFS=$'\t' read -r task_name task_host task_package task_launch task_label task_setup; do
+            [[ "$task_host" == "$task_current_host" && "$task_name" == "$task_requested" ]] || continue
+            printf '%s\t%s\n' "$task_name" "$task_label"
+            break
+        done < <(atd_bringup_profiles)
+    done
+}
+
+atd_bringup_choose_autonomous() {
+    atd_bringup_pick $'autonomous\t地図走行\n'"$(atd_bringup_rows jetson ftg)" '自動走行方式を選択'
+}
+
+atd_bringup_choose_joy_modes() {
+    local task_choices=$'false\tプロポ（CH3 で手動／自動を切替）\ntrue\tDualSense（CH3 で Jetson を許可、□で自動・△保持で手動）'
+    atd_bringup_pick "$task_choices" '自動走行の開始・手動介入に使う操作を選択'
+}
+
+atd_bringup_pick() {
+    local task_choices="$1" task_header="$2" task_choice task_number task_index=0 task_name task_label
     if command -v fzf >/dev/null 2>&1; then
         task_choice="$(printf '%s\n' "$task_choices" | fzf --delimiter=$'\t' --with-nth=2 \
-            --height=60% --border --prompt='ATD bringup > ' --header='起動する構成を選択')" || return 1
+            --height=60% --border --prompt='ATD bringup > ' --header="$task_header")" || return 1
         printf '%s\n' "${task_choice%%$'\t'*}"
         return 0
     fi
+    printf '%s\n' "$task_header" >&2
     while IFS=$'\t' read -r task_name task_label; do
         task_index=$((task_index + 1))
         printf '%2d) %s\n' "$task_index" "$task_label" >&2

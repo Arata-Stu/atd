@@ -11,9 +11,9 @@ INPUT_ARGUMENTS = ('config', 'profile', 'joy_config', 'teleop', 'teleop_profile'
                    'vehicle_profile', 'recording', 'recording_profile', 'recording_config')
 
 
-def description(manual=False, localization=False, camera=True, autonomous=False):
+def description(manual=False, localization=False, camera=True, autonomous=False, ftg=False):
     localization = localization or autonomous
-    manual = manual or localization
+    manual = manual or localization or ftg
     from ament_index_python.packages import get_package_share_directory
     from launch import LaunchDescription
     from launch.actions import DeclareLaunchArgument, GroupAction, IncludeLaunchDescription, OpaqueFunction, Shutdown
@@ -51,7 +51,7 @@ def description(manual=False, localization=False, camera=True, autonomous=False)
             'rc_profile': '/data/results/runs/input/propo.yaml',
             'recording': 'true', 'recording_profile': 'mapping' if camera else 'inputs', 'recording_config': '',
         })
-        if not autonomous:
+        if not (autonomous or ftg):
             defaults.update(joy_drive='false' if localization else 'true', joy_drive_port='')
             if not camera and not localization:
                 defaults['receiverless'] = 'false'
@@ -74,15 +74,28 @@ def description(manual=False, localization=False, camera=True, autonomous=False)
     if autonomous:
         defaults.update(auto_drive_port='', max_speed_mps='0.5', joy_modes='false',
                         auto_calibration_path='/data/results/runs/vehicle/auto_drive.yaml')
+    ftg_streams = ('enable_infra1', 'enable_infra2', 'enable_depth', 'enable_gyro') if ftg else ()
+    if ftg:
+        from atd_localization.rpm_calibration import RPM_CALIBRATION_PATH
+        defaults.update({key: 'true' for key in ftg_streams})
+        defaults.update(infra_profile='640x480x30', depth_profile='640x480x30',
+                        ftg_config='', ftg_odometry_topic='', rpm_calibration_path=RPM_CALIBRATION_PATH)
     arguments = {key: LaunchConfiguration(key) for key in defaults}
     actions = [DeclareLaunchArgument(key, default_value=value,
-                                     choices=['true', 'false'] if key in ('joy_drive', 'joy_modes', 'receiverless') else None)
+                                     choices=(['true'] if key in ftg_streams else
+                                              ['true', 'false'] if key in ('joy_drive', 'joy_modes', 'receiverless') else None))
                for key, value in defaults.items()]
+    if ftg:
+        from atd_bringup.ftg import setup_ftg
+        actions.append(OpaqueFunction(function=setup_ftg))
     if camera:
         camera_args = {'config': arguments['camera_config'], 'serial': arguments['camera_serial'],
                        **{key: arguments[key] for key in CAMERA_ARGUMENTS}}
         if localization:
             camera_args['target_container'] = '/atd_localization_container'
+        if ftg:
+            camera_args['target_container'] = '/atd_ftg_container'
+            camera_args.update({key: 'true' for key in ftg_streams})
         actions.append(include('atd_sensors', 'd455.launch.py', camera_args))
         actions.append(include('atd_vehicle_description', 'vehicle.launch.py', {
             'config': arguments['vehicle_config'], 'profile': arguments['vehicle_profile']}))
@@ -93,7 +106,7 @@ def description(manual=False, localization=False, camera=True, autonomous=False)
             inputs['drive_tuning'] = 'true'
         actions.append(include('atd_web_bridge', 'input.launch.py', inputs))
         actions.extend(jetson_stats_actions())
-    if manual and not autonomous:
+    if manual and not (autonomous or ftg):
         joy_drive_params = {'port': ParameterValue(arguments['joy_drive_port'], value_type=str),
                             'serial': ParameterValue(arguments['pico_serial'], value_type=str)}
         if 'receiverless' in arguments:

@@ -260,3 +260,11 @@
   flex-wrap: wrap;
   gap: 6px 13px;
 }
+
+.vehicle-status-grid.rpm-count-grid {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  font-variant-numeric: tabular-nums;
+}
+@media (max-width: 760px) {
+  .vehicle-status-grid.rpm-count-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}

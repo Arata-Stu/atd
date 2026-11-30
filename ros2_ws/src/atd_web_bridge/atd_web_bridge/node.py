@@ -568,11 +568,12 @@ class BridgeNode(ObservationNode):
             if path in ('/propo/reload', '/propo/configure') and method == 'POST':
                 return self.configure_propo(path, body)
             if path == '/vehicle/rpm-calibration':
+                gid = self.observation_gid('pico_status_topic', '/atd_vehicle_interface')
+                board = self.cache.propo_status()['board']
                 if method == 'GET':
-                    return self.rpm_calibration.status()
+                    return self.rpm_calibration.status(board, gid)
                 if method == 'POST':
-                    gid = self.observation_gid('pico_status_topic', '/atd_vehicle_interface')
-                    return self.rpm_calibration.operate(body, self.cache.propo_status()['board'], gid)
+                    return self.rpm_calibration.operate(body, board, gid)
             if path == '/vehicle/status' and method == 'GET':
                 return self.cache.vehicle_status()
             if path == '/vehicle/profile' and method == 'GET':

@@ -4,7 +4,7 @@ set -euo pipefail
 
 usage() {
     cat <<'EOF'
-使い方: scripts/bringup.sh [--dry-run] [--configure] [--dds shm|udp] [input|bridge|d455|joy-drive|manual|localization|autonomous|esc-trial|gazebo] [name:=value ...]
+使い方: scripts/bringup.sh [--dry-run] [--configure] [--dds shm|udp] [input|bridge|d455|joy-drive|manual|localization|autonomous|ftg|esc-trial|gazebo] [name:=value ...]
 
 引数なし: fzf で起動構成を選択（未導入時は番号選択）
   input      Jetson の Joy・Pico入力、jtop、入力記録待機、観測・設定bridge
@@ -13,7 +13,8 @@ usage() {
   joy-drive  DualSense で手動走行（CH3 切替、カメラなし）・入力記録待機
   manual     D455・車両TF・DualSense 手動走行・地図用記録待機
   localization  地図と参照ラインを選び、手動走行中の自己位置・前方軌道・操舵計算・速度 FF＋PID を監視
-  autonomous    地図と速度付きの走行ラインを選び、CH3 で低速・前進限定の自動走行に切替
+  autonomous    対話メニューで地図走行／FTG評価を選択。地図走行ではプロポ／DualSenseと走行ラインを選択
+  ftg           左右IR・Depthで地図なしFTGの目標を計算（車両出力なし）
   esc-trial  ESC 試験用 bridge と Jetson の実行端末（port:=/dev/serial/by-id/...-if00、stop_source:=visual|localization）
   gazebo     Notebook で Gazebo の /clock と左右画像を使ったステレオ Visual Odometry（use_sim_time:=true）
   --configure D455設定TUIを明示して開く（対話端末専用）
@@ -49,6 +50,7 @@ joy-drive/manual は Jetson の USB 制御ポートで CH3 が HOST の時に Du
 プロポ側では Pico が CH1/CH2 で運転します。manual を監視専用にするには joy_drive:=false を指定します。
 localization は既定で監視専用です。DualSense 走行を併用するには joy_drive:=true を指定します。
 autonomous の目標速度上限は max_speed_mps:=0.5（最大 1.0 m/s）。CH3 をプロポ側に戻すと Pico が手動操作を引き継ぎます。
+対話端末では切替操作をプロポ／DualSenseから選びます。joy_modes:=false|true の明示指定で選択を省略できます。非対話の既定はプロポです。
 自動走行用の実測校正は auto_calibration_path:=/data/results/runs/vehicle/auto_drive.yaml、速度 FF 表は feedforward_path で指定します。
 Rev6 が 1 台であればポートは自動選択します。複数台の場合は pico_serial:= で対象を指定します。
 制御ポートを明示するには手動走行で joy_drive_port、自動走行で auto_drive_port に CDC0 の by-id パスを指定します。
@@ -104,6 +106,11 @@ if [[ -z "$task_profile" ]]; then
         task_profile="$(atd_bringup_choose "$task_current_host")" || exit 0
         [[ "$task_profile" != quit ]] || exit 0
     fi
+fi
+if [[ "$task_profile" == autonomous && "$task_current_host" == jetson && -t 0 && -t 1 ]] &&
+    ! $task_dry_run && ! $task_configure && [[ -z "$task_gazebo_dds" ]] && ((${#task_launch_arguments[@]} == 0)); then
+    task_profile="$(atd_bringup_choose_autonomous)" || exit 0
+    case "$task_profile" in autonomous|ftg) ;; *) exit 0 ;; esac
 fi
 task_target="$(atd_bringup_lookup "$task_profile")" || fail "未登録の起動構成: ${task_profile}（--list を参照）"
 IFS=$'\t' read -r task_host task_package task_launch task_setup <<< "$task_target"
@@ -163,6 +170,7 @@ elif [[ "$task_setup" == trial ]]; then
 elif [[ "$task_setup" == map ]]; then
     task_has_map=false
     task_has_line=false
+    task_has_joy_modes=false
     for task_arg in ${task_launch_arguments[@]+"${task_launch_arguments[@]}"}; do
         case "$task_arg" in
             map_id:=) fail 'map_id に地図 ID を指定してください' ;;
@@ -170,10 +178,23 @@ elif [[ "$task_setup" == map ]]; then
             line:=raceline|line:=centerline|line:=custom)
                 $task_has_line && fail 'line が重複しています'; task_has_line=true ;;
             line:=*) fail 'line は raceline / centerline / custom から選択してください' ;;
+            joy_modes:=*)
+                if [[ "$task_profile" == autonomous ]]; then
+                    $task_has_joy_modes && fail 'joy_modes が重複しています'
+                    [[ "$task_arg" == joy_modes:=true || "$task_arg" == joy_modes:=false ]] || fail 'joy_modes は true または false を指定してください'
+                    task_has_joy_modes=true
+                fi ;;
             joy_drive:=true) [[ "$task_profile" != autonomous ]] || fail 'autonomous と joy_drive は同じ Pico 制御ポートを使うため同時起動できません' ;;
             --autonomous) fail '自動走行には autonomous 起動構成を指定してください' ;;
         esac
     done
+    if [[ "$task_profile" == autonomous && -t 0 && -t 1 ]] && ! $task_dry_run && ! $task_has_joy_modes; then
+        task_joy_modes="$(atd_bringup_choose_joy_modes)" || exit 0
+        case "$task_joy_modes" in
+            false|true) task_launch_arguments+=("joy_modes:=$task_joy_modes") ;;
+            *) exit 0 ;;
+        esac
+    fi
     if ! $task_has_map || { [[ "$task_profile" == autonomous && -t 0 && -t 1 ]] && ! $task_has_line; }; then
         if ! $task_dry_run && [[ ! -t 0 || ! -t 1 ]]; then fail '非対話実行では map_id:=地図ID を指定してください'; fi
         task_command+=(ros run -- ros2 run atd_bringup choose_localization_map)

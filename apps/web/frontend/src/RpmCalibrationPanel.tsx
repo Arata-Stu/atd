@@ -15,10 +15,12 @@ type Measurement = {
   end_edges: number | null;
   pulses: number | null;
 };
+type RpmCounter = { edges: number; rpm_seen: boolean | null; same_session: boolean | null };
 type CalibrationState = {
   identity: { instance_id: string };
   saved: Calibration | null;
   measurement: Measurement | null;
+  current?: RpmCounter | null;
   path: string;
 };
 const endpoint = 'vehicle/rpm-calibration';
@@ -26,6 +28,7 @@ const formatScale = (scale: number) => Number(scale.toPrecision(8)).toLocaleStri
 
 export function RpmCalibrationPanel() {
   const [state, setState] = useState<CalibrationState | null>(null);
+  const [current, setCurrent] = useState<RpmCounter | null>(null);
   const [distance, setDistance] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -33,13 +36,43 @@ export function RpmCalibrationPanel() {
 
   useEffect(() => {
     const request = new AbortController();
-    api<CalibrationState>(endpoint, undefined, 'GET', request.signal).then(setState).catch(err => {
+    api<CalibrationState>(endpoint, undefined, 'GET', request.signal).then(result => {
+      if (request.signal.aborted) return;
+      setState(result);
+      setCurrent(result.current ?? null);
+    }).catch(err => {
       if (!request.signal.aborted) setError(err.message);
     });
     return () => request.abort();
   }, []);
 
   const sample = state?.measurement;
+  const measuring = !!sample && sample.end_edges === null;
+  useEffect(() => {
+    if (!measuring || busy) return;
+    const request = new AbortController();
+    let timer: ReturnType<typeof setTimeout>;
+    async function poll() {
+      try {
+        const result = await api<CalibrationState>(endpoint, undefined, 'GET', request.signal);
+        if (!request.signal.aborted) {
+          const sameMeasurement = result.identity.instance_id === state?.identity.instance_id
+            && result.measurement?.id === sample?.id;
+          setCurrent(result.current && !sameMeasurement ? {...result.current, same_session: false} : result.current ?? null);
+        }
+      } catch {
+        if (!request.signal.aborted) setCurrent(null);
+      }
+      if (!request.signal.aborted) timer = setTimeout(poll, 750);
+    }
+    timer = setTimeout(poll, 750);
+    return () => { request.abort(); clearTimeout(timer); };
+  }, [measuring, busy, sample?.id, state?.identity.instance_id]);
+  useEffect(() => {
+    if (!current || !measuring) return;
+    const timer = setTimeout(() => setCurrent(null), 3000);
+    return () => clearTimeout(timer);
+  }, [current, measuring]);
   const pulses = sample?.pulses ?? null;
   const metres = Number(distance);
   const scale = pulses === null || metres <= 0 || !Number.isFinite(metres) ? null : pulses / metres;
@@ -54,6 +87,7 @@ export function RpmCalibrationPanel() {
         const result = await api<CalibrationState>(endpoint);
         if (state?.measurement?.id !== result.measurement?.id) setDistance('');
         setState(result);
+        setCurrent(result.current ?? null);
       } else if (state) {
         const result = await api<CalibrationState>(endpoint, {
           action, instance_id: state.identity.instance_id,
@@ -61,6 +95,7 @@ export function RpmCalibrationPanel() {
           ...(action === 'save' ? { distance_m: metres } : {}),
         });
         setState(result);
+        setCurrent(result.current ?? null);
         if (action === 'start') setDistance('');
         if (action === 'save') setNotice('Jetson に保存しました。次回の localization / autonomous 起動時に読み込みます。');
       }
@@ -74,13 +109,17 @@ export function RpmCalibrationPanel() {
   return <section className="content-card">
     <div className="card-heading"><h3>RPM センサーの距離校正</h3><Tag>{state?.saved ? '校正値あり' : state ? '未校正' : '接続未確認'}</Tag></div>
     <div className="vehicle-form-body">
-      <p className="small-note">Jetson で Pico 入力を起動します。出発前に開始カウントを取り、プロポでゆっくり直進します。完全に止まってから終了カウントを取り、後輪軸が実際に進んだ距離を入力します。</p>
+      <p className="small-note">出発前に開始カウントを取り、低速で直進します。走行中は Pico の累積カウントが増えることを確認します。停車後に終了カウントを取り、後輪軸が実際に進んだ距離を入力します。</p>
       {state?.saved && <p><strong>保存値 {formatScale(state.saved.rpm_pulses_per_meter)} パルス/m</strong> · Pico {state.saved.pico_serial}</p>}
-      <div className="vehicle-status-grid">
+      <div className="vehicle-status-grid rpm-count-grid">
         <div><span>開始カウント</span><strong>{sample?.start_edges ?? '—'}</strong></div>
+        <div><span>{measuring ? 'Pico の累積カウント' : '最終確認時の累積カウント'}</span><strong>{current?.edges ?? '—'}</strong>
+          {current?.rpm_seen === false && <small>今回の起動では RPM エッジ未検出</small>}
+        </div>
         <div><span>終了カウント</span><strong>{sample?.end_edges ?? '—'}</strong></div>
         <div><span>増加パルス数</span><strong>{pulses ?? '—'}</strong></div>
       </div>
+      {measuring && current?.same_session === false && <p className="small-note">Pico の接続が変わりました。開始カウントから取り直してください。</p>}
       <div className="button-row wrapping">
         <button className="button" disabled={!state || busy} onClick={() => void run('start')}>{sample ? '開始カウントを取り直す' : '開始カウントを取得'}</button>
         <button className="button" disabled={!sample || sample.end_edges !== null || busy} onClick={() => void run('finish')}>終了カウントを取得</button>

@@ -78,6 +78,7 @@ Jetson で `atd bringup input` を起動し、ATD Studio の「車両設定」�
 停車して開始カウントを取得し、滑りの少ない区間をプロポで低速直進する。完全に停車してから終了カウントを取得し、
 後輪軸が実際に進んだ距離 [m] を入力する。開始・終了は同じ Pico 接続で取得する。
 画面は `rpm_edges` の増分を距離で割り、`rpm_pulses_per_meter` を表示する。
+測定中は「Pico の累積カウント」で入力を確認できる。新しい Pico テレメトリを受けていても値が変わらなければ、駆動時の RPM 信号線とセンサー入力を確認する。増分が 0 の終了操作は測定を確定しない。
 保存先は Jetson の `/data/results/runs/vehicle/rpm_calibration.json`。測定距離・パルス差分・Pico シリアルも保存する。
 
 Eigen 開発ヘッダーを含むプロジェクトの Docker 内で `atd-build --packages-up-to atd_bringup` を実行する。

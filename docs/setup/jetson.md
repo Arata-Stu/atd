@@ -133,7 +133,7 @@ Jetson ホストで、登録対象の DualSense（`4C:B9:9B:E0:EF:24`）に接�
 ./scripts/bluetooth.sh status  # 接続状態を表示
 ```
 
-Bluetooth 接続後、ROS 側の入力は Jetson コンテナ内の `atd_joy` が `/dev/input/event*` から読み取る。入力用 bringup を起動し、Notebook の「コントローラ」画面で実際にボタンや軸を動かして確認する。[入力ノードの起動と設定](../../ros2_ws/src/atd_joy/README.md)
+Bluetooth 接続後、ROS 側の入力は Jetson コンテナ内の `atd_joy` が `/dev/input/event*` から読み取る。`scripts/dev.sh` による新規起動時に、ホストの `input` グループの数値 GID をコンテナ内の通常ユーザーへ追加する。すでに稼働中のコンテナには、終了して再作成すると反映される。入力用 bringup を起動し、Notebook の「コントローラ」画面で実際にボタンや軸を動かして確認する。[入力ノードの起動と設定](../../ros2_ws/src/atd_joy/README.md)
 
 ## 4. ROS workspace・初回 build・通常起動
 

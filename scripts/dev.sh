@@ -156,8 +156,22 @@ command -v python3 >/dev/null 2>&1 || fail "python3 が必要です"
 # device 個別の --device 指定は再接続で inode が変わるため使わない。
 export ATD_SERIAL_ACCESS=0
 export ATD_HOST_SERIAL_GIDS=''
+export ATD_HOST_INPUT_GID=''
 if [[ "$task_host" == jetson ]]; then
     ATD_SERIAL_ACCESS=1
+    # DualSense がコンテナ起動後に接続されても、ホストの input グループで読めるようにする。
+    ATD_HOST_INPUT_GID="$(python3 - <<'PY'
+import grp
+
+try:
+    gid = grp.getgrnam('input').gr_gid
+except KeyError:
+    pass
+else:
+    if gid > 0:
+        print(gid)
+PY
+)" || fail 'ホストの input GID を取得できません'
     ATD_HOST_SERIAL_GIDS="$(python3 - <<'PY'
 import grp
 from pathlib import Path
@@ -309,6 +323,7 @@ required = {
 if os.environ.get("ATD_SERIAL_ACCESS") == "1":
     required["ATD_SERIAL_ACCESS"] = "1"
     required["ATD_HOST_SERIAL_GIDS"] = os.environ["ATD_HOST_SERIAL_GIDS"]
+    required["ATD_HOST_INPUT_GID"] = os.environ["ATD_HOST_INPUT_GID"]
 if any(environment.get(key) != value for key, value in required.items()):
     sys.exit("エラー: 起動済みコンテナの依存・DDS 設定が古いか異なります。処理を終了し、必要なら --build で再構築してコンテナを再作成してください: " + sys.argv[1])
 print("running")
@@ -361,7 +376,8 @@ if os.environ['ATD_SERIAL_ACCESS'] == '1':
     # 上流 CLI は既定で privileged。devtmpfs を共有して起動後の ttyACM 追加も見せる。
     arguments.extend(['--mount type=bind,src=/dev,dst=/dev\n',
                       '-e ATD_SERIAL_ACCESS=1\n',
-                      '-e ATD_HOST_SERIAL_GIDS=' + os.environ['ATD_HOST_SERIAL_GIDS'] + '\n'])
+                      '-e ATD_HOST_SERIAL_GIDS=' + os.environ['ATD_HOST_SERIAL_GIDS'] + '\n',
+                      '-e ATD_HOST_INPUT_GID=' + os.environ['ATD_HOST_INPUT_GID'] + '\n'])
 
 def add_ssh_mount(source, destination):
     # 上流の追加引数も加算される。標準のユーザー設定に同じ宛先がある場合は再利用する。

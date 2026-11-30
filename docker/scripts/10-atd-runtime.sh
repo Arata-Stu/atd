@@ -69,7 +69,7 @@ _atd_prepare_runtime() {
         fi
     fi
     if ! bash "${task_runtime_dir}/scripts/configure-serial-access.sh"; then
-        printf 'ATD runtime: USB serial のアクセス設定に失敗しました。\n' >&2
+        printf 'ATD runtime: USB serial / input のアクセス設定に失敗しました。\n' >&2
         return 1
     fi
     if ! bash "${task_runtime_dir}/scripts/configure-dds.sh"; then

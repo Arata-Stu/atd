@@ -25,6 +25,14 @@ if [[ -n "$task_gids" && ! "$task_gids" =~ ^[1-9][0-9]*(,[1-9][0-9]*)*$ ]]; then
     printf 'ATD serial: ATD_HOST_SERIAL_GIDS は 0 以外の数値 GID をカンマ区切りで指定してください。\n' >&2
     exit 1
 fi
+task_input_gid="${ATD_HOST_INPUT_GID:-}"
+if [[ -n "$task_input_gid" && ! "$task_input_gid" =~ ^[1-9][0-9]*$ ]]; then
+    printf 'ATD input: ATD_HOST_INPUT_GID は 0 以外の数値 GID を指定してください。\n' >&2
+    exit 1
+fi
+if [[ -n "$task_input_gid" ]]; then
+    task_gids+="${task_gids:+,}${task_input_gid}"
+fi
 shopt -s nullglob
 for task_device in "$task_device_dir"/ttyACM*; do
     [[ -c "$task_device" ]] || continue
@@ -43,12 +51,14 @@ IFS=, read -r -a task_groups <<< "$task_gids"
 for task_gid in "${task_groups[@]}"; do
     [[ -n "$task_gid" ]] || continue
     [[ "$task_memberships" != *" $task_gid "* ]] || continue
+    task_device_kind=serial
+    if [[ "$task_gid" == "$task_input_gid" ]]; then task_device_kind=input; fi
     task_group="$(getent group "$task_gid" | cut -d: -f1 || true)"
     if [[ -z "$task_group" ]]; then
-        task_group="atdserial${task_gid}"
+        task_group="atd${task_device_kind}${task_gid}"
         groupadd --gid "$task_gid" "$task_group"
     fi
     usermod --append --groups "$task_group" "$task_user"
     task_memberships+="$task_gid "
-    printf 'ATD serial: %s に GID %s (%s) を追加しました。\n' "$task_user" "$task_gid" "$task_group"
+    printf 'ATD %s: %s に GID %s (%s) を追加しました。\n' "$task_device_kind" "$task_user" "$task_gid" "$task_group"
 done

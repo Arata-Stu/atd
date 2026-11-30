@@ -113,6 +113,7 @@ environment = {
 }
 if os.environ.get('ATD_SERIAL_ACCESS') == '1' and state != 'missing_serial_groups':
     environment.update(ATD_SERIAL_ACCESS='1', ATD_HOST_SERIAL_GIDS=os.environ['ATD_HOST_SERIAL_GIDS'])
+    environment['ATD_HOST_INPUT_GID'] = os.environ['ATD_HOST_INPUT_GID']
 if os.environ.get('ATD_HOST_SSH_DIR'):
     environment['ATD_HOST_SSH_SHARED'] = '1'
 if os.environ.get('ATD_HOST_SSH_AGENT'):
@@ -519,9 +520,12 @@ class DevScriptTests(unittest.TestCase):
                     serial_environment = [value for value in activation['mount_args']
                                           if value[0] == '-e' and value[1].startswith('ATD_HOST_SERIAL_GIDS=')]
                     self.assertEqual(len(serial_environment), 1)
+                    input_environment = [value for value in activation['mount_args']
+                                         if value[0] == '-e' and value[1].startswith('ATD_HOST_INPUT_GID=')]
+                    self.assertEqual(len(input_environment), 1)
                     expected_args.extend([
                         ['--mount', 'type=bind,src=/dev,dst=/dev'],
-                        ['-e', 'ATD_SERIAL_ACCESS=1'], serial_environment[0],
+                        ['-e', 'ATD_SERIAL_ACCESS=1'], serial_environment[0], input_environment[0],
                     ])
                 self.assertEqual(activation['mount_args'], expected_args)
                 self.assertRegex(activation["runtime"], r"^[a-f0-9]{64}$")

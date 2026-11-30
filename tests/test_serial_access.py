@@ -127,6 +127,12 @@ class SerialAccessTests(unittest.TestCase):
         self.assertEqual(len(state["added"]), 2)
         self.assertEqual((self.devices / "ttyACM7").stat().st_mode, before)
 
+    def test_host_input_group_is_added_before_controller_connects(self):
+        result = self.invoke(ATD_HOST_INPUT_GID="74", ATD_HOST_SERIAL_GIDS="73")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(set(self.state()["added"]), {73, 74})
+        self.assertIn("ATD input: admin に GID 74", result.stdout)
+
     def test_pc_is_noop_and_empty_jetson_is_allowed(self):
         self.device("ttyACM4", 81)
         result = self.invoke(ATD_SERIAL_ACCESS="0", ATD_TEST_UID="1000")
@@ -138,7 +144,8 @@ class SerialAccessTests(unittest.TestCase):
 
     def test_nonroot_or_invalid_host_group_never_mutates_accounts(self):
         for env in ({"ATD_TEST_UID": "1000"}, {"ATD_HOST_SERIAL_GIDS": "0"},
-                    {"ATD_HOST_SERIAL_GIDS": "20,sudo"}, {"ATD_HOST_SERIAL_GIDS": "20;id"}):
+                    {"ATD_HOST_SERIAL_GIDS": "20,sudo"}, {"ATD_HOST_SERIAL_GIDS": "20;id"},
+                    {"ATD_HOST_INPUT_GID": "0"}, {"ATD_HOST_INPUT_GID": "20,21"}):
             with self.subTest(env=env):
                 result = self.invoke(**env)
                 self.assertNotEqual(result.returncode, 0)

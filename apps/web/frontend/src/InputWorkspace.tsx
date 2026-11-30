@@ -9,8 +9,9 @@ import { ManualDrivePanel } from './ManualDrivePanel';
 import { ManualDriveReplay } from './ManualDriveReplay';
 import type { Job } from './types';
 import type { ManualDriveObservation } from './drive_monitor';
+import { previewJoyAxis } from './joy_axis';
+import type { AxisBinding } from './joy_axis';
 
-interface AxisBinding { code: number; mode: 'bipolar' | 'unipolar'; negative: number; center: number; positive: number; deadzone: number }
 interface ButtonBinding { source: 'button' | 'axis'; code: number; direction: number; threshold: number }
 interface Profile { version: number; device: { vendor: number; product: number; name: string; unique: string }; axes: Record<string, AxisBinding>; buttons: Record<string, ButtonBinding> }
 interface Sample { axes: number[]; buttons: number[]; stale?: boolean; age_s?: number; frame?: string }
@@ -86,6 +87,19 @@ function LiveInput({notify, onDirty}: InputProps) {
   }, []);
   const fresh = !!status?.connected && !!status.device_connected && !!status.raw && !status.raw.stale;
   const raw = fresh ? status!.raw! : null, normalized = fresh && !status?.normalized?.stale ? status?.normalized : null;
+  const axisCapabilities = status?.status?.axes;
+  const configuring = status?.configuring === true;
+  function monitorAxis(name: string, index: number) {
+    if (!configuring) return normalized?.axes[index];
+    const binding = profile?.axes[name];
+    if (!raw || !binding || (axisCapabilities && !axisCapabilities.some(axis => axis.code === binding.code))) {
+      return undefined;
+    }
+    return previewJoyAxis(raw.axes, binding);
+  }
+  const rawAxes = raw && (axisCapabilities
+    ? axisCapabilities.map(({ code, name }) => ({ code, name, value: raw.axes[code] })).filter(axis => Number.isFinite(axis.value))
+    : raw.axes.flatMap((value, code) => Math.abs(value) > .04 ? [{ code, name: '', value }] : []));
   const edit = <K extends 'axes' | 'buttons'>(kind: K, name: string, patch: Partial<Profile[K][string]>) => {
     setProfile(current => current && { ...current, [kind]: { ...current[kind], [name]: { ...current[kind][name], ...patch } } });
     setDirty(true);
@@ -156,7 +170,54 @@ function LiveInput({notify, onDirty}: InputProps) {
     <div role="tabpanel" id="input-panel-joy" aria-labelledby="input-tab-joy" style={{ display: device === 'joy' ? undefined : 'none' }}>
     {(error || !status?.connected) && <div className="inline-note"><Icon name="info" size={17}/><span>{error || availabilityText(status?.availability) || '観測bridgeへの接続を待っています。接続先は「データ転送」で設定します。'}</span></div>}
     <div className="controller-summary"><span className="controller-symbol"><Icon name="live" size={36}/></span><div><span className="eyebrow">CONNECTED DEVICE</span><h3>{status?.status?.device?.name || 'DualSense'}</h3><p>{status?.status?.device?.path || 'Bluetooth / USB · 接続先はJetson'}</p></div><div className="controller-state"><span className={'connection-indicator ' + (fresh ? 'online' : '')}><i/>{fresh ? '入力を受信中' : 'デバイス未接続'}</span><small>{status?.configuring ? '設定モード · 正規化出力は中立' : status?.ready ? 'Joy出力中' : 'Joy出力待機'}</small></div></div>
-    <div className="input-columns"><section className="content-card monitor-card"><div className="card-heading"><h3>入力モニター</h3><Tag>{raw ? `${raw.age_s?.toFixed(2) ?? '—'} 秒前` : '未受信'}</Tag></div><div className="stick-monitors">{[0, 2].map(offset => { const x = normalized?.axes[offset] ?? 0, y = normalized?.axes[offset + 1] ?? 0; return <div className="stick-monitor" key={offset}><svg viewBox="0 0 140 140" role="img" aria-label={offset === 0 ? '左スティック' : '右スティック'}><circle cx="70" cy="70" r="55" fill="#f3f6f4" stroke="#dce6df"/><circle cx="70" cy="70" r="28" fill="none" stroke="#e3eae6"/><path d="M15 70h110M70 15v110" stroke="#dce6df"/><circle cx={70 + x * 45} cy={70 + y * 45} r="11" fill={normalized ? '#298e72' : '#bbc8c1'}/></svg><strong>{offset === 0 ? 'LEFT STICK' : 'RIGHT STICK'}</strong><small>X {normalized ? x.toFixed(2) : '—'} / Y {normalized ? y.toFixed(2) : '—'}</small></div>; })}</div><div className="trigger-monitors">{['L2', 'R2'].map((name, index) => { const value = normalized?.axes[index + 4]; return <div key={name}><span>{name}</span><div><i style={{ width: `${Math.max(0, Math.min(1, value ?? 0)) * 100}%` }}/></div><b>{value === undefined ? '—' : value.toFixed(2)}</b></div>; })}</div><div className="joy-buttons">{['×', '○', '△', '□', 'L1', 'R1', 'L2', 'R2', 'Create', 'Options', 'PS', 'L3', 'R3', '↑', '↓', '←', '→'].map((label, index) => <span key={index} className={normalized?.buttons[index] ? 'pressed' : ''}>{label}</span>)}</div><div className="raw-input-summary"><span className="eyebrow">RAW INPUT / LINUX CODES</span><div>{raw ? <>{raw.axes.map((value, code) => Math.abs(value) > .04 && <span key={'a' + code}>ABS {code}: {value.toFixed(2)}</span>)}{raw.buttons.map((value, code) => value ? <span className="pressed" key={'b' + code}>KEY {code}</span> : null)}{!raw.axes.some(value => Math.abs(value) > .04) && !raw.buttons.some(Boolean) && <p>操作されている入力はありません</p>}</> : <p>新しい生入力はありません</p>}</div></div></section>
+    <div className="input-columns">
+      <section className="content-card monitor-card">
+        <div className="card-heading">
+          <h3>入力モニター</h3>
+          <Tag>{raw ? `${raw.age_s?.toFixed(2) ?? '—'} 秒前` : '未受信'}</Tag>
+        </div>
+        {configuring && <p className="small-note">スティックとトリガーは、編集中の校正値でプレビューします。</p>}
+        <div className="stick-monitors">
+          {(['left', 'right'] as const).map((side, index) => {
+            const x = monitorAxis(`${side}_x`, index * 2);
+            const y = monitorAxis(`${side}_y`, index * 2 + 1);
+            const label = side === 'left' ? '左スティック' : '右スティック';
+            return <div className="stick-monitor" key={side}>
+              <svg viewBox="0 0 140 140" role="img" aria-label={label}>
+                <circle cx="70" cy="70" r="55" fill="#f3f6f4" stroke="#dce6df"/>
+                <circle cx="70" cy="70" r="28" fill="none" stroke="#dce6df"/>
+                <path d="M15 70h110M70 15v110" stroke="#dce6df"/>
+                <circle cx={70 + (x ?? 0) * 45} cy={70 + (y ?? 0) * 45} r="11" fill={x !== undefined || y !== undefined ? '#298e72' : '#bbc8c1'}/>
+              </svg>
+              <strong>{label}</strong>
+              <small>X {x?.toFixed(2) ?? '—'} / Y {y?.toFixed(2) ?? '—'}</small>
+            </div>;
+          })}
+        </div>
+        <div className="trigger-monitors">
+          {(['l2', 'r2'] as const).map((name, index) => {
+            const value = monitorAxis(name, index + 4);
+            return <div key={name}><span>{name.toUpperCase()}</span>
+              <div><i style={{ width: `${Math.max(0, Math.min(1, value ?? 0)) * 100}%` }}/></div>
+              <b>{value?.toFixed(2) ?? '—'}</b>
+            </div>;
+          })}
+        </div>
+        <div className="joy-buttons">
+          {['×', '○', '△', '□', 'L1', 'R1', 'L2', 'R2', 'Create', 'Options', 'PS', 'L3', 'R3', '↑', '↓', '←', '→'].map((label, index) =>
+            <span key={index} className={normalized?.buttons[index] ? 'pressed' : ''}>{label}</span>)}
+        </div>
+        <div className="raw-input-summary">
+          <span className="eyebrow">生入力</span>
+          <div>{raw ? <>
+            {rawAxes?.map(({ code, name, value }) => <span key={`a${code}`}>
+              ABS {code}{name ? ` (${name})` : ''}: {value.toFixed(2)}
+            </span>)}
+            {raw.buttons.map((value, code) => value ? <span className="pressed" key={`b${code}`}>KEY {code}</span> : null)}
+            {!rawAxes?.length && !raw.buttons.some(Boolean) && <p>操作されている入力はありません</p>}
+          </> : <p>新しい生入力はありません</p>}</div>
+        </div>
+      </section>
     <section className="content-card input-config"><div className="card-heading"><h3>軸・ボタンの配置</h3><Tag>{dirty ? '未保存' : saved ? '保存済み' : '初期候補'}</Tag></div><div className="input-config-body"><div className="config-mode-bar"><Icon name="info" size={17}/><p>設定中は正規化出力を中立にします。保存・再読込・出力再開は別々に実行します。</p></div><div className="button-row wrapping"><button className="button" disabled={!status?.connected || busy || !!status?.configuring} onClick={() => void run(async () => { await api('input/configure', { enabled: true }); notify('設定モードを要求しました'); })}>設定を開始</button><button className="button primary" disabled={!profile || incomplete || !status?.configuring || !fresh || busy || !!capture || !dirty && saved} onClick={() => void run(async () => { const result = await api<ProfileResult>('input/profile', { profile, revision }, 'PUT'); setRevision(result.revision); setSaved(true); setDirty(false); setNeedsReload(true); notify('配置を保存しました。「再読込」でJetsonに反映してください'); })}><Icon name="save" size={15}/>保存</button><button className="button" disabled={!status?.configuring || !fresh || dirty || busy || !!capture} onClick={() => void run(async () => { await api('input/reload', {}); setNeedsReload(false); notify('配置を再読込しました。入力を離して出力を再開できます'); })}>再読込</button><button className="button" disabled={!status?.configuring || !fresh || dirty || needsReload || busy || !!capture} onClick={() => void run(async () => { await api('input/configure', { enabled: false }); notify('Joy出力の再開を要求しました。走行開始とは別の操作です'); })}>Joy出力を再開</button></div>{incomplete && <p className="inline-note">保存するには、軸・ボタンの配置と識別情報の数値欄を入力してください。</p>}{needsReload && <p className="inline-note">保存した配置はまだ再読込されていません。</p>}
     <div className="tabs"><button className={section === 'axes' ? 'active' : ''} onClick={() => setSection('axes')}>軸の校正</button><button className={section === 'buttons' ? 'active' : ''} onClick={() => setSection('buttons')}>ボタンの配置</button></div>
     {section === 'buttons' && !capture && <p className="small-note">設定モードで「押して登録」を選び、DualSense のボタンを1つ押します。</p>}

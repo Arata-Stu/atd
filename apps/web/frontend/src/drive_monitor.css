@@ -38,9 +38,37 @@
   white-space: nowrap;
 }
 .input-page .recording-diagnostics { block-size: 10rem; overflow: auto; }
+.propo-panel .propo-summary {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+}
+.propo-summary .propo-device :is(strong, p, small) {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.propo-panel :is(.propo-channel-table, .propo-board-table, .propo-role-table) { table-layout: fixed; }
+.propo-panel .propo-channel-table { min-width: 550px; }
+.propo-panel .propo-channel-table th:nth-child(1) { width: 64px; }
+.propo-panel .propo-channel-table th:nth-child(2) { width: 42%; }
+.propo-panel .propo-channel-table th:nth-child(3) { width: 115px; }
+.propo-panel .propo-pulse-meter { min-width: 0; }
+.propo-panel .propo-channel-table[data-previous="true"] td:nth-child(3) { opacity: .7; }
+.propo-panel .propo-board-table { min-width: 510px; }
+.propo-panel .propo-board-table td { font-variant-numeric: tabular-nums; }
+.propo-panel .propo-board-fault { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.propo-panel .propo-role-table { min-width: 790px; }
+.propo-panel .propo-role-table th:nth-child(1) { width: 15%; }
+.propo-panel .propo-role-table th:nth-child(2) { width: 102px; }
+.propo-panel .propo-role-table th:nth-child(3) { width: 180px; }
+.propo-panel .propo-role-table th:nth-child(4) { width: 90px; }
+.propo-panel .propo-diagnostics > div { block-size: 5rem; overflow: auto; }
 @media (max-width: 680px) {
   .manual-drive-signals th, .manual-drive-signals td { padding: 6px; }
   .manual-drive-signals small { display: block; }
+  .propo-panel .propo-summary { grid-template-columns: auto minmax(0, 1fr); row-gap: 8px; }
+  .propo-summary .controller-state { grid-column: 2; margin-left: 0; text-align: left; }
 }
 
 .drive-replay { min-width: 0; }

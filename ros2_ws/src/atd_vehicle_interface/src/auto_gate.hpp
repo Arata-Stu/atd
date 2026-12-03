@@ -261,7 +261,7 @@ public:
     }
     requested = active = rc_seen = switching_ = false;
     fault = reason;
-    return reason + "。停止を要求しました。CH3 をプロポ側へ戻してください";
+    return reason + "。停止を要求しました。操作権スイッチをプロポ側へ戻してください";
   }
 
   template<typename Board>
@@ -283,13 +283,13 @@ public:
       {
         fault.clear();
         rc_seen = true;
-        return "プロポ手動・CH3 の HOST 選択を待機中";
+        return "プロポ手動・操作権スイッチの HOST 選択を待機中";
       }
       if (released || !sample || (sample->report.fault != 0 && sample->report.fault != 8)) {rc_seen = false;}
       return "Pico の操作経路を確認中";
     }
     if (!fault.empty()) {return trip(board, fault, wall, steady);}
-    if (!rc_seen) {return "CH3 を一度プロポ側にしてから HOST に切り替えてください";}
+    if (!rc_seen) {return "操作権スイッチを一度プロポ側にしてから HOST に切り替えてください";}
     if (!host_since) {host_since = {wall, steady};}
     int64_t stamp{};
     for (auto it = samples_[localization].rbegin(); it != samples_[localization].rend(); ++it) {
@@ -305,7 +305,7 @@ public:
       }
       if (!stamp) {
         if (report.path != 2 || !board.drive(0., 0.)) {
-          return trip(board, "設定切替中に CH3 の HOST 許可が解除されました", wall, steady);
+          return trip(board, "設定切替中に 操作権スイッチの HOST 許可が解除されました", wall, steady);
         }
         return "中立出力・新しい走行設定での操舵とスロットルを待機中";
       }
@@ -353,7 +353,7 @@ public:
     if (report.path != 2 || !board.drive(turn, throttle)) {
       board.disarm();
       requested = active = false;
-      return trip(board, "CH3 の HOST 許可が解除されました", wall, steady);
+      return trip(board, "操作権スイッチの HOST 許可が解除されました", wall, steady);
     }
     last_drive_expires_ = expires;
     switching_ = false;

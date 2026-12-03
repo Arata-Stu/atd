@@ -154,7 +154,7 @@ private:
     if (sample) {
       const auto & data = sample->report;
       if (data.rc_mode > 65535) {
-        status->reason = "Pico が報告した CH3 値が範囲外です";
+        status->reason = "Pico が報告した 操作権スイッチ 値が範囲外です";
       } else {
         status->header.stamp = rclcpp::Time(sample->stamp, RCL_SYSTEM_TIME);
         status->has_report = true;

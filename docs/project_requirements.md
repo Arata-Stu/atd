@@ -25,7 +25,7 @@
 | --- | --- | --- |
 | 車載計算機 | Jetson Orin Nano 8GB | 実走行の処理と制御を担当 |
 | 車両 I/O 基板 | Raspberry Pi Pico ベース。受信機の S.BUS を入力し、Jetson とは USB 接続 | 参照 firmware は JPBB Rev6 / RP2040 版 Pico 用。実基板での確認は別途必要 |
-| プロポ | 6 チャンネルを基本とし、将来の10ch導入も可能性あり | Pico の CH1＝操舵・CH2＝スロットル・CH3＝操作権は固定。全16chを受信・保持し、CH4〜CH16 は Jetson 側の記録・予備役割を変更可能。予備2枠の用途は未定 |
+| プロポ | 6 チャンネルを基本とし、将来の10ch導入も可能性あり | Pico の CH1＝操舵・CH2＝スロットルは固定。操作権は Pico ビルドで CH3〜CH16 から選択（既定 CH5）。全16chを受信・保持し、空き CH を Jetson 側の記録・予備役割へ設定可能。予備2枠の用途は未定 |
 | 初期センサ | RealSense D455 のみ | 初期値はInfra1/2 640×480@90、RGB 640×480@30、加速度200Hz・ジャイロ400Hz、Depth OFF。各ストリーム・モードをTUIで変更 |
 | 搭載予定の RPM センサ | モータに加わる電圧に由来する信号を取得 | 駆動応答の補助指標の候補。車輪・モータ軸の実回転数と信号の対応、時間遅れは未測定 |
 | 作業用ノート PC | Ubuntu 24 系、NVIDIA RTX 4060 | 共通の OS 基準は Ubuntu 24.04。地図作成・編集・解析・可視化を担当 |
@@ -85,8 +85,8 @@
 - 校正結果から Raceline の曲率・横加速度・加減速の候補と速度制御用のスロットル FF 表を作成し、Notebook の UI で観測根拠を確認できるようにする。採用する制限は地図ごとに選択して Raceline 生成へ反映する。FF 表には前進速度とプロポ入力 CH2 raw の対応、観測した速度範囲を残す。
 - 車体static TFは `atd_vehicle_description`、カメラ内部TFはRealSense driverが担当する。`base_link` を後輪回転軸中央（x前・y左・z上）とし、車体寸法とカメラ取付位置をNotebook UIから実測値で編集する。空欄は未計測として保持し、保存後のTF node再起動で適用する。CAD参考寸法と実測値、保存状態と適用中状態を区別する。
 - Joy による手動介入を想定し、DualSense を Bluetooth で Jetson に接続する予定とする。
-- Joy の操作割り当ては設定で変更する。低速自動走行の許可・解除はプロポの CH3 で行い、追跡喪失後は手動側を経て停車付近から再開する。DualSense で切り替える構成では CH3 の HOST 許可に加え、手動介入は △ の保持中、自動運転は停止付近で □ を押すことで選ぶ。△ を離すと待機し、新たな自動運転許可を待つ。ボタンは役割設定で変更できる。
-- Joy の入力監視と軸・ボタン配置の調整は、地図・転送・ライブ表示と同じ Web アプリから行えるようにする。プロポは受信機 → S.BUS → Pico → USB → Jetson の経路とし、Jetson では値の監視と rosbag の記録開始・停止等に利用する。Pico の走行用 CH1〜CH3 は固定し、Jetson 側の CH4〜CH16 の役割を設定できる。UIは既定でCH1〜CH6のrawとPWM相当µsを表示し、10／16ch表示へ切り替えられる構成とする。実際のPWM出力・波形測定値と入力換算値を区別する。送受信機種・スイッチ位置・校正値は実機で確認する。
+- Joy の操作割り当ては設定で変更する。低速自動走行の許可・解除はプロポの操作権スイッチで行い、追跡喪失後は手動側を経て停車付近から再開する。DualSense で切り替える構成では 操作権スイッチの HOST 許可に加え、手動介入は △ の保持中、自動運転は停止付近で □ を押すことで選ぶ。△ を離すと待機し、新たな自動運転許可を待つ。ボタンは役割設定で変更できる。
+- Joy の入力監視と軸・ボタン配置の調整は、地図・転送・ライブ表示と同じ Web アプリから行えるようにする。プロポは受信機 → S.BUS → Pico → USB → Jetson の経路とし、Jetson では値の監視と rosbag の記録開始・停止等に利用する。Pico の操舵・スロットルは CH1・CH2 で、操作権を除いた CH3〜CH16 の役割を Jetson 側で設定できる。UIは既定でCH1〜CH6のrawとPWM相当µsを表示し、10／16ch表示へ切り替えられる構成とする。実際のPWM出力・波形測定値と入力換算値を区別する。送受信機種・スイッチ位置・校正値は実機で確認する。
 - プロポの基本操作は Pico 内で完結させ、プロポ／Jetson の最終的な操作権切替も Pico 側で行う。Jetson 内での DualSense／低速自動走行入力の許可判断とは別の層として扱う。6ch の用途は操舵、スロットル、操作権切替、rosbag 開始／停止、未定2枠とし、未定枠に役割を割り当てない。
 - 受信機なしでの DualSense 手動走行は `joy-drive receiverless:=true` で明示的に選ぶ。起動後に S.BUS を検出していない Pico の HOST 許可と、DualSense の手動介入ボタンの保持を条件とする。[起動手順](bringup.md#受信機なしで-dualsense-を使う)
 - 入力取得・正規化と、操舵・スロットル・操作要求への役割割り当てを分ける。役割は設定で変更し、Jetson で入力・teleop を起動した後、Notebook の同じ入力画面から受信情報の監視と設定を行う。具体的な割り当ては初期値で固定しない。
@@ -155,7 +155,7 @@ bag の記録対象や各 bag の topic / frame は実データに合わせて�
 - Jetson では UI のブラウザ・frontend を起動しない。これは Jetson 側で必要なバックエンドや bridge を動かさないという意味ではない。
 - UI の追加でも、走行処理の Jetson 内完結、PC からの遠隔走行制御を行わないこと、車載 DDS の直接通信範囲の要件を維持する。
 - 基本機能は 2.9 節の地図・転送・ライブ表示・入力設定とする。UI サーバーは Notebook の Docker 内、Jetson との観測・設定接続は SSH 経由の loopback HTTP とし、操作・既定ポートは Web アプリの README に記録する。個別の観測 topic・周期等は実 bringup に合わせて設定する。
-- Jetson のまとめ起動は `scripts/bringup.sh` に集約し、実装済みの `autonomous`（地図・ライン選択と低速前進）、`localization`（保存地図と手動走行監視）、`joy-drive`（CH3 切替の DualSense 手動走行）、`manual`（同じ走行機能と D455・車体TF・入力監視・bridge）、`d455`（D455・車体TF）、`input`（Joy・Pico入力・役割処理・bridge）、`bridge`（bridgeのみ）を提供する。引数なしの対話端末では fzf、未導入なら番号で選び、非対話では profile を明示する。`--list` と `--dry-run` は Notebook でも使え、profile を省略した dry-run は `input` の予定を示す。実際の起動は Jetson の既存 Docker 内に限定し、車両出力・bag 記録を自動開始しない。`manual` / `input` は共通の記録managerを待機させ、Joy・プロポの割当操作で開始・停止する。
+- Jetson のまとめ起動は `scripts/bringup.sh` に集約し、実装済みの `autonomous`（地図・ライン選択と低速前進）、`localization`（保存地図と手動走行監視）、`joy-drive`（操作権切替の DualSense 手動走行）、`manual`（同じ走行機能と D455・車体TF・入力監視・bridge）、`d455`（D455・車体TF）、`input`（Joy・Pico入力・役割処理・bridge）、`bridge`（bridgeのみ）を提供する。引数なしの対話端末では fzf、未導入なら番号で選び、非対話では profile を明示する。`--list` と `--dry-run` は Notebook でも使え、profile を省略した dry-run は `input` の予定を示す。実際の起動は Jetson の既存 Docker 内に限定し、車両出力・bag 記録を自動開始しない。`manual` / `input` は共通の記録managerを待機させ、Joy・プロポの割当操作で開始・停止する。
 - profile 一覧は `scripts/lib/bringup.sh` に置き、各 ROS package の実装済み launch と対応させる。D455と車体TFの統合起動を `atd_bringup` に実装する。低速自動走行は同じ観測の自己位置・操舵・速度指令を照合し、Pico の HOST 許可中だけ出力する。[bringup の操作](bringup.md)に現在の対象と拡張方針を記録する。
 - setup・Docker・Python・VGL・Web UI・bringup のスクリプト実装と、Docker / ROS / GPU / 実機での結合確認は分けて扱う。
 
@@ -180,10 +180,10 @@ Notebook の VGL export は `vgl-export`、Web API は `web`、Raceline の最�
 | 地図 | rosbag から NVIDIA 公式処理で cuVSLAM / VGL 地図を準備し、保存地図の localize と点群取得後に HDMap を編集。centerline / raceline / 必要に応じた custom line を生成。駐車機能は不要 |
 | Jetson との転送 | SCP を簡単に実行する UI。Jetson → ノート PC の rosbag 受信、ノート PC → Jetson の作成地図送信 |
 | ライブ表示・調整 | Jetson・Gazebo の自動走行中は、選択ライン・自己位置・Pure Pursuit の先読み点と速度・操舵・スロットルの時系列を Notebook の一画面で確認する。走行中の地図にある参照ライン、速度上限、先読み、速度 PID ゲインを同じ画面から一括変更する。速度は起動時の上限までとし、現在の走行に適用する。 |
-| 自動走行の監視 | Notebook で CH3 の位置、Pico が採用した操作元、自動走行の状態と停止要求の理由を確認する。目標速度・推定速度、Jetson が送信した操舵・スロットル、Pico の報告 PWM を同じ時間軸の折れ線で比較する。スクリーンキャスト向けに、これらと走行地図・選択ライン上の自己位置と向きを一画面に表示する |
+| 自動走行の監視 | Notebook で 操作権スイッチの位置、Pico が採用した操作元、自動走行の状態と停止要求の理由を確認する。目標速度・推定速度、Jetson が送信した操舵・スロットル、Pico の報告 PWM を同じ時間軸の折れ線で比較する。スクリーンキャスト向けに、これらと走行地図・選択ライン上の自己位置と向きを一画面に表示する |
 | 車両配置・寸法 | 上面図・側面図と寸法線で寸法と入力欄を対応付け、mm／度で実測値を編集。Jetsonへ保存し、static TF node再起動で反映 |
-| 入力監視・設定 | Jetson の Joy 入力監視、物理配置の調整、操舵・スロットル・操作要求への役割設定を共通アプリへ統合。Pico USBのraw・PWM相当µs・基板状態を監視し、6／10／16ch表示とCH4〜CH16のJetson側役割設定を扱う |
-| 手動走行の表示 | CH3 の位置と実際の運転元を区別し、DualSense の操舵・スロットル [−1, 1] と Pico が CDC0 で報告するサーボ・ESC の出力パルス幅 [µs] を並べて表示する。基板未受信・出力抑止・HOST 待機を識別できること |
+| 入力監視・設定 | Jetson の Joy 入力監視、物理配置の調整、操舵・スロットル・操作要求への役割設定を共通アプリへ統合。Pico USBのraw・PWM相当µs・基板状態を監視し、6／10／16ch表示と空き CH の Jetson 側役割設定を扱う |
+| 手動走行の表示 | 操作権スイッチの位置と実際の運転元を区別し、DualSense の操舵・スロットル [−1, 1] と Pico が CDC0 で報告するサーボ・ESC の出力パルス幅 [µs] を並べて表示する。基板未受信・出力抑止・HOST 待機を識別できること |
 | 手動走行の振り返り | 標準の rosbag 記録に同じ信号を保存する。走行後に Notebook の UI で bag を選び、記録開始からの共通時間軸とカーソルで切替・入力・出力を比較する。未収録・期限切れの系列は欠測として示す。[操作手順](recording.md#手動走行を-notebook-で振り返る) |
 | スロットルに対する車体応答 | 同じ走行の符号付き VSLAM 前後速度、車体座標に投影した IMU 比力、プロポまたは DualSense のスロットル、ESC の報告 PWM を Notebook で照合する。速度から停止付近・後退への切替時刻を確認し、追跡喪失は欠測として扱う。[記録条件と見方](recording.md#減速停止付近後退を確認する) |
 
@@ -301,7 +301,7 @@ bringup 実行中の可視化は今回の要件に含むが、アプリからの
 
 ### 3.10. Rev6 Pico firmware の確認
 
-現在の ATD 同梱版は `v0.2.0-led-bench`。取り込み元は `/Users/at/project/tools/pcb/kart_bridge_board/firmware/releases/pico_rev6_v0.2.0_led_bench_2026-11-20/` の `source/firmware/`。Pico 用ソースと必要な JPB1 共通通信コードを `ros2_ws/src/atd_vehicle_interface/firmware/pico_rev6/` で管理する。実行用 C/H はリリースと揃え、ビルドとテストは ATD の package 内の相対パスを使う。
+現在の ATD 同梱版は `v0.2.0-led-bench`。取り込み元は `/Users/at/project/tools/pcb/kart_bridge_board/firmware/releases/pico_rev6_v0.2.0_led_bench_2026-11-20/` の `source/firmware/`。Pico 用ソースと必要な JPB1 共通通信コードを `ros2_ws/src/atd_vehicle_interface/firmware/pico_rev6/` で管理する。ATD 側で操作権チャンネルと手動操舵の中立 PWM を設定できる。ビルドとテストは ATD の package 内の相対パスを使う。
 
 小さいソース・テスト・説明を Git 管理し、SDK・toolchain・bytecode・生成バイナリは含めない。Pico SDK 2.3.1／TinyUSB の固定commitは維持し、SDK取得とARM buildはfirmwareの明示的なスクリプト操作に分ける。`firmware/COLCON_IGNORE` により通常のROS workspace探索でPico projectを別packageとして扱わず、colconからSDK取得・ARM build・書き込みを実行しない。ROS packageのinstallには小さい編集元だけを同梱する。
 
@@ -309,7 +309,7 @@ bringup 実行中の可視化は今回の要件に含むが、アプリからの
 | --- | --- |
 | 対象ボード | JPBB Rev6 の RP2040 版 Raspberry Pi Pico。Pico 2 等への対応を意味しない |
 | 手動操作 | Pico が S.BUS から操舵・ESC のパルスを生成し、プロポ／HOST の最終選択も実行。Jetson／USB がなくても手動処理を継続できる設計 |
-| チャンネル既定値 | CH1＝操舵、CH2＝ESC、CH3＝2位置の操作権。今回の ATD 実装もこの走行用 CH を固定して扱う。USB／ATD UI から Pico の配置を動的変更する処理は対象外 |
+| チャンネル既定値 | CH1＝操舵、CH2＝ESC、CH5＝2位置の操作権。操作権と手動操舵の中立 PWM は Pico のビルドで設定し、Web UI に基板の設定値を表示する |
 | USB CDC0 / if00 | JPB1 制御・状態。状態は20 Hz、選択済み3chの µs 相当値と出力・操作権・異常を配信。制御 C フレームを受けてから状態配信を開始 |
 | USB CDC1 / if02 | `INFO` 応答の版表記は `v0.2.0-led`。`STREAM ON` で JPX1 の50 Hz監視を開始し、全16chの raw 値・受信状態・時刻・基板状態を取得する。読み取り専用の `LED` で現在の表示状態とその理由を確認できる |
 | Pico 本体 LED（GP25） | 待機、USB 認識、S.BUS 受信済み・制御開始待ち、プロポ制御、USB 制御、異常の6状態を点滅で表示する。[点滅パターンと診断値](../ros2_ws/src/atd_vehicle_interface/firmware/pico_rev6/LED_SIGNALS.md) |
@@ -320,13 +320,13 @@ bringup 実行中の可視化は今回の要件に含むが、アプリからの
 
 タミヤ製モータ・ESC の試験では、前進中の負入力を制動として扱う。制動中の停止確認・中立出力の後、再度の負入力で後退を要求する。後退中は正入力で前進へ移る。Notebook は固定の手順列を編集・予約し、Jetson 端末の確認後に Jetson が実行する。Studio には推定状態、指令と基板報告 PWM を記録・表示する。実 ESC の応答とパルス幅・時間の適合は実車での校正対象とする。[ESC 手順試験](bringup.md#タミヤ-esc-の手順試験)
 
-ATD に取り込んだソースで制御・通信・LED のホストテストと GPIO 11 信号の照合が通過した。RP2040 向けに再ビルドした BIN・UF2 は配布版とバイト単位で一致した。CDC1 受信部は旧版と新版の `INFO` 応答を識別する。新版の実機書き込み・LED 実点灯・USB／S.BUS 入出力・PWM 波形・実走行は未検証。[ベンチ確認手順](../ros2_ws/src/atd_vehicle_interface/firmware/pico_rev6/BENCH_CHECK.md)
+初回取り込み時のソースで制御・通信・LED のホストテストと GPIO 11 信号の照合が通過した。RP2040 向けに再ビルドした BIN・UF2 は配布版とバイト単位で一致した。CDC1 受信部は旧版と新版の `INFO` 応答を識別する。新版の実機書き込み・LED 実点灯・USB／S.BUS 入出力・PWM 波形・実走行は未検証。[ベンチ確認手順](../ros2_ws/src/atd_vehicle_interface/firmware/pico_rev6/BENCH_CHECK.md)
 
-ATD 側に `atd_vehicle_interface` の CDC1 受信・状態配信と、`atd_rc_input` の Jetson 側役割処理、Notebook のプロポ監視・設定 UI を追加した。受信 node は USB 属性・固有 serial・if02 を照合し、`INFO` / `STREAM ON` のみを送信する。JPX1 の CRC・範囲・seq・時刻と S.BUS の進行を検査し、受信時刻を保った typed telemetry と監視状態を配信する。Pico が複数ある場合は明示選択が必要。別 node の `atd_joy_drive` が有効な受信機・CH3 の HOST 選択・新しい中立の Joy 入力を確認してから CDC0 に手動指令を送る。CH3 を戻すと Pico が受信機の CH1／CH2 へ切り替える。[起動と切替](bringup.md#dualsense-で手動走行する)
+ATD 側に `atd_vehicle_interface` の CDC1 受信・状態配信と、`atd_rc_input` の Jetson 側役割処理、Notebook のプロポ監視・設定 UI を追加した。受信 node は USB 属性・固有 serial・if02 を照合し、`INFO` / `STREAM ON` のみを送信する。JPX1 の CRC・範囲・seq・時刻と S.BUS の進行を検査し、受信時刻を保った typed telemetry と監視状態を配信する。Pico が複数ある場合は明示選択が必要。別 node の `atd_joy_drive` が有効な受信機・操作権スイッチの HOST 選択・新しい中立の Joy 入力を確認してから CDC0 に手動指令を送る。操作権スイッチを戻すと Pico が受信機の CH1／CH2 へ切り替える。[起動と切替](bringup.md#dualsense-で手動走行する)
 
 UI はraw値（0〜2047）とPWM相当値（µs）、USB・S.BUS・操作経路・電源・異常・カウンタを表示する。既定はCH1〜CH6で、6／10／16ch表示を選択・Notebookのブラウザに保持する。役割が高いCHにあれば表示数を自動で広げる。受信・ROS・APIは全16chを保持し、10chへの変更で型定義を変えない。表示数は利用中の送受信機のch数を自動検出した結果ではない。PWM相当値は参照firmwareの既定値raw172／992／1811→1000／1500／2000µsを区間補間・整数丸め・端点制限した参考表示であり、ESC・サーボの実出力や波形の実測値ではない。役割閾値はraw単位を維持し、欠落・古い入力を中立値で埋めない。
 
-Jetson 側の記録開始／停止・予備1・予備2は CH4〜CH16 または未割り当てへ設定でき、閾値・反転・debounce を `/data/results/runs/input/propo.yaml` へ保存する。version 1の既存設定を維持する。初期値は全て未割り当てで、予備2枠は状態表示のみ。設定開始・保存・再読込・イベント再開を分け、設定中も Pico の手動走行は継続する。再接続・反映・再開時は現在位置を基準に取り直し、スイッチを保持しているだけでは要求を出さない。正常で新鮮な入力の安定した低→高で開始要求、高→低で停止要求を `/rc/events` に出す。実際の記録は `atd_recording` が担当し、Joy・プロポで同じ記録セッションを開始・停止する。
+Jetson 側の記録開始／停止・予備1・予備2は操作権を除く CH3〜CH16 または未割り当てへ設定でき、閾値・反転・debounce を `/data/results/runs/input/propo.yaml` へ保存する。version 1の既存設定を維持する。初期値は全て未割り当てで、予備2枠は状態表示のみ。設定開始・保存・再読込・イベント再開を分け、設定中も Pico の手動走行は継続する。再接続・反映・再開時は現在位置を基準に取り直し、スイッチを保持しているだけでは要求を出さない。正常で新鮮な入力の安定した低→高で開始要求、高→低で停止要求を `/rc/events` に出す。実際の記録は `atd_recording` が担当し、Joy・プロポで同じ記録セッションを開始・停止する。
 
 ホスト上でプロトコル、sysfs/PTY による USB 選択・排他・切断、役割判定、Web API・画面ロジックを検証した。ROS build/install・DDS/service 結合・Jetson Docker・実 USB・S.BUS・実基板の動作は未検証。Pico の選択状態と Jetson 内の HOST 要求の gate を分ける方針を維持する。
 
@@ -362,7 +362,7 @@ Jetson 側の記録開始／停止・予備1・予備2は CH4〜CH16 または�
 1. Pico firmware と ATD 間の USB 制御形式、実 CH 配置・校正、ESC・サーボへの適合、操作権・通信断時の停止と再開条件の結合確認。Pico／USB／S.BUS の方針は決定済みである。
 2. 初期の走行場所・路面・目標速度・到達目標、障害物に対する停止 / 回避の範囲。
 3. D455の指定初期モードの実機対応と実効FPS・欠落、bag記録対象、撮影条件、車両寸法・カメラ取付姿勢の実測と較正。TUI・UIの設定入口は実装対象であり、実機検証とは区別する。
-4. DualSense の操作割り当て、手動 / 自律の切替と停止・再開条件。プロポの実機種・スイッチ位置・校正、利用可能なCH4〜CH16の役割選択と実際の記録処理の結合。Pico の CH1〜CH3 を固定し、予備2枠の用途は未定。10chプロポの採用は候補であり、購入・実機対応確認済みとは扱わない。
+4. DualSense の操作割り当て、手動 / 自律の切替と停止・再開条件。プロポの実機種・スイッチ位置・校正、空き CH の役割選択と実際の記録処理の結合。Pico の CH1・CH2 は固定し、予備2枠の用途は未定。10chプロポの採用は候補であり、購入・実機対応確認済みとは扱わない。
 5. 採用済み cuVSLAM / VGL・点群取得・region / mincurv / mincurv_iqp の対象機・実 bag での結合確認、HDMap schema の拡張、実車の性能、走行開始時の自己位置推定。VGL モデルの GPU / SDK 互換性、SCP の実接続と転送後の利用、成果物の対応管理。
 6. 個別パッケージの責務、通信契約、性能目標と検証手順。
 7. ライブ表示の項目・周期・時刻と座標系、動的 parameter の対象・範囲・適用条件・永続化。
@@ -393,6 +393,8 @@ Jetson 側の記録開始／停止・予備1・予備2は CH4〜CH16 または�
 | `../config/storage.env.example` | PC / Jetson ごとの記録先・解析結果保存先の設定例 |
 
 ## 7. 更新履歴
+
+- 2026-12-04: Rev6 Pico の操作権の既定を CH5 とし、ビルド時のチャンネル選択と手動操舵の中立 PWM 設定を追加。Web UI は Pico の設定値を表示し、操作権チャンネルを記録・予備役割から除く。
 
 - 2026-11-27 に実機・Gazebo・bag replay のコピー最小化と、Jetson・Notebook それぞれのホスト内で完結するセンサー経路を確定要件に明記した。
 

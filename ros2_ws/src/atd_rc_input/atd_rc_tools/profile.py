@@ -1,4 +1,4 @@
-"""補助CHの役割設定の検査・永続化。走行用CH1〜3はPico側で固定。"""
+"""補助CHの役割設定の検査・永続化。走行用チャンネルはPico側で管理。"""
 from __future__ import annotations
 
 import os
@@ -8,7 +8,7 @@ import tempfile
 import yaml
 
 ROLES = ('recording', 'auxiliary_1', 'auxiliary_2')
-CHANNELS = tuple(range(4, 17))
+CHANNELS = tuple(range(3, 17))
 FIXED_ROLES = {'steering': 1, 'throttle': 2, 'authority': 3}
 
 
@@ -38,7 +38,7 @@ def validate(value):
         _keys(binding, ('channel', 'low_threshold', 'high_threshold', 'inverted'))
         channel = binding['channel']
         if type(channel) is not int or channel not in (0, *CHANNELS):
-            raise ValueError('役割のCHは未割当(0)またはCH4〜16を選択してください')
+            raise ValueError('役割のCHは未割当(0)またはCH3〜16を選択してください')
         if channel and channel in used:
             raise ValueError('同じCHに複数の役割は割り当てられません')
         low, high = binding['low_threshold'], binding['high_threshold']

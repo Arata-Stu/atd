@@ -94,7 +94,7 @@ public:
         invalidate();
         return "Pico の受信機なし HOST 許可を待機中";
       }
-      return "プロポ CH3 の HOST 選択を待機中";
+      return "プロポの操作権スイッチの HOST 選択を待機中";
     }
     if (!host_since_) {host_since_ = wall;}
     if (require_enable_) {
@@ -115,7 +115,7 @@ public:
       if (sample->report.path != 0) {return "Pico の HOST 待機状態を確認中";}
       if (!board.arm()) {
         stop(board);
-        return "プロポ CH3 の HOST 選択を待機中";
+        return "プロポの操作権スイッチの HOST 選択を待機中";
       }
       requested_ = true;
       return "Pico の HOST・中立出力を確認中";
@@ -133,9 +133,9 @@ public:
     }
     if (!board.drive(axes_->first, axes_->second)) {
       stop(board);
-      return "プロポ CH3 の HOST 選択を待機中";
+      return "プロポの操作権スイッチの HOST 選択を待機中";
     }
-    return require_enable_ ? "DualSense 手動運転中（受信機なし）" : "DualSense 手動運転中（CH3 HOST）";
+    return require_enable_ ? "DualSense 手動運転中（受信機なし）" : "DualSense 手動運転中（操作権スイッチ HOST）";
   }
 
 private:

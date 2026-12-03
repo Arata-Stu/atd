@@ -12,7 +12,7 @@ namespace atd_rc_input
 {
 inline constexpr std::array<const char *, 3> role_names{"recording", "auxiliary_1", "auxiliary_2"};
 inline constexpr size_t channel_count{16};
-inline constexpr int first_auxiliary_channel{4};
+inline constexpr int first_auxiliary_channel{3};
 enum class Position {unknown, low, high, middle, unassigned};
 inline const char * name(Position value)
 {
@@ -68,6 +68,7 @@ struct Sample
   bool sbus_fresh{false}, rc_valid{false};
   double receipt_age_s{0};  // Pico receiver receipt -> callback delay.
   std::array<uint16_t, channel_count> channels{};
+  int authority_channel{3};
 };
 
 class Core
@@ -82,7 +83,7 @@ public:
   }
   bool configure(bool enabled, double now)
   {
-    if (!enabled && (!profile_valid_ || !fresh(now))) {return false;}
+    if (!enabled && (!profile_valid_ || !fresh(now) || role_conflict())) {return false;}
     configuring_ = enabled;
     reset();
     return true;
@@ -92,11 +93,13 @@ public:
     accepted_ = false;
     std::vector<uint8_t> events;
     if (!std::isfinite(now) || !std::isfinite(value.receipt_age_s) || value.receipt_age_s < 0 ||
+      value.authority_channel < 3 || value.authority_channel > static_cast<int>(channel_count) ||
       value.instance_id.empty() || value.serial.empty()) {invalidate(); return events;}
     for (auto channel : value.channels) {
       if (channel > 2047) {invalidate(); return events;}
     }
-    if (!have_sample_ || value.instance_id != sample_.instance_id || value.serial != sample_.serial) {
+    if (!have_sample_ || value.instance_id != sample_.instance_id || value.serial != sample_.serial ||
+      value.authority_channel != sample_.authority_channel) {
       invalidate();
     } else {
       const uint32_t delta = value.sequence - sample_.sequence;
@@ -113,7 +116,7 @@ public:
     received_at_ = now - value.receipt_age_s;
     have_sample_ = true;
     if (advanced) {progress_at_ = received_at_ - static_cast<double>(value.sbus_age_ms) / 1000.0;}
-    if (!fresh(now) || configuring_ || !profile_valid_) {reset(); return events;}
+    if (!fresh(now) || configuring_ || !profile_valid_ || role_conflict()) {reset(); return events;}
     if (!advanced) {return events;}
     for (size_t i = 0; i < profile_.roles.size(); ++i) {
       const auto & b = profile_.roles[i];
@@ -152,6 +155,7 @@ public:
     if (!have_sample_ || now - received_at_ > 0.25) {return "usb_unavailable";}
     if (!sample_.rc_valid || !sample_.sbus_fresh || (sample_.flags & 12U)) {return "rc_signal_invalid";}
     if (!fresh(now)) {return "rc_stale";}
+    if (role_conflict()) {return "authority_channel_conflict";}
     return baseline() ? "ready" : "baseline_pending";
   }
   bool configuring() const {return configuring_;}
@@ -168,6 +172,12 @@ public:
   }
 
 private:
+  bool role_conflict() const
+  {
+    return have_sample_ && std::ranges::any_of(profile_.roles, [this](const Binding & role) {
+      return role.channel == sample_.authority_channel;
+    });
+  }
   struct State {Position stable{Position::unknown}, candidate{Position::unknown}; double since{0};};
   void reset() {states_ = {};}
   void invalidate() {have_sample_ = false; reset();}

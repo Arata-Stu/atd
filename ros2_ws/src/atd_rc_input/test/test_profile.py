@@ -11,10 +11,10 @@ class ProfileTests(unittest.TestCase):
         self.assertEqual(profile.validate(value), value)
         self.assertTrue(all(role['channel'] == 0 for role in value['roles'].values()))
         self.assertEqual(profile.FIXED_ROLES, dict(steering=1, throttle=2, authority=3))
-        self.assertEqual(profile.CHANNELS, tuple(range(4, 17)))
+        self.assertEqual(profile.CHANNELS, tuple(range(3, 17)))
 
     def test_invalid_channels_types_thresholds_and_duplicates(self):
-        for key, invalid in [('channel', -1), ('channel', 1), ('channel', 2), ('channel', 3),
+        for key, invalid in [('channel', -1), ('channel', 1), ('channel', 2),
                              ('channel', 17), ('channel', True),
                              ('low_threshold', -1), ('low_threshold', 1300),
                              ('high_threshold', 2048), ('inverted', 1)]:
@@ -55,7 +55,7 @@ class ProfileTests(unittest.TestCase):
             value = profile.default_profile()
             value['roles']['recording']['channel'] = 6
             profile.save(path, value)
-            for channel in (10, 16):
+            for channel in (3, 10, 16):
                 with self.subTest(channel=channel):
                     value = profile.load(path)
                     value['roles']['recording']['channel'] = channel

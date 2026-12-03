@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import { api } from './api';
 import { Field, Icon, Tag } from './workspace_ui';
-import { PROPO_DISPLAY_COUNTS, PROPO_ROLES, picoConnectionText, picoFaultText, picoPathText, propoAvailableChannels, propoConnectionMatches, propoDisplayCount, propoInputFresh, propoPosition, propoProfileIssue, propoPulseUs, propoRcValid, propoReasonText, propoResponseFresh, propoRoleInputCurrent, propoSourceMatches, propoTelemetryFresh, propoVisibleChannelCount, samePropoProfile } from './propo_profile';
+import { PROPO_CHANNELS, PROPO_DISPLAY_COUNTS, PROPO_ROLES, picoConnectionText, picoFaultText, picoPathText, propoAvailableChannels, propoConnectionMatches, propoDisplayCount, propoInputFresh, propoPosition, propoProfileIssue, propoPulseUs, propoRcValid, propoReasonText, propoResponseFresh, propoRoleInputCurrent, propoSourceMatches, propoTelemetryFresh, propoVisibleChannelCount, samePropoProfile } from './propo_profile';
 import type { PicoTelemetry, PropoBinding, PropoDisplayCount, PropoIdentity, PropoPosition, PropoProfile, PropoProfileResult, PropoRole, PropoState } from './propo_profile';
 
 const ROLE_LABELS: Record<PropoRole, string> = { recording: '記録の開始・停止', auxiliary_1: '予備 1', auxiliary_2: '予備 2' };
-const FIXED_LABELS = ['操舵', 'スロットル', 'プロポ／Jetson 切替'];
+const FIXED_LABELS = ['操舵', 'スロットル'];
 const DISPLAY_COUNT_KEY = 'atd.propo.display-channel-count';
 const PWM_TICKS = [1000, 1250, 1500, 1750, 2000];
 const PREVIOUS_TELEMETRY_MS = 2000;
@@ -28,7 +28,7 @@ export function PropoSettingsPanel({ notify, onDirty }: {
   const [receivedAt, setReceivedAt] = useState(0), [now, setNow] = useState(Date.now());
   const [error, setError] = useState(''), [statusError, setStatusError] = useState('');
   const [bindingInvalid, setBindingInvalid] = useState(false);
-  const [channels, setChannels] = useState<number[]>([]);
+  const [savedChannels, setChannels] = useState<number[]>([]);
   const [preferredCount, setPreferredCount] = useState<PropoDisplayCount>(() => {
     try { return propoDisplayCount(window.localStorage.getItem(DISPLAY_COUNT_KEY)); }
     catch { return 6; }
@@ -43,9 +43,6 @@ export function PropoSettingsPanel({ notify, onDirty }: {
   const sourceMatches = propoSourceMatches(status);
   const roleInputCurrent = propoRoleInputCurrent(status, receivedAt, now);
   const configuring = matching && inputFresh && status?.input?.configuring === true;
-  const applied = saved && matching && inputFresh && status?.input?.profile_valid === true
-    && samePropoProfile(persisted, status.input.profile);
-  const issue = profile ? propoProfileIssue(profile, channels) : '';
   const board = responseFresh ? status?.board : null, telemetry = telemetryFresh ? board?.telemetry : null;
   const connectionNote = picoConnectionText(board?.reason);
   const rawChannels = telemetry?.channels;
@@ -54,13 +51,19 @@ export function PropoSettingsPanel({ notify, onDirty }: {
   const last = !telemetry && previous && now >= previous.receivedAt && now - previous.receivedAt < PREVIOUS_TELEMETRY_MS
     && (!bridgeId || bridgeId === previous.bridgeId) && (!boardId || boardId === previous.boardId) ? previous : undefined;
   const displayedTelemetry = telemetry ?? last?.telemetry;
+  const authority = displayedTelemetry ? displayedTelemetry.authority_channel ?? 3 : undefined;
+  const channels = authority === undefined ? savedChannels : PROPO_CHANNELS.filter(ch => ch !== authority);
+  const issue = profile ? propoProfileIssue(profile, channels) : '';
+  const applied = saved && matching && inputFresh && status?.input?.profile_valid === true
+    && !!persisted && !propoProfileIssue(persisted, channels) && samePropoProfile(persisted, status.input.profile);
   const displayedSerial = board?.serial || last?.serial;
   const displayedPath = board?.path || last?.path;
   const activeProfile = matching && inputFresh ? status?.input?.profile : null;
   const displayProfile = activeProfile ?? (observedProfile && observedProfile.bridgeId === identity?.instance_id
     && (!bridgeId || observedProfile.bridgeId === bridgeId) ? observedProfile.profile : null);
-  const minimumCount = propoVisibleChannelCount(6, profile, persisted, displayProfile);
-  const visibleCount = propoVisibleChannelCount(preferredCount, profile, persisted, displayProfile);
+  const minimumCount = Math.max(propoVisibleChannelCount(6, profile, persisted, displayProfile),
+    (authority ?? 0) > 10 ? 16 : (authority ?? 0) > 6 ? 10 : 6);
+  const visibleCount = Math.max(minimumCount, propoVisibleChannelCount(preferredCount, profile, persisted, displayProfile));
 
   useEffect(() => { onDirty(dirty); }, [dirty, onDirty]);
   useEffect(() => {
@@ -111,7 +114,7 @@ export function PropoSettingsPanel({ notify, onDirty }: {
     const result = await api<PropoProfileResult>('propo/profile');
     if (!mounted.current || requestEpoch !== profileEpoch.current) return;
     const available = propoAvailableChannels(result.channels);
-    const issue = propoProfileIssue(result.profile, available);
+    const issue = propoProfileIssue(result.profile, PROPO_CHANNELS);
     if (issue) throw Error(issue);
     if (!available.length) throw Error('接続先の役割チャンネルを取得できません。接続してから再取得してください。');
     if (!result.connected || !result.identity?.instance_id) throw Error('Jetson の接続状態を確認できません。接続してから再取得してください。');
@@ -183,13 +186,14 @@ export function PropoSettingsPanel({ notify, onDirty }: {
             {pulse !== null && <i className="propo-pulse-fill" style={{ width: `${(pulse - 1000) / 10}%` }}/>}
             {PWM_TICKS.map(tick => <span key={tick} className={'propo-pulse-tick' + (tick === 1500 ? ' neutral' : '')} style={{ left: `${(tick - 1000) / 10}%` }}/>) }
             {pulse !== null && <i className="propo-pulse-pointer" style={{ left: `${(pulse - 1000) / 10}%` }}/>}
-          </div><div className="propo-pulse-scale" aria-hidden="true">{PWM_TICKS.map(tick => <span key={tick} style={{ left: `${(tick - 1000) / 10}%` }}>{tick}</span>)}</div></div></td><td>{pulse === null ? '—' : value}</td><td>{channel <= 3 ? `${FIXED_LABELS[channel - 1]}（Pico 固定）` : role ? `${ROLE_LABELS[role]}${dirty ? '（編集中）' : ''}` : '未割当'}</td></tr>;
+          </div><div className="propo-pulse-scale" aria-hidden="true">{PWM_TICKS.map(tick => <span key={tick} style={{ left: `${(tick - 1000) / 10}%` }}>{tick}</span>)}</div></div></td><td>{pulse === null ? '—' : value}</td><td>{channel <= 2 ? `${FIXED_LABELS[channel - 1]}（Pico 固定）` : channel === authority ? 'プロポ／Jetson 切替（Pico）' : role ? `${ROLE_LABELS[role]}${dirty ? '（編集中）' : ''}` : '未割当'}</td></tr>;
         })}
       </tbody></table></div>
       <p className="small-note">PWM 相当は S.BUS raw（0 ～ 2047）から共通の基準で換算した参考値です。1000 ～ 2000 µs、1500 µs を中間の目安として表示します。Pico の CH 別の反転・校正は反映しておらず、実際のサーボ／ESC 出力の測定値ではありません。</p>
-      <p className="small-note">CH1 は操舵、CH2 はスロットル、CH3 はプロポ／Jetson 切替です。Pico 側の固定配置はこの画面では変更不可です。無効な信号の受信値は監視用に表示し、操作要求には利用しません。</p>
+      <p className="small-note">操作権チャンネルと手動操舵の中立値は Pico firmware のビルド設定で変更します。</p>
       <div className="mapping-scroll"><table className="mapping-table propo-board-table"><thead><tr><th>基板状態</th><th>{last ? '前回値' : '値'}</th><th>受信状態</th><th>{last ? '前回値' : '値'}</th></tr></thead><tbody>
         <tr><td>基板が選択した操作経路</td><td>{picoPathText(displayedTelemetry?.active_path)}</td><td>S.BUS 受信</td><td>{last ? '更新待ち' : telemetry ? telemetry.sbus_fresh ? '新しい信号あり' : '期限切れ／未受信' : '—'}</td></tr>
+        <tr><td>プロポ／Jetson 切替</td><td>{authority === undefined ? '—' : `CH${authority}`}</td><td>手動操舵の中立 PWM</td><td>{displayedTelemetry ? `${displayedTelemetry.servo_neutral_us ?? 1500} µs` : '—'}</td></tr>
         <tr><td>BEC 電圧</td><td>{displayedTelemetry && Number.isFinite(displayedTelemetry.vbec_mv) ? `${(displayedTelemetry.vbec_mv! / 1000).toFixed(2)} V` : '—'}</td><td>frame lost</td><td>{Number.isInteger(flags) ? (flags! & 4) ? 'あり' : 'なし' : '—'}</td></tr>
         <tr><td>電源状態</td><td>{typeof displayedTelemetry?.power_ready === 'boolean' ? displayedTelemetry.power_ready ? '準備完了' : '準備未完了' : '—'}</td><td>failsafe</td><td>{Number.isInteger(flags) ? (flags! & 8) ? 'あり' : 'なし' : '—'}</td></tr>
         <tr><td>基板の異常表示</td><td colSpan={3} className="propo-board-fault" title={faultText}>{faultText}</td></tr>
@@ -200,7 +204,7 @@ export function PropoSettingsPanel({ notify, onDirty }: {
 
       <div className="card-heading" style={{ marginTop: 22 }}><h3>Jetson 側の役割配置</h3><Tag>{needsProfileRefresh ? '再取得が必要' : dirty ? '未保存' : !saved ? '未設定' : applied ? '反映済み' : inputFresh && matching ? '未反映' : '反映未確認'}</Tag></div>
       {error && <p className="inline-note" role="alert">{error}</p>}
-      <div className="config-mode-bar"><Icon name="info" size={17}/><p>CH4 ～ CH16 を記録操作や予備の役割に割り当てます。設定中は割り当てた操作要求が止まります。</p></div>
+      <div className="config-mode-bar"><Icon name="info" size={17}/><p>{authority === undefined ? 'Pico の操作権チャンネルを確認中です。' : <><strong>CH{authority} · プロポ／Jetson 切替</strong>。空いているチャンネルを記録や予備に割り当てます。</>}</p></div>
       <div className="button-row wrapping">
         <button className="button" disabled={!matching || !inputFresh || busy || configuring} onClick={() => void run(async () => { await service('configure', { enabled: true }); notify('プロポの役割設定を開始しました'); })}>プロポ役割設定を開始</button>
         <button className="button primary" disabled={!profile || !configuring || busy || !!issue || (!dirty && saved)} onClick={() => void run(async () => {
@@ -224,7 +228,7 @@ export function PropoSettingsPanel({ notify, onDirty }: {
             const position = propoPosition(binding, value);
             const actual = roleInputCurrent && matching ? status?.input?.roles?.[role] : null;
             return <tr key={role}><td><strong>{ROLE_LABELS[role]}</strong><small>{role === 'recording' ? '高側で開始要求／低側で停止要求' : '現在は状態表示のみ'}</small></td>
-              <td><select aria-label={`${role} プロポチャンネル`} disabled={!configuring || busy} value={binding.channel} onChange={e => edit(role, { channel: Number(e.target.value) })}><option value={0}>未割当</option>{channels.map(channel => <option value={channel} key={channel}>CH{channel}</option>)}</select></td>
+              <td><select aria-label={`${role} プロポチャンネル`} disabled={!configuring || busy} value={binding.channel} onChange={e => edit(role, { channel: Number(e.target.value) })}><option value={0}>未割当</option>{binding.channel !== 0 && !channels.includes(binding.channel) && <option value={binding.channel} disabled>CH{binding.channel}（使用不可）</option>}{channels.map(channel => <option value={channel} key={channel}>CH{channel}</option>)}</select></td>
               <td><div className="calibration-inputs">{(['low_threshold', 'high_threshold'] as const).map(key => <label key={key}><small>{key === 'low_threshold' ? '低側以下' : '高側以上'}</small><input type="number" aria-label={`${role} ${key}`} min="0" max="2047" step="1" disabled={!configuring || busy} value={Number.isFinite(binding[key]) ? binding[key] : ''} onChange={e => edit(role, { [key]: e.target.value === '' ? Number.NaN : Number(e.target.value) })}/><button className="text-button" disabled={!configuring || busy || value === null} onClick={() => value !== null && edit(role, { [key]: value })}>現在値を取得</button></label>)}</div></td>
               <td><label style={{ whiteSpace: 'nowrap' }}><input type="checkbox" style={{ width: 'auto' }} aria-label={`${role} 位置反転`} disabled={!configuring || busy} checked={binding.inverted} onChange={e => edit(role, { inverted: e.target.checked })}/>高低を反転</label></td>
               <td>{value === null ? '—' : value}<br/><small>{positionLabel(role, position)}</small></td>

@@ -83,7 +83,7 @@ def _current(sample, gid, now, limit, name):
 
 
 def _cdc1_board(cache, gid, serial, now, last_report):
-    # CDC1 には実出力の µs も、CH 別の校正・反転を適用した CH3 パルス幅も含まれない。
+    # CDC1 には実出力の µs も、CH 別の校正・反転を適用した 操作権のパルス幅も含まれない。
     board = cache.propo_status()['board']
     if not gid or not board or board.get('publisher_gid') != gid or not board['streaming']:
         return None
@@ -101,8 +101,10 @@ def _cdc1_board(cache, gid, serial, now, last_report):
     if (last_report and last_report['serial'].casefold() == t['serial'].casefold()
             and stamp <= last_report['stamp'] <= now):
         return None
+    channel = t.get('authority_channel', 3)
+    raw = t['channels'][channel - 1] if type(channel) is int and 3 <= channel <= 16 and t['rc_valid'] else None
     return dict(source='cdc1', serial=t['serial'], stamp=stamp, age_s=age, ch3='unknown', rx_mode_us=None,
-                ch3_raw=t['channels'][2] if t['rc_valid'] else None, active_path=path, control_source=_path(path, faults),
+                ch3_raw=raw, active_path=path, control_source=_path(path, faults),
                 fault_bits=faults, pwm_enabled=None, servo_us=None, esc_us=None)
 
 

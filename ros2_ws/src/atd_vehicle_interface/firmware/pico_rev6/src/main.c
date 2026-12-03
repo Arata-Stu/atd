@@ -273,9 +273,14 @@ static void diagnostic_line(const char *line) {
   } else if (strcmp(line, "LED") == 0) {
     send_led_status();
   } else if (strcmp(line, "INFO") == 0 || strcmp(line, "HELP") == 0) {
-    send_text(1U, "JPBB Rev6 Pico v0.2.0-led; PWM=100Hz; CDC0=JPB1; CDC1=JPX1; "
+    char response[256];
+    const int count = snprintf(response, sizeof(response),
+        "JPBB Rev6 Pico v0.2.0-led; PWM=100Hz; CDC0=JPB1; CDC1=JPX1; "
         "SBUS=100000/8E2; IMU=DISABLED; RPM=raw edges/period; "
-        "INFO | LED | STREAM ON | STREAM OFF | BOOTSEL (BEC off)\r\n");
+        "AUTH_CH=%u; SERVO_NEUTRAL_US=%u; "
+        "INFO | LED | STREAM ON | STREAM OFF | BOOTSEL (BEC off)\r\n",
+        (unsigned)(REV6_SBUS_MODE_CHANNEL + 1U), (unsigned)REV6_MANUAL_SERVO_NEUTRAL_US);
+    if (count > 0 && (size_t)count < sizeof(response)) { send_bytes(1U, response, (size_t)count); }
   } else if (line[0] != '\0') {
     send_text(1U, "ERR use INFO, LED, STREAM ON/OFF or BOOTSEL\r\n");
   }
@@ -300,8 +305,16 @@ static void control_line(const char *line) {
   }
   if (command.kind == JPBB_COMMAND_STATUS) {
     char response[256];
-    const size_t count = jpbb_protocol_status(response, sizeof(response));
-    send_bytes(0U, response, count);
+    const size_t status_size = jpbb_protocol_status(response, sizeof(response));
+    if (status_size >= 2U && response[status_size - 2U] == '\r') {
+      const size_t prefix_size = status_size - 2U;
+      const int count = snprintf(response + prefix_size, sizeof(response) - prefix_size,
+          "; AUTH_CH=%u; SERVO_NEUTRAL_US=%u;\r\n",
+          (unsigned)(REV6_SBUS_MODE_CHANNEL + 1U), (unsigned)REV6_MANUAL_SERVO_NEUTRAL_US);
+      if (count > 0 && (size_t)count < sizeof(response) - prefix_size) {
+        send_bytes(0U, response, prefix_size + (size_t)count);
+      }
+    }
   } else if (command.kind == JPBB_COMMAND_HELP) {
     char response[192];
     send_bytes(0U, response, jpbb_protocol_help(response, sizeof(response)));

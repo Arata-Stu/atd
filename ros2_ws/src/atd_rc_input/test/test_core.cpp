@@ -145,7 +145,7 @@ int main()
   }
   {
     Profile p;
-    for (const int channel : {-1, 1, 2, 3, 17}) {
+    for (const int channel : {-1, 1, 2, 17}) {
       p.roles[0].channel = channel;
       bool rejected = false;
       try {p.validate();} catch (const std::invalid_argument &) {rejected = true;}
@@ -156,6 +156,21 @@ int main()
     bool rejected = false;
     try {p.validate();} catch (const std::invalid_argument &) {rejected = true;}
     check(rejected, "duplicate roles rejected");
+  }
+  {
+    Rig r;
+    Profile p;
+    p.roles[0].channel = 5;
+    r.core.profile(p);
+    r.sample.authority_channel = 5;
+    check(r.settle(200, 5).empty(), "authority switch cannot establish a recording baseline");
+    check(r.settle(1800, 5).empty(), "authority switch cannot start recording");
+    check(r.core.reason(r.now) == "authority_channel_conflict", "conflict is visible");
+    check(!r.core.configure(false, r.now), "events cannot resume with an authority conflict");
+    p.roles[0].channel = 3;
+    r.core.profile(p);
+    check(r.settle(200, 3).empty(), "freed CH3 establishes baseline");
+    check(r.settle(1800, 3) == std::vector<uint8_t>{1}, "freed CH3 can start recording");
   }
   std::cout << "RC roles: mapping, debounce, baseline, freshness, reconnect and invalid input passed\n";
 }

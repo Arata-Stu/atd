@@ -62,6 +62,32 @@ inline bool decimal(std::string_view text, uint64_t maximum, uint64_t & value)
   return result.ec == std::errc{} && result.ptr == text.data() + text.size() && value <= maximum;
 }
 
+struct DriveSettings
+{
+  int authority_channel{3};
+  int servo_neutral_us{1500};
+};
+
+inline std::optional<DriveSettings> parse_drive_settings(std::string_view line)
+{
+  constexpr std::string_view channel_key = "; AUTH_CH=";
+  constexpr std::string_view neutral_key = "; SERVO_NEUTRAL_US=";
+  const auto channel = line.find(channel_key);
+  const auto neutral = line.find(neutral_key);
+  if (channel == std::string_view::npos && neutral == std::string_view::npos) {
+    return DriveSettings{};  // Legacy Rev6 firmware.
+  }
+  if (channel == std::string_view::npos || neutral == std::string_view::npos) {return std::nullopt;}
+  const auto field = [&](size_t offset) {return line.substr(offset, line.find(';', offset) - offset);};
+  uint64_t ch{}, us{};
+  if (!decimal(field(channel + channel_key.size()), 16, ch) || ch < 3 ||
+    !decimal(field(neutral + neutral_key.size()), 2000, us) || us < 1000)
+  {
+    return std::nullopt;
+  }
+  return DriveSettings{static_cast<int>(ch), static_cast<int>(us)};
+}
+
 // JPX1,T はCRCを除いて40フィールド。別形式を推測で補完しない。
 inline std::optional<Telemetry> parse_telemetry(std::string_view line)
 {

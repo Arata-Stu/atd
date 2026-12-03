@@ -9,6 +9,12 @@ _Static_assert(REV6_SBUS_THROTTLE_CHANNEL < REV6_SBUS_CHANNELS,
                "Throttle SBUS channel must be 0..15");
 _Static_assert(REV6_SBUS_MODE_CHANNEL < REV6_SBUS_CHANNELS,
                "Mode SBUS channel must be 0..15");
+_Static_assert(REV6_SBUS_MODE_CHANNEL != REV6_SBUS_STEERING_CHANNEL &&
+                   REV6_SBUS_MODE_CHANNEL != REV6_SBUS_THROTTLE_CHANNEL,
+               "Mode SBUS channel must be distinct from steering and throttle");
+_Static_assert(REV6_MANUAL_SERVO_NEUTRAL_US >= REV6_PWM_MIN_US &&
+                   REV6_MANUAL_SERVO_NEUTRAL_US <= REV6_PWM_MAX_US,
+               "Manual servo neutral must be within PWM limits");
 _Static_assert(REV6_SBUS_RAW_MIN < REV6_SBUS_RAW_MID &&
                    REV6_SBUS_RAW_MID < REV6_SBUS_RAW_MAX &&
                    REV6_SBUS_RAW_MAX <= 2047U,
@@ -34,6 +40,13 @@ static uint16_t channel_us(uint16_t raw, bool reversed) {
             ((uint32_t)(raw - REV6_SBUS_RAW_MID) * 500U + span / 2U) / span;
   }
   return (uint16_t)(reversed ? 3000U - pulse : pulse);
+}
+
+static uint16_t manual_servo_us(uint16_t pulse) {
+  const int adjusted = (int)pulse + (int)REV6_MANUAL_SERVO_NEUTRAL_US - (int)REV6_PWM_NEUTRAL_US;
+  if (adjusted < (int)REV6_PWM_MIN_US) { return REV6_PWM_MIN_US; }
+  if (adjusted > (int)REV6_PWM_MAX_US) { return REV6_PWM_MAX_US; }
+  return (uint16_t)adjusted;
 }
 
 static bool sbus_fresh(const rev6_core_t *core, uint32_t now_ms) {
@@ -143,7 +156,7 @@ static void evaluate(rev6_core_t *core, uint32_t now_ms) {
   out->selector = host_permitted(core, now_ms) ? 1U : 0U;
   out->active_path = faults == 0U ? 0U : 3U;
   if (out->power_ready && rc_valid && core->mode == REV6_MODE_RC) {
-    out->servo_us = core->rx_us[0];
+    out->servo_us = manual_servo_us(core->rx_us[0]);
     out->esc_us = core->rx_us[1];
     out->active_path = 1U;
   } else if (out->power_ready && core->host_armed) {

@@ -159,15 +159,17 @@ Jetson からは一覧で選んだ停止済み bag を受信し、Notebook か�
 
 ### 手動走行の操作元と PWM を確認する
 
-Jetson で `./scripts/bringup.sh joy-drive` を起動し、Notebook の [コントローラ](http://127.0.0.1:8766/#input) を開く。Joy とプロポのどちらの設定タブでも、CH3 の位置、Pico が選んだ経路、割り当て後の DualSense の操舵・スロットル、サーボ・ESC の基板報告値を同じ画面で確認できる。
+「コントローラ → プロポ」の役割配置では、Pico が報告した操作権チャンネルを「プロポ／Jetson 切替」と表示する。新しい firmware の既定は CH5。操作権チャンネルと手動操舵の中立 PWM は [Pico のビルド設定](../../ros2_ws/src/atd_vehicle_interface/firmware/pico_rev6/README.md#操作権と手動操舵の設定)で変更する。
 
-CH3 を Jetson 側にした直後は、Joy の中立確認が済むまで待機する。運転元「DualSense」は、Pico が HOST 経路を報告し、Jetson の手動走行 node もその経路で運転中のときに表示する。PWM の数値は Pico の制御ポートが返した出力パルス幅 [µs]。個々の Joy 入力への応答を特定したり、物理端子の波形を計測したりするものではない。制御ポートの報告が途切れた区間は欠測になる。[Jetson の起動と操作](../../docs/bringup.md#dualsense-で手動走行する)
+Jetson で `./scripts/bringup.sh joy-drive` を起動し、Notebook の [コントローラ](http://127.0.0.1:8766/#input) を開く。Joy とプロポのどちらの設定タブでも、操作権スイッチの位置、Pico が選んだ経路、割り当て後の DualSense の操舵・スロットル、サーボ・ESC の基板報告値を同じ画面で確認できる。
 
-走行後は「コントローラ → 記録した走行」で転送済みの bag を選び、「時系列を読み出す」を押す。CH3・操作元・DualSense とプロポのスロットル・ESC の PWM に、VSLAM の前後速度と IMU の前後加速度を同じ時刻で照合できる。「次の切替」で後退に移った時刻へジャンプできる。VSLAM 速度には走行中の記録、同じ bag の解析結果、Notebook GPU で新たに生成した連続 VO 軌跡を使える。[減速・停止付近・後退の確認手順](../../docs/recording.md#減速停止付近後退を確認する)
+操作権スイッチを Jetson 側にした直後は、Joy の中立確認が済むまで待機する。運転元「DualSense」は、Pico が HOST 経路を報告し、Jetson の手動走行 node もその経路で運転中のときに表示する。PWM の数値は Pico の制御ポートが返した出力パルス幅 [µs]。個々の Joy 入力への応答を特定したり、物理端子の波形を計測したりするものではない。制御ポートの報告が途切れた区間は欠測になる。[Jetson の起動と操作](../../docs/bringup.md#dualsense-で手動走行する)
+
+走行後は「コントローラ → 記録した走行」で転送済みの bag を選び、「時系列を読み出す」を押す。操作権スイッチ・操作元・DualSense とプロポのスロットル・ESC の PWM に、VSLAM の前後速度と IMU の前後加速度を同じ時刻で照合できる。「次の切替」で後退に移った時刻へジャンプできる。VSLAM 速度には走行中の記録、同じ bag の解析結果、Notebook GPU で新たに生成した連続 VO 軌跡を使える。[減速・停止付近・後退の確認手順](../../docs/recording.md#減速停止付近後退を確認する)
 
 ### 自動走行の指令と基板出力を比較する
 
-Jetson で `./scripts/bringup.sh autonomous`、Notebook の Docker 内で `atd-web` を起動する。「データ転送」に Jetson の SSH 接続先を設定し、[ライブ画面](http://127.0.0.1:8766/#live)を開く。CH3 には Pico が受信したスイッチの位置、操作元「自動」は Pico が HOST 経路を報告し、自動走行ノードの状態と新しい USB 送信指令が一致したときに表示する。発進待ち・制動・停止要求・情報不足は区別して表示する。
+Jetson で `./scripts/bringup.sh autonomous`、Notebook の Docker 内で `atd-web` を起動する。「データ転送」に Jetson の SSH 接続先を設定し、[ライブ画面](http://127.0.0.1:8766/#live)を開く。「プロポの操作権」には Pico が受信したスイッチの位置、操作元「自動」は Pico が HOST 経路を報告し、自動走行ノードの状態と新しい USB 送信指令が一致したときに表示する。発進待ち・制動・停止要求・情報不足は区別して表示する。
 
 「ライブ」の観測先を選び「走行設定」を開く。速度付きで保存済みの Centerline・Raceline・Customline から参照ラインを選び、速度上限 [m/s]、先読みの最小・最大距離 [m] と時間 [s]、速度 PID の Kp・Ki・Kd を調整できる。「変更を適用」で編集項目を一括送信し、接続先から値を読み戻す。「計画中のライン」には planner で観測したラインが表示される。再起動後は起動設定から始まる。
 

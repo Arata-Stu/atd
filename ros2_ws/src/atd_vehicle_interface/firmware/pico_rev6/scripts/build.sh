@@ -26,6 +26,8 @@ fi
 "$cmake_bin" -S "$source_dir" -B "$build_dir" -G Ninja \
   "-DCMAKE_MAKE_PROGRAM=$ninja_bin" "-DPICO_SDK_PATH=$sdk_dir" \
   -DPICO_BOARD=pico -DPICO_NO_PICOTOOL=1 -DCMAKE_BUILD_TYPE=Release \
+  "-DJPBB_AUTHORITY_CHANNEL=${JPBB_AUTHORITY_CHANNEL:-5}" \
+  "-DJPBB_SERVO_NEUTRAL_US=${JPBB_SERVO_NEUTRAL_US:-1500}" \
   "${toolchain_args[@]}"
 "$cmake_bin" --build "$build_dir" --parallel "${JPBB_BUILD_JOBS:-4}"
 python3 "$script_dir/uf2.py" encode "$build_dir/jpbb_pico_rev6.bin" "$build_dir/jpbb_pico_rev6.uf2"

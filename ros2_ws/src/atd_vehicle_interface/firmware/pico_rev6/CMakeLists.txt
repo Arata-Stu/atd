@@ -23,6 +23,16 @@ if(NOT PICO_SDK_VERSION_STRING VERSION_EQUAL "2.3.1")
   message(FATAL_ERROR "Use the pinned Pico SDK 2.3.1; run scripts/bootstrap.sh")
 endif()
 
+set(JPBB_AUTHORITY_CHANNEL 5 CACHE STRING "S.BUS authority channel (3..16, one-based)")
+set(JPBB_SERVO_NEUTRAL_US 1500 CACHE STRING "Manual steering center in microseconds")
+if(NOT JPBB_AUTHORITY_CHANNEL MATCHES "^([3-9]|1[0-6])$")
+  message(FATAL_ERROR "JPBB_AUTHORITY_CHANNEL must be an integer from 3 to 16")
+endif()
+if(NOT JPBB_SERVO_NEUTRAL_US MATCHES "^(1[0-9][0-9][0-9]|2000)$")
+  message(FATAL_ERROR "JPBB_SERVO_NEUTRAL_US must be an integer from 1000 to 2000")
+endif()
+math(EXPR rev6_mode_index "${JPBB_AUTHORITY_CHANNEL} - 1")
+
 add_executable(jpbb_pico_rev6
   src/main.c
   src/rev6_hal.c
@@ -38,6 +48,8 @@ target_include_directories(jpbb_pico_rev6 PRIVATE
 )
 target_compile_options(jpbb_pico_rev6 PRIVATE -Wall -Wextra)
 target_compile_definitions(jpbb_pico_rev6 PRIVATE
+  REV6_SBUS_MODE_CHANNEL=${rev6_mode_index}
+  REV6_MANUAL_SERVO_NEUTRAL_US=${JPBB_SERVO_NEUTRAL_US}
   PICO_STDIO_USB=0
   PICO_STDIO_UART=0
   PICO_STDIO_USB_ENABLE_RESET_VIA_BAUD_RATE=0

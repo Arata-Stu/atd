@@ -276,7 +276,7 @@ class VehicleProfileStore:
 
 
 class PropoProfileStore:
-    """Only Jetson auxiliary roles are editable; Pico driving channels stay fixed."""
+    """Persist Jetson roles and reserve the Pico authority channel."""
     def __init__(self, path):
         self.path = Path(path).expanduser()
         self.lock = threading.RLock()
@@ -284,6 +284,18 @@ class PropoProfileStore:
     def matches_path(self, status):
         path = status.get('profile_path')
         return isinstance(path, str) and bool(path) and Path(path).expanduser().resolve() == self.path.resolve()
+
+    @staticmethod
+    def authority_channel(state):
+        board = (state or {}).get('board') or {}
+        channel = board.get('authority_channel')
+        if board.get('connected') and type(channel) is int and 3 <= channel <= 16:
+            return channel
+        inputs = (state or {}).get('input') or {}
+        channel = inputs.get('authority_channel')
+        if not inputs.get('stale') and type(channel) is int and 3 <= channel <= 16:
+            return channel
+        return rc_profiles.FIXED_ROLES['authority']
 
     def read(self, state=None):
         with self.lock:
@@ -296,9 +308,11 @@ class PropoProfileStore:
                     applied = rc_profiles.validate(status.get('profile')) == value
                 except (ValueError, TypeError):
                     pass
+            authority = self.authority_channel(state)
+            applied = applied and all(role['channel'] != authority for role in value['roles'].values())
             return {'profile': value, 'revision': revision(value), 'saved': saved, 'path': str(self.path),
-                    'roles': list(rc_profiles.ROLES), 'channels': list(rc_profiles.CHANNELS),
-                    'fixed_roles': dict(rc_profiles.FIXED_ROLES), 'applied': applied}
+                    'roles': list(rc_profiles.ROLES), 'channels': [ch for ch in rc_profiles.CHANNELS if ch != authority],
+                    'fixed_roles': dict(rc_profiles.FIXED_ROLES, authority=authority), 'applied': applied}
 
     def require_configuring(self, state):
         status = state.get('input')
@@ -312,6 +326,10 @@ class PropoProfileStore:
             self.require_configuring(state)
             if expected != self.read()['revision']:
                 raise ValueError('プロポの役割が変更されています。再取得してください')
+            value = rc_profiles.validate(value)
+            authority = self.authority_channel(state)
+            if any(role['channel'] == authority for role in value['roles'].values()):
+                raise ValueError(f'CH{authority} は Pico の操作権に使用されています')
             rc_profiles.save(self.path, value)
             return {**self.read(state), 'applied': False,
                     'message': '保存しました。再読込とイベント出力再開は別々に実行してください'}

@@ -1,6 +1,6 @@
 # atd_rc_input
 
-Pico の検査済み USB telemetry を受け、プロポの補助CHをJetson側の役割へ割り当てる C++20 component / standalone node。Picoが直接扱う CH1＝操舵・CH2＝スロットル・CH3＝操作権は変更しない。手動走行やPico設定を書き換える処理は持たない。
+Pico の検査済み USB telemetry を受け、プロポの補助CHをJetson側の役割へ割り当てる C++20 component / standalone node。CH1・CH2 と Pico が報告した操作権チャンネルを役割候補から除く。手動走行やPico設定を書き換える処理は持たない。
 
 `vehicle/pico/telemetry`（`atd_interfaces/msg/PicoTelemetry`）を購読し、`rc/status`（YAML String、10Hz）と `rc/events`（`OperatorEvent`）を配信する。記録役割の安定した Low→High で RECORD_START、High→Low で RECORD_STOP。反転で開始／停止の向きを交換できる。これは要求イベントであり、rosbag実行・記録成功通知ではない。予備役割は状態のみを配信する。
 

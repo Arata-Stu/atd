@@ -198,6 +198,7 @@ public:
         }
       });
     buffer_.clear();
+    settings_.reset();
     sample_.reset();
     sequence_ = 0;
     receiverless_ = receiverless;
@@ -206,6 +207,10 @@ public:
     try {
       write(0., 0., false, false);
       received_ = sent_;
+      constexpr std::string_view request = "STATUS\r\n";
+      if (serial_port_.write(request.data(), request.size()) != static_cast<ssize_t>(request.size())) {
+        throw std::runtime_error("Pico に設定確認を送信できません");
+      }
     } catch (...) {
       close();
       throw;
@@ -221,6 +226,9 @@ public:
     if (!connected()) {throw std::runtime_error("Pico CDC0 が開いていません");}
     try {
       const auto now = steady_ns();
+      if (!settings_ && now - sent_ >= kFreshNs) {
+        throw std::runtime_error("Pico の操作権チャンネルとサーボ中立設定を確認できません");
+      }
       if (now - received_ >= kFreshNs || (requesting() && now - sent_ >= kFreshNs)) {
         throw std::runtime_error("Pico の状態または Joy の指令が古くなりました");
       }
@@ -232,7 +240,14 @@ public:
       size_t count{};
       size_t newline;
       while ((newline = buffer_.find('\n')) != std::string::npos) {
-        const auto report = decode_control_report(std::string_view(buffer_).substr(0, newline));
+        const auto line = std::string_view(buffer_).substr(0, newline);
+        if (!settings_ && line.starts_with("STATUS mode=")) {
+          settings_ = parse_drive_settings(line);
+          if (!settings_) {throw std::runtime_error("Pico の操作権・中立設定が範囲外です");}
+          buffer_.erase(0, newline + 1);
+          continue;
+        }
+        const auto report = decode_control_report(line);
         buffer_.erase(0, newline + 1);
         if (sample_ && report.sequence != sample_->report.sequence + uint32_t(1)) {
           throw std::runtime_error("Pico の状態シーケンスが途切れました");
@@ -265,7 +280,7 @@ public:
       }
       if (buffer_.size() > 192) {throw std::runtime_error("Pico 状態フレームが長すぎます");}
       auto result = sample_;
-      if (result) {result->host = result->host && !lost;}
+      if (result) {result->host = result->host && !lost && settings_.has_value();}
       return result;
     } catch (...) {
       close();
@@ -276,11 +291,11 @@ public:
   bool arm()
   {
     const auto sample = poll();
-    if (sample && !sample->host) {return false;}
+    if (!settings_ || (sample && !sample->host)) {return false;}
     if (phase_ != Phase::idle || !sample || sample->report.path != 0 ||
       sample->report.servo != 1500 || sample->report.esc != 1500)
     {
-      throw std::runtime_error("CH3 の HOST 許可と Pico の中立待機を確認してください");
+      throw std::runtime_error("操作権スイッチの HOST 許可と Pico の中立待機を確認してください");
     }
     phase_ = Phase::arming;
     try {
@@ -294,21 +309,7 @@ public:
 
   virtual bool drive(double steering, double throttle)
   {
-    const auto sample = poll();
-    if (sample && !sample->host) {return false;}
-    try {
-      if (phase_ != Phase::active) {throw std::runtime_error("Pico の中立 arm 確認を待っています");}
-      if (!std::isfinite(steering) || std::abs(steering) > 1. ||
-          !std::isfinite(throttle) || std::abs(throttle) > 1.)
-      {
-        throw std::invalid_argument("Joy の操舵・スロットルは −1〜1 を指定してください");
-      }
-      write(steering, throttle, true, throttle < 0.);
-    } catch (...) {
-      close();
-      throw;
-    }
-    return true;
+    return drive_normalized(steering, throttle, true);
   }
 
   virtual void disarm()
@@ -330,11 +331,35 @@ public:
     phase_ = Phase::idle;
     sample_.reset();
     serial_.clear();
+    settings_.reset();
   }
 
 protected:
   enum class Phase {idle, disarming, arming, active};
   bool requesting() const {return phase_ == Phase::arming || phase_ == Phase::active;}
+
+  bool drive_normalized(double steering, double throttle, bool manual)
+  {
+    const auto sample = poll();
+    if (!settings_ || (sample && !sample->host)) {return false;}
+    try {
+      if (phase_ != Phase::active) {throw std::runtime_error("Pico の中立 arm 確認を待っています");}
+      if (!std::isfinite(steering) || std::abs(steering) > 1. ||
+          !std::isfinite(throttle) || std::abs(throttle) > 1.)
+      {
+        throw std::invalid_argument("Joy の操舵・スロットルは −1〜1 を指定してください");
+      }
+      if (manual && settings_->servo_neutral_us != 1500) {
+        const int pulse = std::clamp(settings_->servo_neutral_us + quantize(steering) / 2, 1000, 2000);
+        steering = (pulse - 1500) / 500.;
+      }
+      write(steering, throttle, true, throttle < 0.);
+    } catch (...) {
+      close();
+      throw;
+    }
+    return true;
+  }
 
   Phase phase() const {return phase_;}
   uint32_t outgoing_sequence() const {return sequence_;}
@@ -360,6 +385,7 @@ private:
   std::string serial_, buffer_;
   Phase phase_{Phase::idle};
   std::optional<BoardSample> sample_;
+  std::optional<DriveSettings> settings_;
   int64_t received_{}, sent_{};
   uint32_t sequence_{};
   bool short_write_{};

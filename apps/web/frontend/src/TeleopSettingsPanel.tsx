@@ -134,7 +134,7 @@ export function TeleopSettingsPanel({ normalized, inputReady, inputReceivedAt, n
         <p className="small-note">プレビューは現在の入力と編集中の設定による計算値です。Jetsonの実際の出力とは別です。入力設定中・未接続時は表示しません。</p>
         {fresh && matching && status?.status && <><p className="small-note">運転指令: {status.status.ready ? '入力準備済み' : '無効'} · {teleopReasonText(status.status.reason)}</p><p className="small-note">記録イベント: {status.status.events_ready === true ? '入力準備済み' : status.status.events_ready === false ? '停止中／未準備' : '未確認'}{status.status.events_reason && ` · ${teleopEventReasonText(status.status.events_reason)}`}</p></>}
       </>}
-      <p className="small-note">手動・自動を切り替えるには両方のボタンを割り当て、Jetson で autonomous joy_modes:=true を起動します。CH3 が Jetson 側のときに、手動介入ボタンで手動、離すと待機、自動運転許可ボタンで自動を選びます。</p>
+      <p className="small-note">手動・自動を切り替えるには両方のボタンを割り当て、Jetson で autonomous joy_modes:=true を起動します。操作権スイッチが Jetson 側のときに、手動介入ボタンで手動、離すと待機、自動運転許可ボタンで自動を選びます。</p>
     </div>
   </section>;
 }

@@ -52,7 +52,7 @@
 - 点群取得は地図の作業コピーと元 bag、対応する VGL 地図・Notebook 用モデルを使う。地図内容・保存画像・モデルの対応や地図生成時の平面拘束設定を検査し、必要な metadata がない旧資産は再生成を案内する。原点・identity TF・推測した設定で補完せず、既存資産を自動移行しない。ROS package の build は `scripts/build.sh` を入口とし、Notebook の初回は Docker 内で `/workspaces/atd/scripts/build.sh --packages-up-to atd_mapping` を実行する。apt 導入や Web の起動だけで自作 package を build 済みと扱わない。
 - 車載系の ROS 2 / DDS の直接探索・データ通信は Jetson 内部に限定する。Foxglove Bridge 等を介した明示的な情報提供は許容する。必要なら `--network host` を維持し、DDS と bridge の通信設定を区別する。詳細は要件文書を参照する。
 - Joy は DualSense を Bluetooth で接続する予定とする。操作割り当て、切替条件、停止・再開条件は、決定前に固定しない。
-- ESC・ステアリングサーボの制御に PCA は使わず、Pico ベースの独自 firmware で対応する。プロポは6chを基本とし、将来の10chにも対応できる構成にする。入力は受信機 → S.BUS → Pico、Jetson との接続は USB とし、全16chを保持する。Pico でプロポ／Jetson の操作権を切り替え、Jetson はプロポ値の監視と rosbag 開始／停止等に使う。Pico の走行用 CH1＝操舵・CH2＝スロットル・CH3＝操作権は固定し、CH4〜CH16 の Jetson 側役割を変更できる。校正値・USB 制御指令の採用と実機確認は別途行う。
+- ESC・ステアリングサーボの制御に PCA は使わず、Pico ベースの独自 firmware で対応する。プロポは6chを基本とし、将来の10chにも対応できる構成にする。入力は受信機 → S.BUS → Pico、Jetson との接続は USB とし、全16chを保持する。Pico でプロポ／Jetson の操作権を切り替え、Jetson はプロポ値の監視と rosbag 開始／停止等に使う。Pico の CH1＝操舵・CH2＝スロットルは固定する。操作権は Pico のビルド時に CH3〜CH16 から選択し、既定は CH5 とする。Jetson 側役割は操作権を除く空き CH に割り当てる。手動操舵の中立 PWM は同じ Pico 設定をプロポと DualSense で使う。校正値・USB 制御指令の採用と実機確認は別途行う。
 
 ## シェルスクリプト・TUI・ブラウザ UI の操作方針
 
@@ -64,7 +64,7 @@
 - 操作や可視化に役立つブラウザ UI も積極的に作成する。主な用途は地図の編集、自己位置の確認、PC / Jetson の操作・状態確認である。
 - ブラウザ UI はノート PC のみで使い、Chrome で `http://127.0.0.1:<port>` を開く。Jetson で UI のブラウザ・frontend を起動しない。観測・設定用の Jetson 側 ROS bridge は別に配置する。
 - 共通 Web アプリは React + TypeScript / Vite と FastAPI を採用する。`apps/web/` に frontend・backend・Web に依存しない processing を分け、通常は Notebook の Docker 内で `atd-web` を実行する。`scripts/webui.sh` はNotebook ホストから同じコンテナ内コマンドを起動する入口。ブラウザだけを Notebook ホストで開く。Node / pnpm と `web` 用 uv 環境は Notebook 専用。実装・ホスト上の検証・Docker / ROS / 実機検証を区別する。
-- 共通 Web アプリは地図、Jetson との SCP 転送、bringup 中のライブ表示・ROS 2 parameter 動的調整、Joy 入力監視・軸ボタン配置調整を扱う。プロポは Pico の USB 入力と基板状態を監視し、CH1〜CH6を既定表示、6／10／16chで切り替えられるようにする。raw 値と PWM 相当の µs 換算値を併記し、実際の ESC・サーボ出力や波形の測定値とは区別する。CH4〜CH16 の記録・予備役割は初期設定を未割り当てとする。設定中は Jetson の役割イベントだけを止め、Pico の手動走行には介入しない。再接続・再開時のスイッチ位置は基準として取り直し、記録開始イベントを合成しない。記録の実行処理は `atd_recording` に集約し、Joy・プロポの要求からMCAPを作成する。bringupでmanagerを起動しても録画は自動開始しない。保存完了はstop後のmetadata・MCAP検査で判定し、UI・SSH断を停止扱いにしない。DualSense の走行指令は Jetson の専用 node が USB CDC0 で送る。CH3 の HOST 許可・中立での開始を確認し、プロポ側の直接走行は Pico 内で完結させる。機能要件と実装・検証状態は [要件文書](docs/project_requirements.md) で区別する。
+- 共通 Web アプリは地図、Jetson との SCP 転送、bringup 中のライブ表示・ROS 2 parameter 動的調整、Joy 入力監視・軸ボタン配置調整を扱う。プロポは Pico の USB 入力と基板状態を監視し、CH1〜CH6を既定表示、6／10／16chで切り替えられるようにする。raw 値と PWM 相当の µs 換算値を併記し、実際の ESC・サーボ出力や波形の測定値とは区別する。記録・予備役割は初期設定を未割り当てとし、Pico が報告する操作権チャンネルを表示する。設定中は Jetson の役割イベントだけを止め、Pico の手動走行には介入しない。再接続・再開時のスイッチ位置は基準として取り直し、記録開始イベントを合成しない。記録の実行処理は `atd_recording` に集約し、Joy・プロポの要求からMCAPを作成する。bringupでmanagerを起動しても録画は自動開始しない。保存完了はstop後のmetadata・MCAP検査で判定し、UI・SSH断を停止扱いにしない。DualSense の走行指令は Jetson の専用 node が USB CDC0 で送る。操作権スイッチの HOST 許可・中立での開始を確認し、プロポ側の直接走行は Pico 内で完結させる。機能要件と実装・検証状態は [要件文書](docs/project_requirements.md) で区別する。
 - UI の追加でも、走行処理の Jetson 内完結と、PC から遠隔の走行制御を与えない要件を維持する。ブラウザの実行場所と、サーバー・Jetson 側バックエンドの配置は区別する。
 
 ## ROS 2 パッケージと実装

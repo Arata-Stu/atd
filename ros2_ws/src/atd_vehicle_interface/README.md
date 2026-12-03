@@ -8,15 +8,15 @@ firmware は独立した CMake project で、通常の `colcon build` は ROS no
 
 ## DualSense 手動走行
 
-`atd_joy_drive` は Jetson の役割設定済み `/teleop/drive_command` を受け、USB CDC0 (if00) の JPB1 で Rev6 に操舵・スロットルを送る。入力の enable ボタンを設定した場合は保持を要する。現在の CH3 は同じ制御ポートの基板報告から判定する。接続時の中立・HOST 解除フレームで状態配信を開始し、有効な受信機と CH3 の HOST 許可、新しい中立の Joy 要求、中立での HOST 経路確立を順に確認してから操作値を送る。受信機なしの USB 接続では走行しない。
+`atd_joy_drive` は Jetson の役割設定済み `/teleop/drive_command` を受け、USB CDC0 (if00) の JPB1 で Rev6 に操舵・スロットルを送る。入力の enable ボタンを設定した場合は保持を要する。現在の 操作権スイッチ は同じ制御ポートの基板報告から判定する。接続時の中立・HOST 解除フレームで状態配信を開始し、有効な受信機と 操作権スイッチ の HOST 許可、新しい中立の Joy 要求、中立での HOST 経路確立を順に確認してから操作値を送る。受信機なしの USB 接続では走行しない。
 
 プロポ側では Pico が CH1・CH2 の値を直接使う。Joy の入力失効・設定変更・運転許可ボタン解放時は HOST を解除する。USB 断や送信停止時は Pico の watchdog が働く。負スロットルは Rev6 の逆側パルスを要求し、停止や後退開始の判定と中立操作は運転者が行う。基板上のパルス幅・機械的な応答は実機で確認する。
 
-通常は `./scripts/bringup.sh joy-drive` を使う。CDC0 は排他で開き、ESC 手順試験と同時には使用できない。[CH3 切替と起動](../../../docs/bringup.md#dualsense-で手動走行する)
+通常は `./scripts/bringup.sh joy-drive` を使う。CDC0 は排他で開き、ESC 手順試験と同時には使用できない。[操作権スイッチ 切替と起動](../../../docs/bringup.md#dualsense-で手動走行する)
 
 受信機を接続しない場合は `./scripts/bringup.sh joy-drive receiverless:=true` を使う。Pico の HOST 許可、全 RC パルス値 0、異常なしを確認し、運転許可ボタンをいったん離してから中立で押したときだけ HOST を要求する。[受信機なしでの起動](../../../docs/bringup.md#受信機なしで-dualsense-を使う)
 
-この node は CDC0 の JPB1 状態フレームを `/vehicle/joy_drive/status` に公開する。CH3 の受信パルス幅、操作経路、電源などの異常、サーボ・ESC の出力値、Joy の運転状態を Notebook から確認できる。出力値の基準時刻は Jetson が基板報告を受けた時刻で、元の操作時刻は `/teleop/command` が保持する。
+この node は CDC0 の JPB1 状態フレームを `/vehicle/joy_drive/status` に公開する。操作権スイッチ の受信パルス幅、操作経路、電源などの異常、サーボ・ESC の出力値、Joy の運転状態を Notebook から確認できる。出力値の基準時刻は Jetson が基板報告を受けた時刻で、元の操作時刻は `/teleop/command` が保持する。
 
 ## 機器の識別と受信
 
@@ -43,13 +43,13 @@ node / executable は `atd_vehicle_interface` / `atd_vehicle_interface_node`、c
 
 ## 起動
 
-低速自動走行では専用の `auto_drive` が制御ポート CDC0 を開き、CH3 の HOST 許可中に同時刻の Pure Pursuit・速度 FF＋PID を実測校正に従って送る。Jetson ホストの `./scripts/bringup.sh autonomous` から使用する。[校正、手動への復帰、追跡喪失時の停止](../../../docs/bringup.md#低速前進の自動走行)
+低速自動走行では専用の `auto_drive` が制御ポート CDC0 を開き、操作権スイッチ の HOST 許可中に同時刻の Pure Pursuit・速度 FF＋PID を実測校正に従って送る。Jetson ホストの `./scripts/bringup.sh autonomous` から使用する。[校正、手動への復帰、追跡喪失時の停止](../../../docs/bringup.md#低速前進の自動走行)
 
-新しい画像時刻の自己位置・操舵・速度指令がそろうたびに、Jetson は CH3 と有効期限を確認して送信する。次の組が届くまでの間も 20 ms 周期で状態を確認し、有効期限内の指令を維持する。Pico Rev6 のサーボ・ESC 用 PWM 出力はカメラと独立した 100 Hz で、安全判定は 1 kHz で行う。
+新しい画像時刻の自己位置・操舵・速度指令がそろうたびに、Jetson は 操作権スイッチ と有効期限を確認して送信する。次の組が届くまでの間も 20 ms 周期で状態を確認し、有効期限内の指令を維持する。Pico Rev6 のサーボ・ESC 用 PWM 出力はカメラと独立した 100 Hz で、安全判定は 1 kHz で行う。
 
 自動走行の `/vehicle/auto_drive/status` は JSON を載せた `std_msgs/msg/String`。`command.stamp_ns` は JPB1 フレーム全体を USB に書き込んだ Jetson 時刻、`pico.stamp_ns` は Pico の状態フレームを受信した Jetson 時刻。両フレームの連番は独立している。`command.steering` と `throttle` は実送信した千分率を正規化した値で、制動時のスロットルは負。指令から換算した `servo_us`・`esc_us` は HOST 解除で null になり、基板の報告値は引き続き `pico` に入る。
 
-`speed` は同じ地図・追跡区間・元観測時刻の目標速度と推定速度 [m/s]。CH3 がプロポ側でも表示でき、追跡喪失や期限切れで null になる。`last_stop` は最後に自動走行を停止または開始を抑止した時刻と理由で、プロポへの切替後も同じノードのセッション内で参照できる。
+`speed` は同じ地図・追跡区間・元観測時刻の目標速度と推定速度 [m/s]。操作権スイッチ がプロポ側でも表示でき、追跡喪失や期限切れで null になる。`last_stop` は最後に自動走行を停止または開始を抑止した時刻と理由で、プロポへの切替後も同じノードのセッション内で参照できる。
 
 ```bash
 ./scripts/build.sh --packages-up-to atd_web_bridge

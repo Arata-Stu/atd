@@ -83,7 +83,7 @@ public:
       if (automatic.requested) {return automatic.trip(board, "DualSense の入力が失効しました", wall, steady);}
       return "有効な DualSense 入力とモード設定を待機中";
     }
-    if (!automatic.rc_seen) {return "CH3 を一度プロポ側にしてから HOST に切り替えてください";}
+    if (!automatic.rc_seen) {return "操作権スイッチを一度プロポ側にしてから HOST に切り替えてください";}
     if (manual_press || input_->manual) {
       auto_selected_ = false;
       automatic.standby(board);
@@ -98,7 +98,7 @@ public:
     if (board.braking()) {return "制動の終了を待機中";}
     if (!automatic.fault.empty()) {
       auto_selected_ = false;
-      return automatic.fault + "。CH3 をプロポ側へ戻してください";
+      return automatic.fault + "。操作権スイッチをプロポ側へ戻してください";
     }
     if (auto_press && !manual_press && !auto_selected_) {
       const auto speed = automatic.speeds.latest(wall, steady);

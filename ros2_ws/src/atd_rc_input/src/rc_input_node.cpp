@@ -98,6 +98,8 @@ public:
     events_pub_ = create_publisher<atd_interfaces::msg::OperatorEvent>("rc/events", rclcpp::QoS(10).reliable());
     input_sub_ = create_subscription<atd_interfaces::msg::PicoTelemetry>("vehicle/pico/telemetry", qos,
       [this](atd_interfaces::msg::PicoTelemetry::ConstSharedPtr input) {sample(*input);});
+    settings_sub_ = create_subscription<std_msgs::msg::String>("vehicle/pico/status", qos,
+      [this](std_msgs::msg::String::ConstSharedPtr input) {board_settings(input->data);});
     configure_ = create_service<std_srvs::srv::SetBool>("~/configure",
       [this](const std::shared_ptr<std_srvs::srv::SetBool::Request> request,
       std::shared_ptr<std_srvs::srv::SetBool::Response> response) {
@@ -138,6 +140,26 @@ private:
       return false;
     }
   }
+  void board_settings(const std::string & data)
+  {
+    try {
+      const auto status = YAML::Load(data);
+      if (!status["streaming"].as<bool>()) {
+        authority_channel_ = 0;
+        return;
+      }
+      const int channel = status["authority_channel"] ? status["authority_channel"].as<int>() : 3;
+      if (channel < 3 || channel > static_cast<int>(channel_count)) {
+        authority_channel_ = 0;
+        return;
+      }
+      settings_instance_ = status["instance_id"].as<std::string>();
+      settings_serial_ = status["serial"].as<std::string>();
+      authority_channel_ = channel;
+    } catch (const YAML::Exception &) {
+      authority_channel_ = 0;
+    }
+  }
   void sample(const atd_interfaces::msg::PicoTelemetry & message)
   {
     Sample input;
@@ -150,6 +172,8 @@ private:
     input.flags = message.sbus_flags;
     input.sbus_fresh = message.sbus_fresh;
     input.channels = message.channels;
+    input.authority_channel = message.instance_id == settings_instance_ && message.serial == settings_serial_ ?
+      authority_channel_ : 0;
     input.rc_valid = message.rc_valid;
     const double stamp = message.header.stamp.sec + message.header.stamp.nanosec * 1e-9;
     const double source_age = now().seconds() - stamp;
@@ -184,6 +208,7 @@ private:
     node["ready"] = reason == "ready";
     node["reason"] = reason;
     node["error"] = error_;
+    if (core_.have_sample()) {node["authority_channel"] = core_.sample().authority_channel;}
     node["input_instance_id"] = core_.have_sample() ? core_.sample().instance_id : "";
     node["serial"] = core_.have_sample() ? core_.sample().serial : "";
     node["input_age_s"] = core_.have_sample() ? YAML::Node(core_.age(now)) : YAML::Node();
@@ -201,12 +226,14 @@ private:
     status_pub_->publish(output);
   }
   Core core_;
-  std::string path_, error_;
+  std::string path_, error_, settings_instance_, settings_serial_;
+  int authority_channel_{};
   const std::string instance_id_{std::to_string(std::chrono::system_clock::now().time_since_epoch().count()) +
     "-" + std::to_string(::getpid())};
   double input_stamp_{0};
   rclcpp::Publisher<std_msgs::msg::String>::SharedPtr status_pub_;
   rclcpp::Publisher<atd_interfaces::msg::OperatorEvent>::SharedPtr events_pub_;
+  rclcpp::Subscription<std_msgs::msg::String>::SharedPtr settings_sub_;
   rclcpp::Subscription<atd_interfaces::msg::PicoTelemetry>::SharedPtr input_sub_;
   rclcpp::Service<std_srvs::srv::SetBool>::SharedPtr configure_;
   rclcpp::Service<std_srvs::srv::Trigger>::SharedPtr reload_;

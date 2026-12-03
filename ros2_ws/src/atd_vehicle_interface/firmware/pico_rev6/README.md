@@ -1,18 +1,18 @@
 # Rev6 / Raspberry Pi Pico ファームウェア
 
-2026-11-20、**v0.2.0-led-bench**。対象は **JPBB Rev6のRP2040版Raspberry Pi Pico**。本体の緑色LED（GP25）で接続・制御・異常の6状態を表示します。[LEDの見方](LED_SIGNALS.md)
+**v0.2.0-led-bench** ベース。対象は **JPBB Rev6のRP2040版Raspberry Pi Pico**。本体の緑色LED（GP25）で接続・制御・異常の6状態を表示します。[LEDの見方](LED_SIGNALS.md)
 
-取り込み元は `/Users/at/project/tools/pcb/kart_bridge_board/firmware/releases/pico_rev6_v0.2.0_led_bench_2026-11-20/` の `source/firmware/` です。実行用 C/H はリリースと同一です。共通の JPB1 通信コードはこのディレクトリの `src/`・`include/` に、そのテストは `tests/test_protocol.c` に配置しています。親の `firmware/COLCON_IGNORE` で ROS と Pico のビルドを分けています。
+取り込み元は `/Users/at/project/tools/pcb/kart_bridge_board/firmware/releases/pico_rev6_v0.2.0_led_bench_2026-11-20/` の `source/firmware/` です。ATD 側で操作権チャンネルと手動操舵の中立設定を追加しました。共通の JPB1 通信コードはこのディレクトリの `src/`・`include/` に、そのテストは `tests/test_protocol.c` に配置しています。親の `firmware/COLCON_IGNORE` で ROS と Pico のビルドを分けています。
 
-ATDでホストテスト（UBSan併用）、LEDの点滅と制御状態の遷移、リリース同梱のネットリストとのGPIO 11信号照合を確認しました。RP2040向けに再ビルドしたBINとUF2は配布版とバイト単位で一致しました（UF2のSHA-256 `fc666b3353fd694a43a33b59f481e97beca6820e605fbd81b228a5ac1a5cd050`）。この版の実機書き込み・実点灯・PWM波形・走行は未検証です。
+取り込み時にATDでホストテスト（UBSan併用）、LEDの点滅と制御状態の遷移、リリース同梱のネットリストとのGPIO 11信号照合を確認しました。RP2040向けに再ビルドしたBINとUF2は配布版とバイト単位で一致しました（UF2のSHA-256 `fc666b3353fd694a43a33b59f481e97beca6820e605fbd81b228a5ac1a5cd050`）。この版の実機書き込み・実点灯・PWM波形・走行は未検証です。
 
 ## 今回決めた動作
 
 | 項目 | 仕様 |
 | --- | --- |
-| サーボ／ESC出力 | 両方100 Hz、1000〜2000 µs、中立1500 µs |
+| サーボ／ESC出力 | 両方100 Hz、1000〜2000 µs。手動操舵の中立は設定可能、ESC の中立は1500 µs |
 | 手動 | SBUSのCH1＝操舵、CH2＝ESCをPicoでPWMへ再生成 |
-| 操作権切替 | CH3の2位置スイッチ。低側＝プロポ、高側＝Jetson許可 |
+| 操作権切替 | 既定 CH5 の2位置スイッチ。低側＝プロポ、高側＝Jetson許可 |
 | Jetson停止中 | ESCの公称6 V BECだけでPicoと受信機が動き、手動操作可能 |
 | 受信機なし | 起動後一度もSBUSを検出していない場合、Jetson／DualSense操作を許可 |
 | 受信機喪失 | 一度検出した後は、再起動まで受信機必須。USBだけの操作へ自動移行しない |
@@ -20,9 +20,23 @@ ATDでホストテスト（UBSan併用）、LEDの点滅と制御状態の遷移
 | RPM | 立上り相当エッジの累積数・時刻・周期を取得。PPR未確定なのでRPM値を推定しない |
 | IMU | 未選定。CS High、SPI無効で待機。モデル固有のドライバは今後追加 |
 
-CHとは受信機が送る操作値の番号です。CH3には2位置スイッチを割り当てます。専用のSTOP位置は設けませんが、通信や電圧の異常では自動的に中立またはパルス抑止へ移ります。「Jetson許可」は自動運転そのものではなく、DualSenseを含むJetson側制御に操作権を渡す意味です。
+CHとは受信機が送る操作値の番号です。操作権チャンネル（既定 CH5）には2位置スイッチを割り当てます。専用のSTOP位置は設けませんが、通信や電圧の異常では自動的に中立またはパルス抑止へ移ります。「Jetson許可」は自動運転そのものではなく、DualSenseを含むJetson側制御に操作権を渡す意味です。
 
 **受信機なし運転にもESC/BECは必要です。** USBだけではサーボ・ESC用電源は供給されず、電圧保護回路が出力を抑止します。手動にもPicoの動作が必要で、ハードウェアのPWM直通経路はありません。
+
+## 操作権と手動操舵の設定
+
+リポジトリのルートで実行します。SDK・ツールチェーンの準備は下の「ビルド」を参照してください。
+
+```bash
+JPBB_AUTHORITY_CHANNEL=5 JPBB_SERVO_NEUTRAL_US=1515 \
+  bash ros2_ws/src/atd_vehicle_interface/firmware/pico_rev6/scripts/build.sh
+```
+
+- `JPBB_AUTHORITY_CHANNEL` は送信機のチャンネル番号（3〜16、既定 5）。プロポ側でも2位置スイッチを同じチャンネルに割り当てます。
+- `JPBB_SERVO_NEUTRAL_US` は手動操舵の中立（1000〜2000 µs、既定 1500）。1515 の場合、プロポと DualSense の手動操舵に +15 µs を加え、出力を 1000〜2000 µs に収めます。直進確認に使ったプロポ側の操舵トリムは解除し、CH1 の中立が約1500 µs に戻った状態で使います。
+- HOST の停止・許可時の中立確認は1500 µsです。自動走行では実測校正のサーボ PWM を使用します。
+- 更新後、Web UI の「コントローラ → プロポ」で基板が報告した操作権チャンネルと手動操舵の中立値を確認できます。Jetson 側も更新し、DualSense の共通補正と役割競合の防止を有効にします。CH5 が記録に設定されていた場合は、空いた CH3 などへ移して再読込します。
 
 ## 書き込み
 
@@ -42,12 +56,12 @@ Jetson/Linuxでは2ポートが現れます。`ttyACM0/1`という番号は接�
 | --- | --- |
 | 起動／電圧異常 | サーボ・ESC信号端子はLow、パルスなし |
 | 電圧正常に復帰 | GP9 Highを100 ms確認。以前のHOST指令を破棄 |
-| 手動選択 | CH3相当値1300 µs以下を40 ms確認 |
-| Jetson許可 | CH3相当値1700 µs以上を100 ms確認 |
-| CH3中間値 | 100 ms継続で不明扱い。常用するSTOP位置ではない |
+| 手動選択 | 操作権チャンネルの相当値1300 µs以下を40 ms確認 |
+| Jetson許可 | 操作権チャンネルの相当値1700 µs以上を100 ms確認 |
+| 操作権チャンネルの中間値 | 100 ms継続で不明扱い。常用するSTOP位置ではない |
 | SBUS failsafe flag | 直ちに有効受信を解除、HOSTもdisarm |
 | SBUS frame_lost flag | そのフレームを制御に使わず、前回正常値を最大50 ms保持 |
-| SBUS正常値が50 msを超えて古い | 受信失効、HOSTもdisarm。CH3の確認時間を待たない |
+| SBUS正常値が50 msを超えて古い | 受信失効、HOSTもdisarm。操作権チャンネルの確認時間を待たない |
 | USB断／リセット／suspend | HOSTをdisarm。手動は継続可能 |
 | HOST指令が200 msを超えて古い | 中立、HOSTをdisarm |
 | heartbeatが500 msを超えて古い | 中立、HOSTをdisarm |

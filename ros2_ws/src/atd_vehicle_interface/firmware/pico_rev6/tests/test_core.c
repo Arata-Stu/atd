@@ -121,6 +121,27 @@ static void host_polarity_ranges_flags_and_duplicate_sequence(void) {
   assert(!rev6_core_command(&core, &command, 108U));
 }
 
+static unsigned expected_manual_endpoint(unsigned endpoint) {
+  const int pulse = (int)endpoint + (int)REV6_MANUAL_SERVO_NEUTRAL_US - 1500;
+  return pulse < 1000 ? 1000U : pulse > 2000 ? 2000U : (unsigned)pulse;
+}
+
+static void remapped_switch_and_manual_neutral(void) {
+  rev6_core_t core;
+  rev6_core_init(&core);
+  rev6_sbus_frame_t frame = receiver(REV6_MODE_RC);
+  frame.channels[REV6_SBUS_STEERING_CHANNEL] = REV6_SBUS_RAW_MID;
+  if (REV6_SBUS_MODE_CHANNEL != 2U && REV6_SBUS_STEERING_CHANNEL != 2U &&
+      REV6_SBUS_THROTTLE_CHANNEL != 2U) {
+    frame.channels[2] = REV6_SBUS_MODE_REVERSED ? REV6_SBUS_RAW_MIN : REV6_SBUS_RAW_MAX;
+  }
+  run_receiver(&core, &frame, 0U, 100U, false);
+  assert(out(&core)->active_path == 1U);
+  assert(out(&core)->rx_us[0] == 1500U);
+  assert(out(&core)->servo_us == REV6_MANUAL_SERVO_NEUTRAL_US);
+  assert(out(&core)->esc_us == (REV6_SBUS_THROTTLE_REVERSED ? 1000U : 2000U));
+}
+
 static void rc_regeneration_without_usb_and_mode_confirmation(void) {
   rev6_core_t core;
   rev6_core_init(&core);
@@ -130,7 +151,7 @@ static void rc_regeneration_without_usb_and_mode_confirmation(void) {
   run_receiver(&core, &rc, 40U, 100U, false);
   assert(out(&core)->active_path == 1U && out(&core)->fault_bits == 0U);
   assert(out(&core)->servo_us ==
-         (REV6_SBUS_STEERING_REVERSED ? 2000U : 1000U));
+         expected_manual_endpoint(REV6_SBUS_STEERING_REVERSED ? 2000U : 1000U));
   assert(out(&core)->esc_us ==
          (REV6_SBUS_THROTTLE_REVERSED ? 1000U : 2000U));
   assert(out(&core)->selector == 0U && out(&core)->receiver_latched);
@@ -217,7 +238,7 @@ static void lost_frames_do_not_extend_freshness_and_failsafe_is_immediate(void) 
   rev6_core_tick(&core, 150U, true, false);
   assert(out(&core)->sbus_fresh && out(&core)->active_path == 1U);
   assert(out(&core)->servo_us ==
-         (REV6_SBUS_STEERING_REVERSED ? 2000U : 1000U));
+         expected_manual_endpoint(REV6_SBUS_STEERING_REVERSED ? 2000U : 1000U));
   rev6_core_tick(&core, 151U, true, true);
   assert(!out(&core)->sbus_fresh && out(&core)->active_path == 3U);
   assert(out(&core)->rx_us[0] == 0U);
@@ -305,7 +326,7 @@ static void expired_receiver_stays_invalid_after_a_full_clock_cycle(void) {
   run_receiver(&core, &rc, 110U, 150U, false);
   assert(out(&core)->sbus_fresh && out(&core)->active_path == 1U);
   assert(out(&core)->servo_us ==
-         (REV6_SBUS_STEERING_REVERSED ? 1000U : 2000U));
+         expected_manual_endpoint(REV6_SBUS_STEERING_REVERSED ? 1000U : 2000U));
 }
 
 static void cli_staging_heartbeat_and_invalidation(void) {
@@ -379,6 +400,7 @@ int main(void) {
   boot_power_confirmation_and_exact_neutral_arm();
   host_polarity_ranges_flags_and_duplicate_sequence();
   rc_regeneration_without_usb_and_mode_confirmation();
+  remapped_switch_and_manual_neutral();
   middle_switch_is_unknown_after_100_ms();
   first_faulted_sbus_latches_and_immediately_revokes_usb_only();
   lost_frames_do_not_extend_freshness_and_failsafe_is_immediate();

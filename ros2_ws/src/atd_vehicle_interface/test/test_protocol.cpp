@@ -42,6 +42,13 @@ int main()
   check(!supported_telemetry_info("JPBB Rev6 Pico v0.2.0; CDC1=JPX1;"), "unknown firmware rejected");
   check(!supported_telemetry_info("JPBB Rev6 Pico v0.2.0-led; CDC0=JPX1;"), "missing CDC1 protocol rejected");
   check(!supported_telemetry_info("JPBB Rev6 Pico v0.2.0-led; CDC1=JPX10;"), "other CDC1 protocol rejected");
+  const auto settings = parse_drive_settings("STATUS mode=MANUAL; AUTH_CH=5; SERVO_NEUTRAL_US=1515;\r");
+  check(settings && settings->authority_channel == 5 && settings->servo_neutral_us == 1515, "configured values accepted");
+  const auto legacy = parse_drive_settings("STATUS mode=MANUAL");
+  check(legacy && legacy->authority_channel == 3 && legacy->servo_neutral_us == 1500, "legacy settings");
+  check(!parse_drive_settings("STATUS mode=MANUAL; AUTH_CH=5;"), "incomplete settings rejected");
+  check(!parse_drive_settings("STATUS mode=MANUAL; AUTH_CH=2; SERVO_NEUTRAL_US=1515;"), "reserved channel rejected");
+  check(!parse_drive_settings("STATUS mode=MANUAL; AUTH_CH=5; SERVO_NEUTRAL_US=2001;"), "out-of-range center rejected");
   check(!polling_gap_expired(10.0, 10.01), "regular 10ms polling gap allowed");
   const double rc_deadline = 10.0 + kRcFreshnessSeconds;
   check(!polling_gap_expired(10.0, rc_deadline), "exact 50ms polling gap allowed");

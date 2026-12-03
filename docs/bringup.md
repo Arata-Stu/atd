@@ -39,20 +39,22 @@ Hobbywing RPM と D455 ジャイロの独立 EKF は、Web UI「車両設定」�
 
 ## DualSense で手動走行する
 
-1. Jetson に Rev6 Pico を USB 接続し、Jetson ホストで `./scripts/bluetooth.sh` を実行して DualSense に接続する。初回は駆動輪を浮かせ、プロポの CH3 をプロポ側、スロットルを中立にする。[DualSense のペアリング手順](setup/jetson.md#dualsense)
+操作権スイッチの既定は新しい firmware で CH5、従来版で CH3。Pico への書き込みで設定を反映し、コントローラ画面のプロポ欄で確認する。操舵トリムを Pico にまとめる場合も同じビルド設定を使う。[操作権と手動操舵の設定](../ros2_ws/src/atd_vehicle_interface/firmware/pico_rev6/README.md#操作権と手動操舵の設定)
+
+1. Jetson に Rev6 Pico を USB 接続し、Jetson ホストで `./scripts/bluetooth.sh` を実行して DualSense に接続する。初回は駆動輪を浮かせ、プロポの操作権スイッチ をプロポ側、スロットルを中立にする。[DualSense のペアリング手順](setup/jetson.md#dualsense)
 2. Jetson ホストで上記の build 後、`./scripts/bringup.sh joy-drive` を実行する。初回の軸設定には Notebook の「コントローラ」で物理配置と「操作の役割」を保存し、全入力を離して「操作要求を再開」を使う。たとえば操舵は左スティック、スロットルは R2 から L2 を引く割り当てにできる。
-3. CH3 を Jetson 側に切り替え、Joy の操舵とスロットルを一度中立にする。運転許可ボタンを割り当てた場合は、中立のままボタンを押し、運転中は保持する。Jetson の端末で HOST の有効化を確認してから小さく操作し、左右と前進側の向きを確かめる。
-4. CH3 をプロポ側に戻すと、Pico が受信機の CH1・CH2 でサーボと ESC を直接駆動する。再び Jetson を選択したときや USB・Joy の再接続後は、新しい中立入力から再開する。制動から後退への中立操作は運転者が行う。
+3. 操作権スイッチ を Jetson 側に切り替え、Joy の操舵とスロットルを一度中立にする。運転許可ボタンを割り当てた場合は、中立のままボタンを押し、運転中は保持する。Jetson の端末で HOST の有効化を確認してから小さく操作し、左右と前進側の向きを確かめる。
+4. 操作権スイッチ をプロポ側に戻すと、Pico が受信機の CH1・CH2 でサーボと ESC を直接駆動する。再び Jetson を選択したときや USB・Joy の再接続後は、新しい中立入力から再開する。制動から後退への中立操作は運転者が行う。
 
 D455 も使う日は `./scripts/bringup.sh manual`、保存地図・速度比較を併用する日は `./scripts/bringup.sh localization joy_drive:=true`。D455 を使ってプロポ走行だけを観察する場合は `./scripts/bringup.sh manual joy_drive:=false`。制御用は CDC0（if00）、テレメトリ用は CDC1（if02）。複数の Pico を接続している場合は `pico_serial` で1台に絞る。ESC 手順試験へ移るときは走行の bringup を先に終了する。[基板の操作条件](../ros2_ws/src/atd_vehicle_interface/README.md#dualsense-手動走行)
 
-Notebook の Docker 内で `atd-web` を起動し、[コントローラ](http://127.0.0.1:8766/#input) を開く。CH3 を切り替えると、スイッチの位置と現在の運転元を確認できる。Jetson 側に切り替えて Joy が中立になるのを待っている間は、運転元が待機になる。DualSense の操舵・スロットルは −1〜+1、Pico が報告したサーボ・ESC のパルス幅は µs で表示する。プロポ側で Joy を動かしても、運転元はプロポのままになる。走行後は同じ画面の「記録した走行」でこれらの信号を振り返れる。[記録と時系列表示の手順](recording.md#手動走行を-notebook-で振り返る)
+Notebook の Docker 内で `atd-web` を起動し、[コントローラ](http://127.0.0.1:8766/#input) を開く。操作権スイッチ を切り替えると、スイッチの位置と現在の運転元を確認できる。Jetson 側に切り替えて Joy が中立になるのを待っている間は、運転元が待機になる。DualSense の操舵・スロットルは −1〜+1、Pico が報告したサーボ・ESC のパルス幅は µs で表示する。プロポ側で Joy を動かしても、運転元はプロポのままになる。走行後は同じ画面の「記録した走行」でこれらの信号を振り返れる。[記録と時系列表示の手順](recording.md#手動走行を-notebook-で振り返る)
 
 ### 受信機なしで DualSense を使う
 
 駆動輪を浮かせ、使用中の bringup を停止する。ESC/BEC と Pico の USB 給電を切ってから、Pico につながる受信機の S.BUS 信号線を外し、Pico を電源投入し直す。ESC の PWM 配線は維持し、試験時は ESC/BEC を給電する。Pico は一度でも S.BUS を検出した起動中は受信機なしの許可に戻らない。
 
-`./scripts/bringup.sh joy-drive receiverless:=true` で起動する。「手動運転介入」にボタン（例 △）を設定して再開し、操舵・スロットルを中立にしてからボタンを押す。保持中だけ手動指令を送り、解放・Bluetooth 途絶では HOST 出力を解除する。通常の `joy-drive` は CH3 の HOST 選択を使う。[Rev6 の受信機なしモード](../ros2_ws/src/atd_vehicle_interface/firmware/pico_rev6/README.md)
+`./scripts/bringup.sh joy-drive receiverless:=true` で起動する。「手動運転介入」にボタン（例 △）を設定して再開し、操舵・スロットルを中立にしてからボタンを押す。保持中だけ手動指令を送り、解放・Bluetooth 途絶では HOST 出力を解除する。通常の `joy-drive` は 操作権スイッチ の HOST 選択を使う。[Rev6 の受信機なしモード](../ros2_ws/src/atd_vehicle_interface/firmware/pico_rev6/README.md)
 
 ## D455 の TUI
 
@@ -160,7 +162,7 @@ Notebook の別 bag 検証では同じ設定を画面で変更して、同じ時
 
 1. 手動走行の校正結果から採用した前進 FF 表を Jetson の `/data/results/runs/vehicle/throttle_feedforward.json` に配置する。速度上限と走りたい目標速度が校正範囲に入る表を使う。[速度 FF 表の準備](vehicle_calibration.md)
 2. 操舵角とサーボ PWM、前進側のプロポ CH2 raw と ESC PWM、低速前進から一続きで止まれたブレーキ量と保持時間を測り、Jetson の `/data/results/runs/vehicle/auto_drive.yaml` に記入する。[校正ファイルの作り方](vehicle_calibration.md#7-低速自動走行用の出力を校正する)
-3. Jetson ホストで既存の手動走行・ESC 試験を終了し、プロポの CH3 を手動側にして起動する。
+3. Jetson ホストで既存の手動走行・ESC 試験を終了し、プロポの操作権スイッチ を手動側にして起動する。
 
    ```bash
    ./scripts/build.sh --packages-up-to atd_bringup
@@ -169,14 +171,14 @@ Notebook の別 bag 検証では同じ設定を画面で変更して、同じ時
 
    対話画面で「地図走行 → プロポ」、地図、走行ラインを選ぶ。引数での指定例は `./scripts/bringup.sh autonomous joy_modes:=false map_id:=course_a line:=centerline max_speed_mps:=0.4`。既定は 0.5 m/s、設定できる上限は 1.0 m/s。速度目標を FF＋PID の計算前に制限し、前進スロットルもこの速度に対応する校正範囲に制限する。
 
-4. 追跡が成立して停車を確認したら CH3 を Jetson 側に切り替える。切替後の同じ観測時刻・地図・追跡区間に対する自己位置、Pure Pursuit、FF＋PID の結果と、基板の中立出力がそろうと発進する。CH3 を手動側へ戻すと Pico 自身が受信機の CH1・CH2 に切り替える。Rev6 の手動側のスイッチ確定時間は 40 ms で、Jetson との往復を必要としない。
-5. 追跡喪失・観測の期限切れ・過速度では前進指令を取り消す。直前に正の速度と Pico の前進出力を確認済みなら、計測したブレーキを一続きで送り、中立にして HOST 出力を解除する。前進を確認できない場合は直接中立にする。USB 断では Pico の通信監視が HOST 出力を解除する。追跡が戻った後は、停車して CH3 を手動側から Jetson 側へ入れ直す。
+4. 追跡が成立して停車を確認したら 操作権スイッチ を Jetson 側に切り替える。切替後の同じ観測時刻・地図・追跡区間に対する自己位置、Pure Pursuit、FF＋PID の結果と、基板の中立出力がそろうと発進する。操作権スイッチ を手動側へ戻すと Pico 自身が受信機の CH1・CH2 に切り替える。Rev6 の手動側のスイッチ確定時間は 40 ms で、Jetson との往復を必要としない。
+5. 追跡喪失・観測の期限切れ・過速度では前進指令を取り消す。直前に正の速度と Pico の前進出力を確認済みなら、計測したブレーキを一続きで送り、中立にして HOST 出力を解除する。前進を確認できない場合は直接中立にする。USB 断では Pico の通信監視が HOST 出力を解除する。追跡が戻った後は、停車して 操作権スイッチ を手動側から Jetson 側へ入れ直す。
 
 ### DualSense で手動介入・自動運転を切り替える
 
 Notebook の「運転・記録操作の割り当て」で「手動運転介入」に △、「自動運転許可」に □ を割り当てる。スロットルは「R2 で前進・L2 で後退を割り当て」を押す。操舵も指定し、役割を保存・再読込して、全入力を離して操作要求を再開する。
 
-`./scripts/bringup.sh autonomous` の対話画面で「地図走行 → DualSense」を選ぶ。`joy_modes:=true` の明示指定でも同じ設定になる。地図・ラインや速度上限も引数で指定できる。プロポから CH3 を Jetson 側へ切り替えると待機し、停止付近（推定速度の絶対値が 0.05 m/s 以下）かつ操舵・スロットル中立で □ を新たに押すと、自動運転の許可条件を検査する。△ を押すと自動指令を解除し、Pico の HOST 待機と中立を確認してから、△を保持する間だけ DualSense で手動走行できる。△ を離すと HOST 出力を解除して待機し、停止付近で □ を押し直すまで自動には戻らない。CH3 をプロポ側へ戻すと Pico がプロポ操作へ切り替える。DualSense の途絶で自動停止に入った場合は CH3 をプロポ側から入れ直し、改めて □ を押す。
+`./scripts/bringup.sh autonomous` の対話画面で「地図走行 → DualSense」を選ぶ。`joy_modes:=true` の明示指定でも同じ設定になる。地図・ラインや速度上限も引数で指定できる。プロポから 操作権スイッチ を Jetson 側へ切り替えると待機し、停止付近（推定速度の絶対値が 0.05 m/s 以下）かつ操舵・スロットル中立で □ を新たに押すと、自動運転の許可条件を検査する。△ を押すと自動指令を解除し、Pico の HOST 待機と中立を確認してから、△を保持する間だけ DualSense で手動走行できる。△ を離すと HOST 出力を解除して待機し、停止付近で □ を押し直すまで自動には戻らない。操作権スイッチ をプロポ側へ戻すと Pico がプロポ操作へ切り替える。DualSense の途絶で自動停止に入った場合は 操作権スイッチ をプロポ側から入れ直し、改めて □ を押す。
 
 非対話起動の既定はプロポ（`joy_modes:=false`）。どちらの設定でも CDC0 の出力担当は `atd_auto_drive` の1ノード。
 
@@ -184,13 +186,13 @@ Notebook の「運転・記録操作の割り当て」で「手動運転介入�
 
 切替時、Jetson は新設定と同じ画像時刻に対応する自己位置・操舵・速度指令を待つ。走行中に指令がそろうまでの出力は中立とし、直前の有効な指令の期限を過ぎた場合は停止手順に入る。UI に表示される設定の読戻しと、planner が採用したラインは個別に確認できる。変更は今回の起動に適用される。
 
-初回は駆動輪を浮かせて操舵方向・CH3 の復帰を確認する。接地後の低速試験では、追跡喪失時の実停止距離と後退に入らないことを確認する。Jetson Docker 内の `ros2 topic echo /vehicle/auto_drive/status` で許可状態、理由、制動中かどうか、基板報告の PWM を確認できる。記録時は同じ状態と `/localization/status`、`/planning/status`、`/control/status`、`/control/speed_status` が bag に入る。追跡喪失中の実停止を PWM だけから判定することはできない。
+初回は駆動輪を浮かせて操舵方向・操作権スイッチ の復帰を確認する。接地後の低速試験では、追跡喪失時の実停止距離と後退に入らないことを確認する。Jetson Docker 内の `ros2 topic echo /vehicle/auto_drive/status` で許可状態、理由、制動中かどうか、基板報告の PWM を確認できる。記録時は同じ状態と `/localization/status`、`/planning/status`、`/control/status`、`/control/speed_status` が bag に入る。追跡喪失中の実停止を PWM だけから判定することはできない。
 
-Notebook の Docker 内で `atd-web` を起動し、「ライブ」を開くと、CH3 と操作元、停止理由、目標・推定速度、USB で送った指令と Pico の報告 PWM を同じ時間軸で確認できる。[Notebook での見方](../apps/web/README.md#自動走行の指令と基板出力を比較する)
+Notebook の Docker 内で `atd-web` を起動し、「ライブ」を開くと、操作権スイッチ と操作元、停止理由、目標・推定速度、USB で送った指令と Pico の報告 PWM を同じ時間軸で確認できる。[Notebook での見方](../apps/web/README.md#自動走行の指令と基板出力を比較する)
 
 ## タミヤ ESC の手順試験
 
-1. Jetson で Rev6 Pico・プロポ受信機・ESC を準備し、最初は駆動輪を浮かせる。プロポのスロットルを中立、CH3 を HOST 側にする。Jetson ホストで `./scripts/build.sh --packages-up-to atd_bringup` を実行し、対話端末で `./scripts/bringup.sh esc-trial` を起動する。制御用 USB CDC0 が複数見つかった場合は、使う機体の `port:=/dev/serial/by-id/…-if00` を指定する。
+1. Jetson で Rev6 Pico・プロポ受信機・ESC を準備し、最初は駆動輪を浮かせる。プロポのスロットルを中立、操作権スイッチ を HOST 側にする。Jetson ホストで `./scripts/build.sh --packages-up-to atd_bringup` を実行し、対話端末で `./scripts/bringup.sh esc-trial` を起動する。制御用 USB CDC0 が複数見つかった場合は、使う機体の `port:=/dev/serial/by-id/…-if00` を指定する。
 2. Notebook Docker で `atd-web` を起動し、Studio の「データ転送」で Jetson の SSH 接続先を設定する。「ESC 試験」で動作、出力の大きさ、保持時間を並べて予約する。ステアリングは試験中、中立に固定する。
 3. Jetson 端末に表示された手順・対象ポートを確認し、試験 ID を入力する。初期例では前進 → 制動 → 停止確認 → 中立 → 後退 → 中立の順に出力する。「停止確認」では直前の負指令を保持する。車輪の停止を目視して端末に `STOP` を入力する。設定時間内に確認できなければ試験を中止する。後退中に「前進」を置くと直接正の指令に切り替わる。
 4. 試験中は UI でステップ、符号付き指令、基板報告の ESC パルス幅 [µs]、推定 ESC 状態を確認する。UI の中止は Jetson への要求。Jetson 端末の Ctrl-C でも試験を中止できる。プロポに切り替えると Pico が手動操作を引き継ぐ。試験終了時は HOST 出力を解除する。試験ごとの手順・結果は Jetson の `/data/results/runs/esc_trials/<id>.json`、時系列は同名の `.jsonl` に残る。

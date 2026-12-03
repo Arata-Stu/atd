@@ -161,6 +161,20 @@ class PropoRouteTests(unittest.TestCase):
         result = self.dispatch('/propo/profile')
         return self.dispatch('/propo/profile', 'PUT', {'profile': self.profile, 'revision': result['revision']})
 
+    def test_authority_reserves_ch5_and_releases_ch3(self):
+        self.status()
+        self.node.cache.put('pico_status', dict(board_sample(), authority_channel=5))
+        result = self.dispatch('/propo/profile')
+        self.assertEqual(result['fixed_roles']['authority'], 5)
+        self.assertIn(3, result['channels'])
+        self.assertNotIn(5, result['channels'])
+        self.profile['roles']['recording']['channel'] = 5
+        with self.assertRaisesRegex(ValueError, 'CH5'):
+            self.dispatch('/propo/profile', 'PUT', {'profile': self.profile, 'revision': result['revision']})
+        self.profile['roles']['recording']['channel'] = 3
+        result = self.dispatch('/propo/profile', 'PUT', {'profile': self.profile, 'revision': result['revision']})
+        self.assertEqual(result['profile']['roles']['recording']['channel'], 3)
+
     def test_profile_read_without_nodes_does_not_claim_saved_or_applied(self):
         result = self.dispatch('/propo/profile')
         self.assertFalse(result['saved'])

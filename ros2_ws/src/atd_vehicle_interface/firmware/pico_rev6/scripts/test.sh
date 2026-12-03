@@ -43,6 +43,7 @@ done
 "$compiler" "${common_flags[@]}" -I"$source_dir/include" \
   -DREV6_SBUS_STEERING_CHANNEL=4 -DREV6_SBUS_THROTTLE_CHANNEL=7 -DREV6_SBUS_MODE_CHANNEL=9 \
   -DREV6_SBUS_STEERING_REVERSED=1 -DREV6_SBUS_THROTTLE_REVERSED=1 -DREV6_SBUS_MODE_REVERSED=1 \
+  -DREV6_MANUAL_SERVO_NEUTRAL_US=1515 \
   "$source_dir/tests/test_core.c" "$source_dir/src/rev6_core.c" -o "$out/test_core_remapped"
 "$out/test_core_remapped"
 # Portable JPB1 parser tests use the local Pico board adapter, without STM32 HAL.

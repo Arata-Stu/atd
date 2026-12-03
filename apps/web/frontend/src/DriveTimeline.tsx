@@ -63,7 +63,7 @@ export function DriveTimeline({data, cursor, seek}: {data: DriveWindow; cursor: 
   const ch3 = b ? ch3Labels[ch3State(b)] : '欠測';
   let ch3Value = '';
   if (b?.rx_mode_us != null) ch3Value = b.rx_mode_us + ' µs';
-  else if (b?.ch3_raw != null) ch3Value = b.ch3_raw + ' S.BUS raw';
+  else if (b?.ch3_raw != null) ch3Value = b.ch3_raw + ' S.BUS CH3 raw';
   const source = b ? sourceLabels[b.control_source] : '欠測';
   const servo = b ? servoPwm(b) : null, esc = b ? escPwm(b) : null;
   const right = end_s - start_s;
@@ -79,7 +79,7 @@ export function DriveTimeline({data, cursor, seek}: {data: DriveWindow; cursor: 
   return <>
     {data.speed_issue && <p className="drive-note" role="status">{data.speed_issue}</p>}
     {right > 0 && <div className="drive-tracks" role="group" aria-label="手動走行の時系列">
-      <span>CH3 の位置</span><div className="drive-band" onClick={seekPlot}><StateBand rows={shapes.ch3} labels={ch3Labels} bounds={data}/>{marker}</div>
+      <span>操作権スイッチの位置</span><div className="drive-band" onClick={seekPlot}><StateBand rows={shapes.ch3} labels={ch3Labels} bounds={data}/>{marker}</div>
       <span>操作元</span><div className="drive-band" onClick={seekPlot}><StateBand rows={shapes.route} labels={sourceLabels} bounds={data}/>{marker}</div>
       <div className="drive-state-key">{legend.map(state => <span key={state}><i style={{background:colors[state]}}/>{names[state]}</span>)}<span><i className="drive-gap"/>欠測</span></div>
       <Trace title="DualSense 入力" unit="正規化 −1〜+1" labels={['操舵','スロットル']} scale={[1,0,-1]}
@@ -99,7 +99,7 @@ export function DriveTimeline({data, cursor, seek}: {data: DriveWindow; cursor: 
     </div>}
     <div className="drive-inspector" aria-label="選択時刻の値">
       <h4>選択時刻 <strong>{cursor.toFixed(3)} s</strong></h4>
-      <dl><div><dt>CH3 の位置</dt><dd>{ch3} <small>{ch3Value}</small></dd></div><div><dt>操作元</dt><dd>{source}</dd></div></dl>
+      <dl><div><dt>操作権スイッチの位置</dt><dd>{ch3} <small>{ch3Value}</small></dd></div><div><dt>操作元</dt><dd>{source}</dd></div></dl>
       <table className="manual-drive-signals"><thead><tr><th scope="col">操作</th><th scope="col">DualSense <small>−1〜+1</small></th><th scope="col">プロポ <small>S.BUS raw</small></th><th scope="col">Pico 報告 PWM <small>µs</small></th></tr></thead>
         <tbody><tr><th scope="row">操舵</th><td>{signed(j?.steering)}</td><td>—</td><td><span>サーボ</span> {servo == null ? '—' : servo + ' µs'}</td></tr>
           <tr><th scope="row">スロットル</th><td>{signed(j?.throttle)}</td><td><span>CH2</span> {ch2?.throttle_raw ?? '—'}</td><td><span>ESC</span> {esc == null ? '—' : esc + ' µs'}</td></tr></tbody></table>

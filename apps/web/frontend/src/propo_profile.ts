@@ -1,6 +1,7 @@
 /** Pico の監視と Jetson 側の役割設定。Pico の走行用 CH は変更しない。 */
 export const PROPO_ROLES = ['recording', 'auxiliary_1', 'auxiliary_2'] as const;
-export const PROPO_CHANNELS = Array.from({ length: 13 }, (_, index) => index + 4);
+export const PROPO_CHANNELS = Array.from({ length: 14 }, (_, index) => index + 3);
+const LEGACY_ROLE_CHANNELS = PROPO_CHANNELS.filter(channel => channel !== 3);
 export const PROPO_DISPLAY_COUNTS = [6, 10, 16] as const;
 export type PropoDisplayCount = typeof PROPO_DISPLAY_COUNTS[number];
 export type PropoRole = typeof PROPO_ROLES[number];
@@ -10,7 +11,7 @@ export interface PropoProfile { version: number; debounce_ms: number; roles: Rec
 export interface PropoIdentity { instance_id?: string; hostname?: string }
 interface Freshness { age_s?: number; stale?: boolean }
 export interface PicoTelemetry extends Freshness {
-  channels: number[]; instance_id?: string; serial?: string; stamp?: number;
+  channels: number[]; authority_channel?: number; servo_neutral_us?: number; instance_id?: string; serial?: string; stamp?: number;
   rc_valid?: boolean; sbus_flags?: number; sbus_fresh?: boolean; sbus_age_ms?: number;
   vbec_mv?: number; power_ready?: boolean; active_path?: number; fault_bits?: number;
   sbus_frames?: number; sbus_lost_frames?: number; sbus_failsafe_frames?: number;
@@ -20,7 +21,7 @@ export interface PicoTelemetry extends Freshness {
 export interface PropoState {
   connected: boolean; identity?: PropoIdentity; message?: string; ready?: boolean; input_current?: boolean;
   board: (Freshness & { connected: boolean; streaming: boolean; serial?: string; path?: string;
-    instance_id?: string; reason?: string; telemetry_timeout_s?: number; telemetry: PicoTelemetry | null }) | null;
+    instance_id?: string; reason?: string; telemetry_timeout_s?: number; authority_channel?: number; servo_neutral_us?: number; telemetry: PicoTelemetry | null }) | null;
   input: (Freshness & { configuring: boolean; profile_valid: boolean; profile_path: string;
     profile?: PropoProfile; ready: boolean; reason: string; input_instance_id?: string; serial?: string; input_age_s?: number;
     roles?: Partial<Record<PropoRole, { channel: number; raw: number | null; position: PropoPosition | 'unknown' }>> }) | null;
@@ -41,7 +42,7 @@ export function samePropoProfile(a: PropoProfile | null | undefined, b: PropoPro
       && a.roles[role].inverted === b.roles[role].inverted);
 }
 
-export function propoProfileIssue(profile: PropoProfile, channels: readonly number[] = PROPO_CHANNELS): string {
+export function propoProfileIssue(profile: PropoProfile, channels: readonly number[] = LEGACY_ROLE_CHANNELS): string {
   if (!profile || profile.version !== 1 || !profile.roles
       || Object.keys(profile).length !== 3 || Object.keys(profile.roles).length !== PROPO_ROLES.length) return '役割設定の形式を確認してください。';
   if (!Number.isInteger(profile.debounce_ms) || profile.debounce_ms < 0 || profile.debounce_ms > 1000) return '位置の確認時間は 0 ～ 1000 ms の整数にしてください。';
@@ -49,7 +50,7 @@ export function propoProfileIssue(profile: PropoProfile, channels: readonly numb
   for (const role of PROPO_ROLES) {
     const binding = profile.roles[role];
     if (!binding || Object.keys(binding).length !== 4) return '役割設定の形式を確認してください。';
-    if (!Number.isInteger(binding.channel) || ![0, ...PROPO_CHANNELS].includes(binding.channel)) return '役割には CH4 ～ CH16、または未割当を選択してください。';
+    if (!Number.isInteger(binding.channel) || ![0, ...PROPO_CHANNELS].includes(binding.channel)) return '役割には CH3 ～ CH16、または未割当を選択してください。';
     if (binding.channel && !channels.includes(binding.channel)) return '接続先で利用できる役割チャンネルから選択してください。';
     if (!Number.isInteger(binding.low_threshold) || !Number.isInteger(binding.high_threshold)
         || binding.low_threshold < 0 || binding.high_threshold > 2047
@@ -74,7 +75,7 @@ export function propoDisplayCount(value: unknown): PropoDisplayCount {
 /** 表示の希望値を保持しつつ、保存前・保存済み・適用中の割当を隠さない。 */
 export function propoVisibleChannelCount(preferred: PropoDisplayCount, ...profiles: (PropoProfile | null | undefined)[]): PropoDisplayCount {
   const assigned = profiles.flatMap(profile => PROPO_ROLES.map(role => profile?.roles?.[role]?.channel ?? 0))
-    .filter(channel => Number.isInteger(channel) && channel >= 4 && channel <= 16);
+    .filter(channel => Number.isInteger(channel) && channel >= 3 && channel <= 16);
   const needed = Math.max(preferred, ...assigned);
   return PROPO_DISPLAY_COUNTS.find(count => count >= needed) ?? 16;
 }
@@ -176,6 +177,7 @@ const PROPO_REASONS: Record<string, string> = {
   profile_missing_or_invalid: '役割設定を保存し、再読込してください。',
   usb_unavailable: 'Pico の新しい入力を待っています。USB 接続と入力の起動を確認してください。',
   rc_signal_invalid: 'プロポの入力が無効です。送信機と受信機の状態を確認してください。',
+  authority_channel_conflict: '操作権チャンネルと役割が重複しています。役割を変更して再読込してください。',
   rc_stale: 'プロポからの入力が途絶えています。',
   baseline_pending: '現在のスイッチ位置を確認しています。再接続だけでは記録を開始しません。',
   ready: 'プロポ入力を監視し、割り当てた操作要求を生成しています。',

@@ -49,7 +49,7 @@ export function ManualDrivePanel({connected, observation, requestedAt, receivedA
   return <section className="content-card manual-drive-panel" aria-label="手動走行モニター">
     <div className="manual-drive-heading"><h3>手動走行モニター</h3><small>{observationStatus}</small></div>
     <div className="manual-drive-sources">
-      <div><span>{last ? '前回のプロポ CH3' : 'プロポ CH3 の選択'}</span><strong>{shown.ch3}</strong>
+      <div><span>{last ? '前回の操作権スイッチ' : '操作権スイッチの選択'}</span><strong>{shown.ch3}</strong>
         <small>{shown.ch3Pulse !== null ? `${shown.ch3Pulse} µs` : shown.ch3Raw !== null ? `${shown.ch3Raw} S.BUS raw` : '—'}</small>
       </div>
       <div><span>{last ? '前回の操作元' : '現在の操作元'}</span><strong>{shown.route}</strong>

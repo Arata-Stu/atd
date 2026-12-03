@@ -61,6 +61,7 @@ private:
     discarded_total_ += lines_.discarded();
     lines_ = Lines{};
     info_seen_ = false;
+    settings_.reset();
     stream_confirmed_ = false;
     reason_ = reason;
   }
@@ -120,7 +121,9 @@ private:
   void receive(std::string_view line)
   {
     if (supported_telemetry_info(line)) {
-      info_seen_ = true;
+      settings_ = parse_drive_settings(line);
+      info_seen_ = settings_.has_value();
+      if (!info_seen_) {throw std::runtime_error("invalid Pico drive settings");}
       return;
     }
     if (line.starts_with("OK STREAM 50Hz") && info_seen_) {
@@ -181,6 +184,10 @@ private:
     state["path"] = device_.path;
     state["instance_id"] = session();
     state["telemetry_timeout_s"] = timeout_;
+    if (settings_) {
+      state["authority_channel"] = settings_->authority_channel;
+      state["servo_neutral_us"] = settings_->servo_neutral_us;
+    }
     state["reason"] = serial_.connected() && progress_.have() && !progress_.rc_valid(now, timeout_) ? "rc_unavailable" : reason_;
     state["error"] = last_error_;
     state["malformed_frames"] = malformed_;
@@ -200,6 +207,8 @@ private:
       else {value["rc_age_s"] = YAML::Node(YAML::NodeType::Null);}
       value["instance_id"] = session();
       value["serial"] = device_.serial;
+      value["authority_channel"] = settings_->authority_channel;
+      value["servo_neutral_us"] = settings_->servo_neutral_us;
       value["sequence"] = sample.sequence;
       value["board_us"] = sample.board_us;
       value["sbus_age_ms"] = sample.sbus_age_ms;
@@ -234,6 +243,7 @@ private:
   uint64_t epoch_{}, malformed_{}, rejected_{}, discarded_total_{}, board_resets_{};
   double timeout_{0.3}, connected_at_{}, last_poll_{};
   bool info_seen_{}, stream_confirmed_{};
+  std::optional<DriveSettings> settings_;
   Device device_;
   Serial serial_;
   Lines lines_;

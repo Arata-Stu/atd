@@ -12,19 +12,22 @@ const status = () => ({ connected: true, identity: { instance_id: 'bridge-a' }, 
 
 test('Propo roles default to unassigned and cannot overwrite fixed driving channels', () => {
   assert.equal(propoProfileIssue(profile()), '');
-  for (const channel of [1, 2, 3, 17, -1, 4.5, NaN]) {
+  for (const channel of [1, 2, 17, -1, 4.5, NaN]) {
     const value = profile(); value.roles.recording.channel = channel;
-    assert.match(propoProfileIssue(value), /CH4 ～ CH16/);
+    assert.match(propoProfileIssue(value), /CH3 ～ CH16/);
   }
 });
-test('RC roles can use CH4 through CH16 while options follow server channel metadata', () => {
-  assert.deepEqual(PROPO_CHANNELS, Array.from({ length: 13 }, (_, index) => index + 4));
-  for (const channel of PROPO_CHANNELS) {
+test('RC roles follow the detected authority channel', () => {
+  assert.deepEqual(PROPO_CHANNELS, Array.from({ length: 14 }, (_, index) => index + 3));
+  const ch5Authority = PROPO_CHANNELS.filter(ch => ch !== 5);
+  for (const channel of ch5Authority) {
     const value = profile(); value.roles.recording.channel = channel;
-    assert.equal(propoProfileIssue(value), '');
+    assert.equal(propoProfileIssue(value, ch5Authority), '');
   }
   const available = propoAvailableChannels([3, 10, 4, 16, 10, 17, '5', NaN]);
-  assert.deepEqual(available, [4, 10, 16]);
+  assert.deepEqual(available, [3, 4, 10, 16]);
+  const conflict = profile(); conflict.roles.recording.channel = 5;
+  assert.match(propoProfileIssue(conflict, ch5Authority), /接続先で利用できる/);
   for (const malformed of [null, undefined, '4,5,6', { channel: 4 }]) assert.deepEqual(propoAvailableChannels(malformed), []);
   const value = profile(); value.roles.recording.channel = 10;
   assert.equal(propoProfileIssue(value, available), '');

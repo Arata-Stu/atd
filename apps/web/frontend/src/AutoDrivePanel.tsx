@@ -110,7 +110,7 @@ export function AutoDrivePanel({data, enabled, connected, requestStartedAt, capt
     <div className="auto-body">
       {(history || state) && <div className="auto-details">
       <dl className="auto-authority">
-        <div><dt>プロポ CH3</dt><dd>{board ? (live.board ? '' : '前回 ') + switchPositions[board.ch3] : '未確認'} <small>{board?.rx_mode_us != null && board.rx_mode_us + ' µs'}</small></dd></div>
+        <div><dt>プロポの操作権</dt><dd>{board ? (live.board ? '' : '前回 ') + switchPositions[board.ch3] : '未確認'} <small>{board?.rx_mode_us != null && board.rx_mode_us + ' µs'}</small></dd></div>
         <div><dt>現在の操作元</dt><dd>{board && !live.board && '前回 '}{controlSources[live.board ? live.source : source]}</dd></div>
         <div><dt>自動走行ノード</dt><dd>{state ? (live.state ? '' : '前回 ') + autoStates[state.state] : '未確認'}</dd></div>
       </dl>

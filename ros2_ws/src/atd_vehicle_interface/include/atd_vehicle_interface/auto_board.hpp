@@ -49,7 +49,7 @@ public:
       disarm();
       throw std::invalid_argument("自動走行では制動中の再加速と後退指令を受理できません");
     }
-    if (!ManualBoard::drive(steering, throttle)) {return false;}
+    if (!drive_normalized(steering, throttle, false)) {return false;}
     if (quantize(throttle) < 2) {
       first_forward_.reset();
     } else if (!first_forward_) {

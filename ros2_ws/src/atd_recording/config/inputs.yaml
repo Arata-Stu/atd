@@ -16,6 +16,7 @@
       - /teleop/status
       - /vehicle/joy_drive/status
       - /localization/status
+      - /localization/rpm_imu/odom
       - /planning/status
       - /control/status
       - /control/speed_status

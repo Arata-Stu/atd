@@ -150,6 +150,41 @@ class ImuProfile(NamedTuple):
     frequency: float
 
 
+def recorded_ekf(path):
+    """Read only recorded rear-axle EKF poses, using their source timestamps."""
+    from atd_localization.rpm_comparison import EKF, planar, pose
+    from atd_mapping.frames import stamp_ns
+
+    metadata = load_metadata(path)
+    if not any(entry['topic_metadata']['name'] == EKF and
+               entry['topic_metadata']['type'] == 'nav_msgs/msg/Odometry' and entry['message_count'] > 0
+               for entry in metadata['topics_with_message_count']):
+        return []
+
+    import rosbag2_py
+    from nav_msgs.msg import Odometry
+    from rclpy.serialization import deserialize_message
+
+    reader = rosbag2_py.SequentialReader()
+    reader.open(rosbag2_py.StorageOptions(uri=str(path), storage_id=metadata['storage_identifier']),
+                rosbag2_py.ConverterOptions('', ''))
+    reader.set_filter(rosbag2_py.StorageFilter(topics=[EKF]))
+    samples = []
+    while reader.has_next():
+        message = deserialize_message(reader.read_next()[1], Odometry)
+        frame = message.header.frame_id
+        if (not frame or message.child_frame_id != 'base_link'
+                or not 0 <= message.header.stamp.nanosec < 1_000_000_000):
+            continue
+        try:
+            stamp = stamp_ns(message.header.stamp)
+            point = planar(pose(message.pose.pose))
+        except ValueError:
+            continue
+        samples.append((stamp, frame, point))
+    return samples
+
+
 def recorded_imu(path):
     """統合 IMU のヘッダーから、収録時の座標系とシミュレーション時刻での周期を読む。"""
     import rosbag2_py

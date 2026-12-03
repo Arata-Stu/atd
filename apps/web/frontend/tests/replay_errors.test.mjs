@@ -35,3 +35,12 @@ test('without station or lap metadata every sample remains visible in accumulate
   assert.equal(errorAt(scope,0),undefined);
   assert.deepEqual(scope.gaps,[[0,200]]);
 });
+
+test('EKF overlay follows the selected course section and preserves discontinuities', () => {
+  const ekf = [point(1,56), point(1,89), point(1,99,1), point(2,0,1), point(2,89,1)];
+  const view = selectWindow({...run, ekf}, home, 1);
+  assert.deepEqual(view.ekf.map(row => row.at), [-11,-1,0]);
+  assert.equal(seriesPath(view.ekf, ({at}) => [at,0], (a,b) => a.segment !== b.segment),
+    'M-11.00,0.00 M-1.00,0.00 L0.00,0.00');
+  assert.deepEqual(selectWindow(run,home,1).ekf, []);
+});

@@ -68,8 +68,8 @@ export default function JobHistory({ onClose, onDeleted }: {
     </fieldset>}
     {invalidRange && mode === 'range' && <p role="alert">終了日時は開始日時以降を選んでください。</p>}
     {history && <p className="job-history-count">削除対象 <strong>{targets.length} 件</strong>{history.protected > 0 && <span> ／ 実行中・要確認 {history.protected} 件を除外</span>}</p>}
-    <div className="job-history-list">
-      {preview.slice(0, shown).map(job => <label key={job.id} className="job-history-entry">
+    <div className="history-list">
+      {preview.slice(0, shown).map(job => <label key={job.id} className="history-entry">
         {mode === 'selected' && <input type="checkbox" checked={selection.has(job.id)} disabled={busy} onChange={() => toggle(job.id)}/>}
         <span><strong>{job.title}</strong><small>{new Date(job.started * 1000).toLocaleString('ja-JP', {hour12: false})} · {STATUS[job.status] || job.status} · {job.id}</small></span>
       </label>)}

@@ -18,6 +18,7 @@ export type Ekf = Pose & {
 export type Vslam = Timed & {track_ms: number | null; callback_ms: number | null; vo_state: number | null};
 export type GazeboRun = {
   circuit: string; id: string; status: string; reason: string; map_id: string | null; line: string | null;
+  deletable: boolean;
   started: number | null; laps_completed: number | null; laps_requested: number | null; max_speed_mps: number | null;
 };
 export type ClosedLoopDetail = {

@@ -82,9 +82,10 @@ Jetson で `atd bringup input` を起動し、ATD Studio の「車両設定」�
 保存先は Jetson の `/data/results/runs/vehicle/rpm_calibration.json`。測定距離・パルス差分・Pico シリアルも保存する。
 
 Eigen 開発ヘッダーを含むプロジェクトの Docker 内で `atd-build --packages-up-to atd_bringup` を実行する。
-保存値は `localization` / `autonomous` の次回起動時に読み込まれ、校正した Pico の信号を使って並列 EKF を起動する。
-換算値をその回だけ上書きする場合は `rpm_pulses_per_meter:=実測値` を指定する。
-校正ファイルがなく、明示指定もない場合は RPM EKF を起動しない。手動走行しながら比較を記録する例を以下に示す。
+保存値は `manual` / `localization` / `autonomous` の次回起動時に読み込まれ、校正した Pico の信号を使って EKF を起動する。
+地図なしの手動走行では `atd bringup manual` で `/localization/rpm_imu/odom` を確認できる。
+換算値をその回だけ上書きする場合は `localization` / `autonomous` で `rpm_pulses_per_meter:=実測値` を指定する。
+校正ファイルがなく、明示指定もない場合は RPM EKF を起動しない。地図上の VSLAM と比較するための記録例を以下に示す。
 
 ```bash
 atd bringup localization recording_profile:=calibration

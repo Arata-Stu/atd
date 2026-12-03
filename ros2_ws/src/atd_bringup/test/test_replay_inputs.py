@@ -10,7 +10,35 @@ import unittest
 from unittest.mock import Mock, patch
 
 from atd_bringup.replay_gt_source import store_ground_truth
-from atd_bringup.replay_inputs import IMU_TOPIC, ImuProfile, select_bag, validate_bag
+from atd_bringup.replay_inputs import IMU_TOPIC, ImuProfile, recorded_ekf, select_bag, validate_bag
+
+
+class RecordedEkfTests(unittest.TestCase):
+    def test_reads_recorded_ekf_with_header_time_and_valid_rear_axle_pose(self):
+        topic = '/localization/rpm_imu/odom'
+        metadata = dict(storage_identifier='mcap', topics_with_message_count=[
+            dict(topic_metadata=dict(name=topic, type='nav_msgs/msg/Odometry'), message_count=3)])
+        def odom(child, w):
+            pose = SimpleNamespace(position=SimpleNamespace(x=1., y=2., z=0.),
+                                   orientation=SimpleNamespace(x=0., y=0., z=0., w=w))
+            return SimpleNamespace(child_frame_id=child, pose=SimpleNamespace(pose=pose),
+                                   header=SimpleNamespace(stamp=SimpleNamespace(sec=12, nanosec=345),
+                                                          frame_id='ekf_origin'))
+        reader = Mock()
+        reader.has_next.side_effect = [True, True, True, False]
+        reader.read_next.side_effect = [(topic, odom('camera_link', 1.), 4),
+                                        (topic, odom('base_link', 0.), 5),
+                                        (topic, odom('base_link', 1.), 6)]
+        storage_filter = Mock()
+        modules = {
+            'rosbag2_py': SimpleNamespace(SequentialReader=lambda: reader, StorageOptions=Mock(),
+                                          ConverterOptions=Mock(), StorageFilter=storage_filter),
+            'nav_msgs.msg': SimpleNamespace(Odometry=object()),
+            'rclpy.serialization': SimpleNamespace(deserialize_message=lambda msg, kind: msg),
+        }
+        with patch.dict(sys.modules, modules), patch('atd_bringup.replay_inputs.load_metadata', return_value=metadata):
+            self.assertEqual(recorded_ekf(Path('/test/bag')), [(12_000_000_345, 'ekf_origin', (1., 2., 0.))])
+        storage_filter.assert_called_once_with(topics=[topic])
 
 
 class ReplaySelectionTests(unittest.TestCase):

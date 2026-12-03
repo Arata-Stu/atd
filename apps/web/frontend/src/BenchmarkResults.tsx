@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { api } from './api';
+import { BulkResultDelete } from './BulkResultDelete';
 import { DeleteAnalysisButton } from './DeleteAnalysisButton';
 import { modeLabel, type Mode, type SimSettings } from './simulation';
 
@@ -65,6 +66,12 @@ export function BenchmarkResults({ latest, circuits }: { latest: string; circuit
   const options = <>
     {reports.map(r => <option key={r.id} value={r.id}>{new Date(r.saved * 1000).toLocaleString('ja-JP')} · {r.id.slice(0,8)}</option>)}
   </>;
+  function removeReports(ids: string[]) {
+    const deleted = new Set(ids);
+    setReports(items => items.filter(item => !deleted.has(item.id)));
+    setKey(current => deleted.has(current) ? reports.find(item => !deleted.has(item.id))?.id ?? '' : current);
+    setReferenceKey(current => deleted.has(current) ? '' : current);
+  }
   function delta(current: number | null, other: number | null | undefined, digits=0, factor=1) {
     if (current == null || other == null) return null;
     const value = (current-other)*factor;
@@ -78,11 +85,10 @@ export function BenchmarkResults({ latest, circuits }: { latest: string; circuit
       {reports.length > 1 && <label className="bench-report-picker">差分の比較元<select aria-label="差分の比較元" value={referenceKey} onChange={e => setReferenceKey(e.target.value)}>
         <option value="">差分なし</option>{options}</select></label>}
       {reports.some(item => item.id === key) && <DeleteAnalysisButton key={key} path={'analysis-results/benchmark/' + encodeURIComponent(key)}
-        detail={`ベンチマーク「${key}」の全コース・全試行の結果を削除しますか？`} onDeleted={() => {
-          const remaining = reports.filter(item => item.id !== key);
-          setReports(remaining); setKey(remaining[0]?.id ?? '');
-          if (referenceKey === key) setReferenceKey('');
-        }}/>}</div>}
+        detail={`ベンチマーク「${key}」の全コース・全試行の結果を削除しますか？`} onDeleted={() => removeReports([key])}/>}
+      <BulkResultDelete endpoint="analysis-results/benchmark" onDeleted={removeReports}
+        entries={reports.map(item => ({ id: item.id, title: new Date(item.saved * 1000).toLocaleString('ja-JP') }))}/>
+    </div>}
     {error && <p role="alert" className="sim-error">{error}</p>}
     {report && <>
       <p className="sim-note">{report.courses.length} コース · {report.options.source === 'sample' ? '同梱 HDMap' : report.options.source === 'mixed' ? '同梱・保存済み HDMap' : '保存済み HDMap'} · {report.options.line} · 各方式 {report.options.trials} 試行 × {report.options.laps} 周</p>

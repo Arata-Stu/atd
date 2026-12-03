@@ -15,7 +15,7 @@
 | profile | 起動する処理 | 起動先 |
 | --- | --- | --- |
 | `joy-drive` | DualSense 手動走行、入力監視、入力記録待機、bridge。カメラ不要 | `atd_bringup joy_drive.launch.py` |
-| `manual` | DualSense 手動走行、D455、車体static TF、Joy・Pico入力、地図用記録待機、bridge | `atd_bringup manual.launch.py` |
+| `manual` | DualSense 手動走行、D455、車体static TF、Joy・Pico入力、校正済みの場合は RPM＋IMU オドメトリ、地図用記録待機、bridge | `atd_bringup manual.launch.py` |
 | `localization` | センサ・入力と cuVGL・cuVSLAM・前方軌道・制御計算を監視。DualSense 走行は `joy_drive:=true` で有効 | `atd_bringup localization.launch.py` |
 | `autonomous` | 低速・前進限定の自動走行。プロポ／DualSenseの切替操作を選択 | `atd_bringup autonomous.launch.py` |
 | `ftg` | 地図なしFTGの実機センサー評価。車両はプロポで手動操作 | `atd_bringup ftg.launch.py` |
@@ -29,7 +29,7 @@
 
 Jetson の `localization` と `autonomous` は D455、cuVSLAM、cuVGL を `/atd_localization_container` にロードする。ステレオ画像は同じプロセス内で渡し、rosbag など別プロセスの購読者には loopback UDP で配信する。保存地図の補正元は `map_correction_source:=cuvslam`（既定）または `map_correction_source:=vgl` で選ぶ。後者は `vgl_frequency:=1.0` で毎秒1回を目安に照合し、`0` で初回成功後は手動要求を待つ。
 
-Hobbywing RPM と D455 ジャイロの独立 EKF は、Web UI「車両設定」の保存済み RPM 校正値を `localization` / `autonomous` 起動時に読み込む。その回だけ値を上書きする場合は `rpm_pulses_per_meter` を指定する。[校正・記録・比較の手順](../ros2_ws/src/atd_localization/README.md#hobbywing-rpmd455-ジャイロと地図補正の比較)
+Hobbywing RPM と D455 ジャイロの独立 EKF は、Web UI「車両設定」の保存済み RPM 校正値を `manual` / `localization` / `autonomous` の起動時に読み込む。`manual` では地図なしで `/localization/rpm_imu/odom` を確認できる。Pico 入力、D455 のジャイロ、カメラ取付 TF が有効で、最初の回転パルスを検出した後に配信を始める。その回だけ値を上書きする場合は `localization` / `autonomous` で `rpm_pulses_per_meter` を指定する。[校正・記録・比較の手順](../ros2_ws/src/atd_localization/README.md#hobbywing-rpmd455-ジャイロと地図補正の比較)
 
 ## 地図なしFTGを実機センサーで評価する
 

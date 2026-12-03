@@ -54,6 +54,10 @@ def _summary(folder):
     keys = ('version', 'id', 'bag', 'created_at', 'status', 'sample_count', 'rate', 'circuit', 'laps',
             'lap_length_m', 'reason')
     summary = {key: value.get(key) for key in keys}
+    if 'reference_source' in value:
+        if value['reference_source'] not in ('gazebo', 'rpm_imu_ekf'):
+            raise ValueError('replay の基準軌跡の種類が不正です')
+        summary['reference_source'] = value['reference_source']
     if 'tracking' in value:
         if value['tracking'] not in ('vo', 'vio'):
             raise ValueError('replay の追跡方式が不正です')
@@ -94,9 +98,10 @@ def list_runs(store):
     return sorted(runs, key=lambda run: (run['created_at'], run['id']), reverse=True)
 
 
-def _point(row, *, estimate=False):
-    fields = ('distance_m', 'time_s', 'gt_x_m', 'gt_y_m')
-    if estimate:
+def _point(row, *, series='reference'):
+    fields = ('distance_m', 'time_s', 'x_m', 'y_m') if series == 'ekf' else (
+        'distance_m', 'time_s', 'gt_x_m', 'gt_y_m')
+    if series == 'estimate':
         fields += ('est_x_m', 'est_y_m', 'along_m', 'lateral_m', 'heading_deg')
     if not isinstance(row, dict) or not all(_finite(row.get(k)) for k in fields):
         raise ValueError('replay の位置・時刻・誤差に有限の数値が必要です')
@@ -106,7 +111,7 @@ def _point(row, *, estimate=False):
         raise ValueError('replay の周回番号または周回内距離が不正です')
     point = {key: row[key] for key in fields}
     point.update(lap=lap, station_m=row['distance_m'] if station is None else station)
-    if estimate:
+    if series != 'reference':
         stamp, segment = row.get('stamp_ns'), row.get('segment')
         if (not isinstance(stamp, str) or not stamp.isascii() or not stamp.isdecimal()
                 or type(segment) is not int or segment < 0):
@@ -126,12 +131,17 @@ def load_run(store, run_id):
     reference = read_json(confined(folder, 'reference.json'))
     if not isinstance(reference, list):
         raise ValueError('replay の正解軌跡が点列ではありません')
+    ekf_path = confined(folder, 'ekf.json', exists=False)
+    ekf = read_json(ekf_path) if ekf_path.exists() else []
+    if not isinstance(ekf, list):
+        raise ValueError('replay の EKF 軌跡が点列ではありません')
     try:
         reference = [_point(row) for row in reference]
+        ekf = [_point(row, series='ekf') for row in ekf]
         # sample_count は書き手が flush 後に atomic rename した時点の行数。
         # 取得中の追記や、書きかけの最終行を応答に混ぜない。
         with confined(folder, 'samples.jsonl').open('rb') as stream:
-            samples = [_point(json.loads(line), estimate=True) for line in islice(stream, summary['sample_count'])]
+            samples = [_point(json.loads(line), series='estimate') for line in islice(stream, summary['sample_count'])]
     except KeyError as error:
         raise ValueError(f'replay の必須列 {error} が欠けています') from error
     if len(samples) != summary['sample_count']:
@@ -139,7 +149,7 @@ def load_run(store, run_id):
     length = summary['lap_length_m']
     is_monza_gp = (summary['circuit'] == 'monza' and summary['laps'] is not None and length is not None
                    and math.isclose(length, 579.20, abs_tol=0.1))
-    return dict(**summary, reference=reference, samples=samples, sections=MONZA_SECTIONS if is_monza_gp else [])
+    return dict(**summary, reference=reference, samples=samples, ekf=ekf, sections=MONZA_SECTIONS if is_monza_gp else [])
 
 
 @router.get('/runs')

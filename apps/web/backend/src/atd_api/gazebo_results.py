@@ -1,10 +1,11 @@
-"""Notebook の results に保存した Gazebo 閉ループ試行の読み取り専用 API。"""
+"""Notebook の results に保存した Gazebo 閉ループ試行の API。"""
 import hashlib
 import json
 import math
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, HTTPException, Request
 from atd_processing.geometry import points
 from atd_processing.gazebo_review import (
     DisplaySeries, GroundTruth, LEGACY_FOOTPRINT, PoseComparison, Road, mesh_boundaries,
@@ -75,6 +76,7 @@ def metadata(folder):
     if not isinstance(times, list) or any(number(t) is None or t < 0 for t in times):
         times = []
     info = dict(id=folder.name, circuit=folder.parent.name, status=status,
+                deletable=number(host.get('ended')) is not None,
                 reason=label(result.get('reason')) or label(host.get('reason')) or label(job.get('error')) or '',
                 started=number(host.get('started')), map_id=label(identity.get('map_id') or host.get('map_id')),
                 line=label(identity.get('line') or host.get('line')), max_speed_mps=number(host.get('max_speed_mps')),
@@ -343,3 +345,18 @@ def review(store, circuit, key):
 @router.get('/{circuit}/{key}')
 def detail(circuit: str, key: str, request: Request):
     return review(request.app.state.store, circuit, key)
+
+
+@router.delete('/{circuit}/{key}')
+def delete_run(circuit: str, key: str, request: Request):
+    store = request.app.state.store
+    folder = artifact(store.result_root, ROOT / identifier(circuit) / identifier(key))
+    with store.lock(f'analysis:gazebo:{circuit}/{key}'):
+        run = metadata(folder) if folder.is_dir() else None
+        if run is None:
+            raise HTTPException(404, '選択した閉ループ走行が見つかりません。')
+        if not run[0]['deletable']:
+            raise HTTPException(409, '走行とログ保存の終了を確認できません。')
+        with TemporaryDirectory(prefix='.delete-', dir=folder.parent) as temporary:
+            folder.rename(Path(temporary) / 'result')
+    return {'deleted': key}

@@ -64,7 +64,10 @@ class CompositionTests(unittest.TestCase):
     def generate(self, manual):
         from atd_bringup.launching import description
         with fake_launch():
-            return description(manual).entities
+            entities = description(manual).entities
+            defaults = {e.args[0]: e.default_value for e in entities if hasattr(e, 'default_value')}
+            return [action for e in entities for action in (
+                e.function(dict(defaults, rpm_calibration_path='')) if hasattr(e, 'function') else [e])]
 
     def groups(self, manual):
         return [value for value in self.generate(manual) if hasattr(value, 'actions')]
@@ -347,6 +350,42 @@ class CompositionTests(unittest.TestCase):
         self.assertEqual(files.count('/share/atd_web_bridge/launch/input.launch.py'), 1)
         self.assertFalse(any(path.endswith('/bridge.launch.py') for path in files))
 
+    def test_manual_starts_calibrated_rpm_in_the_d455_container_without_a_map(self):
+        from atd_bringup.launching import description
+        from atd_localization.rpm_calibration import save_calibration
+
+        with TemporaryDirectory() as directory, fake_launch():
+            entities = description(manual=True).entities
+            defaults = {e.args[0]: e.default_value for e in entities if hasattr(e, 'default_value')}
+            self.assertNotIn('map_id', defaults)
+            setup, = [e.function for e in entities if hasattr(e, 'function')]
+            path = str(Path(directory) / 'rpm.json')
+            context = dict(defaults, rpm_calibration_path=path)
+            camera, = setup(context)
+            self.assertNotIn('target_container', dict(camera.actions[0].launch_arguments))
+
+            save_calibration(path, '001', 42, 1.)
+            container, camera = setup(context)
+            self.assertEqual(dict(camera.actions[0].launch_arguments)['target_container'],
+                             '/' + container.name)
+            rpm, = container.composable_node_descriptions
+            self.assertEqual(rpm.plugin, 'atd_localization::RpmImuOdometry')
+            params, = rpm.parameters
+            self.assertEqual(params['pulses_per_meter'], 42.)
+            self.assertEqual((params['pico_serial'].args[0], params['pico_serial'].value_type), ('001', str))
+            self.assertEqual(rpm.extra_arguments, [{'use_intra_process_comms': True}])
+
+            camera, = setup(dict(context, propo='false'))
+            self.assertNotIn('target_container', dict(camera.actions[0].launch_arguments))
+            message, camera = setup(dict(context, pico_serial='002'))
+            self.assertIn('シリアルが一致しません', message.msg)
+            self.assertNotIn('target_container', dict(camera.actions[0].launch_arguments))
+
+            Path(path).write_text('invalid JSON', encoding='utf-8')
+            message, camera = setup(context)
+            self.assertIn('校正を確認してください', message.msg)
+            self.assertNotIn('target_container', dict(camera.actions[0].launch_arguments))
+
     def test_config_and_profile_values_are_deliberately_mapped_to_each_child(self):
         camera, vehicle, inputs = [dict(group.actions[0].launch_arguments) for group in self.groups(True)]
         self.assertEqual(camera['config'].name, 'camera_config')
@@ -425,6 +464,9 @@ class CompositionTests(unittest.TestCase):
                 else:
                     self.assertNotIn('receiverless', arguments)
                 self.assertEqual({k: (v.args[0].name, v.value_type) for k, v in params.items()}, expected)
+                if profile == 'manual':
+                    setup, = [e.function for e in entities if hasattr(e, 'function')]
+                    entities = [*entities, *setup(dict(rpm_calibration_path=''))]
                 included = [e.actions[0].args[0].args[0] for e in entities if hasattr(e, 'actions')]
                 self.assertEqual(included.count('/share/atd_web_bridge/launch/input.launch.py'), 1)
                 self.assertEqual('/share/atd_sensors/launch/d455.launch.py' in included, camera)

@@ -14,6 +14,7 @@ INPUT_ARGUMENTS = ('config', 'profile', 'joy_config', 'teleop', 'teleop_profile'
 def description(manual=False, localization=False, camera=True, autonomous=False, ftg=False):
     localization = localization or autonomous
     manual = manual or localization or ftg
+    manual_camera = manual and camera and not (localization or ftg)
     from ament_index_python.packages import get_package_share_directory
     from launch import LaunchDescription
     from launch.actions import DeclareLaunchArgument, GroupAction, IncludeLaunchDescription, OpaqueFunction, Shutdown
@@ -55,8 +56,10 @@ def description(manual=False, localization=False, camera=True, autonomous=False,
             defaults.update(joy_drive='false' if localization else 'true', joy_drive_port='')
             if not camera and not localization:
                 defaults['receiverless'] = 'false'
-    if localization:
+    if manual_camera or localization or ftg:
         from atd_localization.rpm_calibration import RPM_CALIBRATION_PATH
+        defaults['rpm_calibration_path'] = RPM_CALIBRATION_PATH
+    if localization:
         from atd_control.core import LookaheadConfig
         from atd_control.speed import DEFAULT_FEEDFORWARD_PATH, PIDConfig
         from atd_planning.core import DEFAULT_HORIZON_M
@@ -64,7 +67,6 @@ def description(manual=False, localization=False, camera=True, autonomous=False,
         controller = LookaheadConfig()
         defaults.update(map_id='', results_root='/data/results', engine_dir='', line='raceline',
                         map_correction_source='cuvslam', vgl_frequency='1.0', rpm_pulses_per_meter='',
-                        rpm_calibration_path=RPM_CALIBRATION_PATH,
                         rpm_gyro_topic='/camera/camera/gyro/sample')
         defaults.update({key: str(getattr(controller, key)) for key in tuning})
         pid = PIDConfig()
@@ -76,10 +78,9 @@ def description(manual=False, localization=False, camera=True, autonomous=False,
                         auto_calibration_path='/data/results/runs/vehicle/auto_drive.yaml')
     ftg_streams = ('enable_infra1', 'enable_infra2', 'enable_depth', 'enable_gyro') if ftg else ()
     if ftg:
-        from atd_localization.rpm_calibration import RPM_CALIBRATION_PATH
         defaults.update({key: 'true' for key in ftg_streams})
         defaults.update(infra_profile='640x480x30', depth_profile='640x480x30',
-                        ftg_config='', ftg_odometry_topic='', rpm_calibration_path=RPM_CALIBRATION_PATH)
+                        ftg_config='', ftg_odometry_topic='')
     arguments = {key: LaunchConfiguration(key) for key in defaults}
     actions = [DeclareLaunchArgument(key, default_value=value,
                                      choices=(['true'] if key in ftg_streams else
@@ -96,7 +97,17 @@ def description(manual=False, localization=False, camera=True, autonomous=False,
         if ftg:
             camera_args['target_container'] = '/atd_ftg_container'
             camera_args.update({key: 'true' for key in ftg_streams})
-        actions.append(include('atd_sensors', 'd455.launch.py', camera_args))
+        if manual_camera:
+            from atd_bringup.rpm_odometry import manual_rpm_actions
+
+            def start_manual_camera(context):
+                rpm_actions, target = manual_rpm_actions(context)
+                selected_camera_args = {**camera_args, 'target_container': target} if target else camera_args
+                return [*rpm_actions, include('atd_sensors', 'd455.launch.py', selected_camera_args)]
+
+            actions.append(OpaqueFunction(function=start_manual_camera))
+        else:
+            actions.append(include('atd_sensors', 'd455.launch.py', camera_args))
         actions.append(include('atd_vehicle_description', 'vehicle.launch.py', {
             'config': arguments['vehicle_config'], 'profile': arguments['vehicle_profile']}))
     if manual:

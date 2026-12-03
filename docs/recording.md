@@ -31,6 +31,8 @@ Jetson ホストのプロジェクト直下で実行する。
 
 `calibration` はプロポで手動走行して車両モデルを校正するための記録設定。左右の IR 画像と CameraInfo、静的 TF、分離した加速度・ジャイロ、Pico のテレメトリを必須にする。画像の記録は左右 IR に絞る。D455 の起動設定は別に選択できる。[車両校正用の走行と解析手順](vehicle_calibration.md)
 
+標準の `inputs`、`mapping`、`calibration` は、配信中の `/localization/rpm_imu/odom`（`nav_msgs/msg/Odometry`）を任意 topic として記録する。地図なしの `manual` でも、RPM 校正済みでジャイロと回転パルスがそろえば収録できる。記録後は `ros2 bag info <bagディレクトリ>` で件数を確認する。
+
 `recording:=false` は manager の起動を除外する。`recording_config` はコンテナ内の独自 ROS parameter YAML の絶対パス。設定ファイルは [atd_recording/config](../ros2_ws/src/atd_recording/config/) を基に作り、対象topic・保存先・空き容量等を起動時に指定する。記録は明示したtopicを対象にする。
 
 `inputs`、`mapping`、`calibration` は `/system/jetson/diagnostics`（`diagnostic_msgs/msg/DiagnosticArray`）を配信中なら既定で記録する。診断は任意 topic なので、`jtop:=false` や診断ノードの停止中も、通常の記録条件を満たせば保存できる。記録後は `ros2 bag info <bagディレクトリ>` で診断 topic の件数を確認できる。

@@ -1,4 +1,4 @@
-"""Notebook でステレオ bag を cuVSLAM 再生し、Gazebo の正解軌跡と比較する。"""
+"""Notebook でステレオ bag を cuVSLAM 再生し、Gazebo または RPM＋IMU EKF の軌跡と比較する。"""
 import argparse
 from contextlib import ExitStack
 import fcntl
@@ -22,8 +22,8 @@ from .replay_gt_course import load_course
 from .replay_gt_geometry import Trace
 from .replay_gt_node import ground_truth_viewer
 from .replay_gt_source import find_ground_truth
-from .replay_inputs import GROUND_TRUTH_ERROR, GROUND_TRUTH_PATH, select_bag, validate_bag
-from .replay_result import ReplayResult
+from .replay_inputs import GROUND_TRUTH_ERROR, GROUND_TRUTH_PATH, recorded_ekf, select_bag, validate_bag
+from .replay_result import ReplayResult, ekf_reference
 
 
 class ViewerClosed(Exception):
@@ -64,8 +64,11 @@ def run_session(node, bag, rate, rviz_config, ground_truth=None, result=None, *,
             rviz = start(['rviz2', '-d', str(rviz_config), '--ros-args',
                           '-p', 'use_sim_time:=true', '-r', '__node:=rviz2'])
         spin_overlay = None
+        visualize_reference = rviz is not None and (
+            result is None or result.summary.get('reference_source') != 'rpm_imu_ekf')
         if ground_truth is not None:
-            observer = children.enter_context(ground_truth_viewer(ground_truth, result, visualize=rviz is not None))
+            observer = children.enter_context(ground_truth_viewer(
+                ground_truth, result, visualize=visualize_reference))
             spin_overlay = observer.spin_once
 
         def check_viewer():
@@ -77,7 +80,7 @@ def run_session(node, bag, rate, rviz_config, ground_truth=None, result=None, *,
                 raise ViewerClosed()
 
         tracking = f'VIO (IMU {imu.frequency:g} Hz, {imu.frame})' if imu else 'VO'
-        consumers = 'cuVSLAM と RViz' if rviz is not None else 'cuVSLAM と GT 比較用ノード'
+        consumers = 'cuVSLAM と RViz' if rviz is not None else 'cuVSLAM と軌跡比較用ノード'
         print(f'{bag} ({rate:g} 倍速)  {tracking}  slam_max_map_size={slam_max_map_size}'
               f'\n{consumers} の購読準備を待っています。', flush=True)
         finished = False
@@ -85,7 +88,8 @@ def run_session(node, bag, rate, rviz_config, ground_truth=None, result=None, *,
             connections = wait_and_resume(
                 node, player_name=f'/{player_name}', check_running=check_viewer,
                 ground_truth=spin_overlay is not None, vio=imu is not None,
-                rviz_name='/rviz2' if rviz is not None else None, bag_input=bag_input)
+                rviz_name='/rviz2' if rviz is not None else None, bag_input=bag_input,
+                visualize_reference=visualize_reference)
             if result is not None:
                 result.summary.update(sensor_input_transport='ros2_intra_process', bag_input_connections=connections)
             print('bag を再生しています。' + ('終了するには RViz を閉じるか Ctrl+C を押してください。'
@@ -108,7 +112,7 @@ def run_session(node, bag, rate, rviz_config, ground_truth=None, result=None, *,
                                 stamp = result.last_stamp
                                 deadline = time.monotonic() + 2.
                         if stamp is None:
-                            raise RuntimeError('GT と時刻を照合できた cuVSLAM の推定姿勢が 0 件です')
+                            raise RuntimeError('基準軌跡と時刻を照合できた cuVSLAM の推定姿勢が 0 件です')
                     finished = True
                     if result is not None:
                         observer.inspect_loop_graph()
@@ -167,26 +171,35 @@ def run(bag, rate, *, slam_max_map_size=0, tracking='vo', headless=False):
             if headless:
                 raise ValueError(f'Gazebo 正解軌跡を照合できません: {exc}') from exc
             ground_truth = None
-            print(f'Gazebo 正解軌跡を照合できません。cuVSLAM の推定軌跡のみ表示します。{exc}',
-                  file=sys.stderr, flush=True)
-        else:
-            if ground_truth is None:
-                if headless:
-                    raise ValueError('--headless の比較には、この bag に対応する Gazebo 正解軌跡が必要です')
-                print('対応する Gazebo 正解軌跡が見つからないため、cuVSLAM の推定軌跡のみ表示します。', flush=True)
-        if ground_truth is None:
+            print(f'Gazebo 正解軌跡を照合できません: {exc}', file=sys.stderr, flush=True)
+        try:
+            ekf = recorded_ekf(bag)
+        except (OSError, RuntimeError, ValueError) as exc:
+            ekf = []
+            print(f'bag の RPM＋IMU EKF を読み取れません: {exc}', file=sys.stderr, flush=True)
+        source = 'gazebo'
+        if trace is None:
+            trace = ekf_reference(ekf)
+            source = 'rpm_imu_ekf'
+        if trace is None:
+            if headless:
+                raise ValueError('--headless の比較には、対応する Gazebo 正解軌跡か連続した RPM＋IMU EKF が必要です')
+            print('比較に使える軌跡がないため、cuVSLAM の推定軌跡のみ表示します。', flush=True)
+        if ground_truth is None and config is not None:
             config = estimated_only_config(config, stack.enter_context(TemporaryDirectory(prefix='atd-replay-rviz-')))
         select_replay_dds()
         node = ObservationNode('atd_bag_replay')
         stack.callback(node.destroy_node)
         result = None
         if trace is not None:
-            course = load_course(bag, ground_truth, root)
+            course = load_course(bag, ground_truth, root) if ground_truth is not None else {}
             result = stack.enter_context(ReplayResult(root, bag, rate, trace, course,
-                                                     slam_max_map_size=slam_max_map_size, imu=imu))
+                                                     slam_max_map_size=slam_max_map_size, imu=imu,
+                                                     ekf=ekf, reference_source=source))
             result.summary.update(backend='cuvslam', mode='mapping', alignment_source='first_estimate',
                                   metadata_sha256=hashlib.sha256((bag / 'metadata.yaml').read_bytes()).hexdigest())
-            print(f'Gazebo 正解軌跡: {ground_truth}\n比較結果の保存先: {result.directory}', flush=True)
+            reference = f'Gazebo 正解軌跡: {ground_truth}' if ground_truth else '基準軌跡: RPM＋IMU EKF'
+            print(f'{reference}\n比較結果の保存先: {result.directory}', flush=True)
         run_session(node, bag, rate, config, trace, result, slam_max_map_size=slam_max_map_size, imu=imu)
 
 
@@ -194,7 +207,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('bag', nargs='?', help='/data/record/rosbags からの相対パス、または絶対パス')
     parser.add_argument('--rate', type=float, default=0.5, help='再生倍率（既定 0.5）')
-    parser.add_argument('--headless', action='store_true', help='RViz を開かずに GT と比較し、bag 末尾で保存して終了')
+    parser.add_argument('--headless', action='store_true', help='RViz を開かずに基準軌跡と比較し、bag 末尾で保存して終了')
     parser.add_argument('--tracking', choices=('vo', 'vio'), default='vo',
                         help='vo はステレオのみ（既定）、vio は統合 IMU も使用')
     parser.add_argument('--slam-max-map-size', type=int, default=0,

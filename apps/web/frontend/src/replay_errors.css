@@ -18,6 +18,10 @@
 .replay-legend { font-size: 12px; margin: 11px 0; }
 .replay-legend span::before { display: inline-block; width: 17px; vertical-align: middle; margin-right: 5px; content: ''; border-top: 3px solid #1878a0; }
 .replay-legend .replay-estimate::before { border-color: #ad511c; border-top-style: dashed; }
+.replay-legend .replay-ekf::before { border-color: #7553a1; border-top-style: dotted; }
+.replay-ekf-toggle { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; }
+.replay-ekf-toggle input { margin: 0; accent-color: #7553a1; }
+.replay-legend small { font-size: inherit; color: #55665e; }
 .replay-map { display: block; width: 100%; overflow: hidden; background: #f5f8f5; border: 1px solid #dae4dc; border-radius: 6px; cursor: crosshair; }
 .replay-slider { display: block; margin-top: 14px; font-size: 13px; }
 .replay-slider input[type=range] { display: block; width: 100%; border: 0; padding: 0; height: 24px; box-shadow: none; accent-color: #217656; }

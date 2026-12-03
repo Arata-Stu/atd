@@ -128,6 +128,7 @@ def ground_truth_viewer(trace, result=None, *, visualize=True):
         q.x, q.y, q.z, q.w = orientation
         return msg
 
+    reference = 'RPM＋IMU EKF' if result and result.summary.get('reference_source') == 'rpm_imu_ekf' else 'Gazebo 正解軌跡'
     path = GroundTruthPath(trace, make_pose, result)
     node = ObservationNode(GROUND_TRUTH_NODE)
     try:
@@ -159,7 +160,7 @@ def ground_truth_viewer(trace, result=None, *, visualize=True):
         def on_odometry(msg):
             try:
                 if path.observe_odometry(msg):
-                    node.get_logger().info(f'Gazebo 正解軌跡と cuVSLAM の初期姿勢を照合しました '
+                    node.get_logger().info(f'{reference} と cuVSLAM の初期姿勢を照合しました '
                                            f'(sim time {path.anchor_ns / 1e9:.9f} s)')
             except ValueError as exc:
                 node.get_logger().warning(str(exc), throttle_duration_sec=5.0)
@@ -175,7 +176,7 @@ def ground_truth_viewer(trace, result=None, *, visualize=True):
                     publish(stamp, [])
                     publish_error(stamp)
             if not warned and path.anchor_ns is None and stamp >= trace.stamps[-1]:
-                node.get_logger().warning('Gazebo 軌跡の末尾に到達しましたが、走行区間内の '
+                node.get_logger().warning(f'{reference} の末尾に到達しましたが、走行区間内の '
                                           'cuVSLAM の map → base_link 姿勢がまだ届いていません')
                 warned = True
 

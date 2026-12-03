@@ -10,7 +10,8 @@ from atd_bringup.replay_inputs import (
 )
 
 
-def _missing_endpoints(node, player_name, rviz_name, ground_truth=False, vio=False, bag_input=None):
+def _missing_endpoints(node, player_name, rviz_name, ground_truth=False, vio=False, bag_input=None,
+                       *, visualize_reference=True):
     inputs = {
         STEREO_WORKFLOW['left_image']: 'sensor_msgs/msg/Image',
         STEREO_WORKFLOW['right_image']: 'sensor_msgs/msg/Image',
@@ -63,7 +64,7 @@ def _missing_endpoints(node, player_name, rviz_name, ground_truth=False, vio=Fal
     links = []
     if ground_truth:
         links.append((SLAM_ODOMETRY, 'nav_msgs/msg/Odometry', tracker, overlay))
-        if rviz_name:
+        if rviz_name and visualize_reference:
             links.extend([(GROUND_TRUTH_PATH, 'nav_msgs/msg/Path', overlay, rviz_name),
                           (GROUND_TRUTH_ERROR, 'visualization_msgs/msg/Marker', overlay, rviz_name)])
     for topic, kind, producer, consumer in links:
@@ -75,12 +76,14 @@ def _missing_endpoints(node, player_name, rviz_name, ground_truth=False, vio=Fal
 
 
 def wait_and_resume(node, player_name='/rosbag2_player', timeout_s=90.0, *,
-                    rviz_name='/rviz2', check_running=None, ground_truth=False, vio=False, bag_input=None):
+                    rviz_name='/rviz2', check_running=None, ground_truth=False, vio=False, bag_input=None,
+                    visualize_reference=True):
     player_name = '/' + player_name.strip('/')
     if rviz_name:
         rviz_name = '/' + rviz_name.strip('/')
     def missing():
-        return _missing_endpoints(node, player_name, rviz_name, ground_truth, vio, bag_input)
+        return _missing_endpoints(node, player_name, rviz_name, ground_truth, vio, bag_input,
+                                  visualize_reference=visualize_reference)
 
     initialize = None
     connections = {}

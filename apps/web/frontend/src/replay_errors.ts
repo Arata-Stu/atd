@@ -9,6 +9,7 @@ export interface ReplayRun {
   slam_max_map_size?: number;
   tracking?: 'vo' | 'vio';
   imu_hz?: number;
+  reference_source?: 'gazebo' | 'rpm_imu_ekf';
   laps: number | null;
 }
 
@@ -22,6 +23,10 @@ interface CoursePosition {
 export interface Reference extends CoursePosition {
   x_m: number;
   y_m: number;
+}
+
+export interface EkfSample extends Reference {
+  segment: number;
 }
 
 export interface ErrorSample extends CoursePosition {
@@ -41,6 +46,7 @@ export interface ReplayDetail extends ReplayRun {
   sections: Section[];
   reference: Reference[];
   samples: ErrorSample[];
+  ekf?: EkfSample[];
 }
 
 export interface Located<T> { at: number; point: T }
@@ -77,6 +83,7 @@ export function selectWindow(run: ReplayDetail, section: Section | undefined, la
   }
   const reference = locate(run.reference);
   const samples = locate(run.samples);
+  const ekf = locate(run.ekf ?? []);
   const bounds = [reference[0]?.at, reference.at(-1)?.at, samples[0]?.at, samples.at(-1)?.at]
     .filter((n): n is number => n !== undefined);
   const min = bounds.length ? Math.min(...bounds) : 0;
@@ -90,7 +97,7 @@ export function selectWindow(run: ReplayDetail, section: Section | undefined, la
     }
     if (samples[samples.length-1].at < max) gaps.push([samples[samples.length-1].at, max]);
   }
-  return {reference, samples, min, max, gaps, axis: wrap ? '計測線からの距離' : lap === null ? '累積走行距離' : '周回内距離'};
+  return {reference, samples, ekf, min, max, gaps, axis: wrap ? '計測線からの距離' : lap === null ? '累積走行距離' : '周回内距離'};
 }
 
 export type ReplayWindow = ReturnType<typeof selectWindow>;

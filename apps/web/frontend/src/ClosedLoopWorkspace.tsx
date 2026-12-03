@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { api } from './api';
+import { BulkResultDelete } from './BulkResultDelete';
 import { around, chartsFor, controlLineAt, poseAt, referenceAt, runKey, statuses, timeBounds, valueAt } from './closed_loop';
 import type { ClosedLoopDetail, Ekf, GazeboRun, XY } from './closed_loop';
 import { ClosedLoopMap, TimelinePlot } from './ClosedLoopPlots';
@@ -17,6 +18,11 @@ function label(run:GazeboRun) {
   const laps = run.laps_completed === null && run.laps_requested === null ? '' :
     ' · '+(run.laps_completed ?? '—')+'/'+(run.laps_requested ?? '—')+' 周';
   return status + laps;
+}
+
+function runLabel(run: GazeboRun) {
+  const date = run.started ? new Date(run.started * 1000).toLocaleString('ja-JP', { hour12: false }) : run.id;
+  return `${date} · ${run.circuit} / ${run.map_id ?? '地図未記録'} / ${run.line ?? 'ライン未記録'} · ${label(run)}`;
 }
 
 function RunTimeline({data}: {data:ClosedLoopDetail}) {
@@ -144,9 +150,18 @@ export default function ClosedLoopWorkspace() {
     {listError ? <p role="alert" className="replay-error">{listError}</p> : runs===null ? <p role="status">保存結果を読み込んでいます…</p> :
       !runs.length ? <section className="content-card"><Empty title="閉ループ走行の記録がありません" icon="chart"
         text="Notebook で atd gazebo closed-loop を実行すると、ここで試行を選べます。"/></section> :
-        <><Field label="保存した閉ループ走行"><select aria-label="保存した閉ループ走行" value={key} onChange={e=>setId(e.target.value)}>
-          {runs.map(run=><option key={runKey(run)} title={run.id} value={runKey(run)}>{run.started ? new Date(run.started * 1000).toLocaleString('ja-JP', { hour12: false }) : run.id} · {run.circuit} / {run.map_id ?? '地図未記録'} / {run.line ?? 'ライン未記録'} · {label(run)}</option>)}
+        <><div className="replay-picker"><Field label="保存した閉ループ走行"><select aria-label="保存した閉ループ走行" value={key} onChange={e=>setId(e.target.value)}>
+          {runs.map(run=><option key={runKey(run)} title={run.id} value={runKey(run)}>{runLabel(run)}</option>)}
         </select></Field>
+          <BulkResultDelete endpoint="simulation/gazebo-runs" entries={runs.map(run => ({
+            id: runKey(run), title: runLabel(run), unavailable: run.deletable ? undefined : '走行・保存の終了を確認できません',
+          }))} onDeleted={ids => {
+            const deleted = new Set(ids);
+            setRuns(list => list?.filter(run => !deleted.has(runKey(run))) ?? null);
+            setId(current => deleted.has(current) ? '' : current);
+            setReload(n => n + 1);
+          }}/>
+        </div>
           {error ? <p role="alert" className="replay-error">{error}</p> : data && runKey(data.run)===key ? <Result key={key} data={data}/> :
             <p role="status">走行軌跡と時系列を読み込んでいます…</p>}
         </>}

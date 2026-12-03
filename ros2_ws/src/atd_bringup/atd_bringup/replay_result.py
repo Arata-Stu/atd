@@ -8,7 +8,10 @@ from pathlib import Path
 import time
 from uuid import uuid4
 
+from atd_localization.rpm_comparison import rotate_xy
 from atd_mapping.frames import rotate
+
+from .replay_gt_geometry import PlanarPose, Trace
 
 
 GAP_NS = 250_000_000
@@ -93,8 +96,61 @@ def compare(alignment, truth, position, orientation):
                 est_yaw_rad=est_yaw, gt_yaw_rad=truth.yaw, heading_deg=math.degrees(yaw_error))
 
 
+def ekf_trajectory(progress, samples):
+    """Anchor a local EKF origin once to the same-time Gazebo rear axle."""
+    points = []
+    last_stamp = None
+    current_frame = None
+    segment = -1
+    for stamp, frame, (x, y, yaw) in samples:
+        if last_stamp is not None and stamp <= last_stamp:
+            continue
+        truth = progress.trace.at(stamp)
+        if truth is None or not all(map(math.isfinite, (x, y, yaw))):
+            continue
+        if frame != current_frame:
+            current_frame = frame
+            angle = truth.yaw - yaw
+            dx, dy = rotate_xy(x, y, angle)
+            offset_x, offset_y = truth.x - dx, truth.y - dy
+            segment += 1
+        elif stamp - last_stamp > GAP_NS:
+            # Keep the fixed alignment when the frame survives a data gap.
+            segment += 1
+        dx, dy = rotate_xy(x, y, angle)
+        point = progress.point(stamp, truth)
+        del point['gt_x_m'], point['gt_y_m']
+        point.update(x_m=offset_x + dx, y_m=offset_y + dy, stamp_ns=str(stamp), segment=segment)
+        points.append(point)
+        last_stamp = stamp
+    return points
+
+
+def ekf_reference(samples):
+    """Choose the longest continuous local origin as a reference without Gazebo."""
+    longest, start, previous = [], 0, None
+    for index, (stamp, frame, _) in enumerate(samples):
+        if previous is not None and (frame != previous[1] or not 0 < stamp - previous[0] <= GAP_NS):
+            longest = _longer_span(samples, longest, start, index)
+            start = index
+        previous = stamp, frame
+    longest = _longer_span(samples, longest, start, len(samples))
+    if len(longest) < 2:
+        return None
+    return Trace(tuple(stamp for stamp, _, _ in longest),
+                 tuple(PlanarPose(*p) for _, _, p in longest))
+
+
+def _longer_span(samples, best, start, end):
+    if end - start < 2:
+        return best
+    if not best or samples[end - 1][0] - samples[start][0] > best[-1][0] - best[0][0]:
+        return samples[start:end]
+    return best
+
+
 class ReplayResult:
-    def __init__(self, root, bag, rate, trace, course, *, slam_max_map_size=0, imu=None):
+    def __init__(self, root, bag, rate, trace, course, *, slam_max_map_size=0, imu=None, ekf=(), reference_source='gazebo'):
         now = datetime.now(timezone.utc)
         run_id = now.strftime('%Y%m%dT%H%M%SZ') + '-' + uuid4().hex[:12]
         self.directory = Path(root) / 'runs' / 'replay' / run_id
@@ -117,8 +173,13 @@ class ReplayResult:
                                                     else 'no_lap_comparison'),
                             loop_closure_cloud=dict(updates=0, nonempty_updates=0,
                                                     first_nonempty_by_lap=[], last_nonempty=None))
+        if reference_source == 'rpm_imu_ekf':
+            self.summary['reference_source'] = reference_source
         reference = [self.progress.point(stamp, pose) for stamp, pose in zip(trace.stamps, trace.poses)]
         _write_json(self.directory / 'reference.json', reference)
+        ekf_points = ekf_trajectory(self.progress, ekf) if reference_source == 'gazebo' else []
+        if ekf_points:
+            _write_json(self.directory / 'ekf.json', ekf_points)
         self.file = (self.directory / 'samples.jsonl').open('x', encoding='utf-8')
         try:
             fcntl.flock(self.file, fcntl.LOCK_EX | fcntl.LOCK_NB)

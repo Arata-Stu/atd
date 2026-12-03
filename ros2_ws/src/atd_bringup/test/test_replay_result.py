@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 from atd_bringup.replay_gt_geometry import Alignment, PlanarPose, Trace
 from atd_bringup.replay_gt_node import GroundTruthPath
-from atd_bringup.replay_result import CourseProgress, ReplayResult, ReplayRewound, compare
+from atd_bringup.replay_result import CourseProgress, ReplayResult, ReplayRewound, compare, ekf_reference
 
 
 class ReplayResultTests(unittest.TestCase):
@@ -42,6 +42,34 @@ class ReplayResultTests(unittest.TestCase):
         for key, expected in (('est_x_m', est.x), ('est_y_m', est.y), ('along_m', 2.),
                               ('lateral_m', -.4), ('heading_deg', 2.)):
             self.assertAlmostEqual(row[key], expected, places=10)
+
+    def test_real_bag_reference_uses_the_longest_continuous_ekf_origin(self):
+        trace = ekf_reference([(stamp, frame, (x, 0., 0.)) for stamp, frame, x in (
+            (20_000_000, 'a', 0.), (40_000_000, 'a', 1.),
+            (100_000_000, 'b', 0.), (200_000_000, 'b', 1.), (300_000_000, 'b', 2.),
+            (900_000_000, 'b', 5.), (910_000_000, 'b', 6.),
+        )])
+        self.assertEqual(trace.stamps, (100_000_000, 200_000_000, 300_000_000))
+        self.assertEqual(trace.at(150_000_000), PlanarPose(.5, 0., 0.))
+        self.assertIsNone(trace.at(900_000_000))
+        self.assertIsNone(ekf_reference([(0, 'a', (0., 0., 0.))]))
+
+    def test_ekf_uses_fixed_alignment_and_breaks_gaps_and_frame_changes(self):
+        samples = [
+            (-1, 'odom_a', (0., 0., 0.)),  # Outside the GT time range.
+            (100_000_000, 'odom_a', (10., 20., math.pi/2)),
+            (200_000_000, 'odom_a', (10., 20.8, math.pi/2)),
+            (700_000_000, 'odom_a', (10., 22., math.pi/2)),
+            (800_000_000, 'odom_b', (-5., -6., 0.)),
+        ]
+        with self.run_writer(ekf=samples) as run:
+            points = json.loads((run.directory / 'ekf.json').read_text())
+            self.assertEqual([row['segment'] for row in points], [0, 0, 1, 2])
+            self.assertEqual([row['stamp_ns'] for row in points], [str(s[0]) for s in samples[1:]])
+            for p, expected_x in zip(points, (1.4, 2.2, 3.4, 1.8), strict=True):
+                self.assertAlmostEqual(p['x_m'], expected_x)
+                self.assertAlmostEqual(p['y_m'], 8.)
+            self.assertEqual(run.summary['sample_count'], 0)
 
     def test_closure_cloud_uses_source_time_and_reports_only_observed_landmarks(self):
         with self.run_writer() as run:

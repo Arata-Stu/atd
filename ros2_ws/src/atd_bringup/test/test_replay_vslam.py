@@ -35,7 +35,7 @@ class ReplaySessionTests(unittest.TestCase):
         replay.run_session(Mock(), 'two words/run', 0.5, self.config, ground_truth, result, **options)
 
     def test_eof_keeps_viewer_open_until_closed(self):
-        def resume(node, *, player_name, check_running, ground_truth, vio, rviz_name, bag_input):
+        def resume(node, *, player_name, check_running, ground_truth, vio, rviz_name, bag_input, visualize_reference):
             self.assertFalse(vio)
             self.assertFalse(ground_truth)
             self.assertEqual(rviz_name, '/rviz2')
@@ -86,7 +86,7 @@ class ReplaySessionTests(unittest.TestCase):
         observer = Mock(spin_once=spin)
         overlay = self.stack.enter_context(patch.object(replay, 'ground_truth_viewer', return_value=nullcontext(observer)))
 
-        def resume(node, *, player_name, check_running, ground_truth, vio, rviz_name, bag_input):
+        def resume(node, *, player_name, check_running, ground_truth, vio, rviz_name, bag_input, visualize_reference):
             check_running()
             self.assertTrue(ground_truth)
             overlay.assert_called_once_with(trace, result, visualize=True)
@@ -106,6 +106,17 @@ class ReplaySessionTests(unittest.TestCase):
         observer.inspect_loop_graph.assert_called_once_with()
         self.assertEqual([c.args[0] for c in self.stop.call_args_list],
                          [self.rviz, self.launch])
+
+    def test_ekf_reference_waits_for_odometry_without_rviz_reference_topics(self):
+        trace, result = Mock(), Mock(summary={'reference_source': 'rpm_imu_ekf'})
+        observer = Mock()
+        self.tick.side_effect = lambda _: setattr(self.rviz, 'returncode', 0)
+        with patch.object(replay, 'ground_truth_viewer', return_value=nullcontext(observer)) as compare:
+            self.session(trace, result)
+        compare.assert_called_once_with(trace, result, visualize=False)
+        self.assertTrue(self.ready.call_args.kwargs['ground_truth'])
+        self.assertFalse(self.ready.call_args.kwargs['visualize_reference'])
+        self.assertEqual(self.ready.call_args.kwargs['rviz_name'], '/rviz2')
 
     def test_headless_reaches_eof_and_collects_delayed_odometry_without_rviz(self):
         self.config = None

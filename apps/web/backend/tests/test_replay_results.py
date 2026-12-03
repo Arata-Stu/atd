@@ -40,10 +40,20 @@ def test_running_snapshot_preserves_precision_gaps_and_ignores_uncommitted_tail(
     assert reply.status_code == 200
     data = reply.json()
     assert data['samples'] == rows
+    assert data['ekf'] == []  # Results saved before EKF overlays remain readable.
     assert [row['lap'] for row in data['reference']] == [1, 2, 2]
     assert data['reference'][1]['x_m'] == 3.4
     assert [s['id'] for s in data['sections']] == ['post_ascari', 'home']
     assert data['sections'][1]['start_m'] > data['sections'][1]['end_m']
+
+
+def test_ekf_reference_is_identified_as_distinct_from_gazebo_truth(saved):
+    folder, api, summary, _ = saved
+    atomic_json(folder / 'summary.json', dict(summary, reference_source='rpm_imu_ekf',
+                                              circuit=None, lap_length_m=None, laps=None))
+    data = api.get('/api/replay/runs/' + folder.name).json()
+    assert data['reference_source'] == 'rpm_imu_ekf'
+    assert data['ekf'] == [] and data['reference']
 
 
 def test_truncated_committed_data_is_rejected(saved):
@@ -121,7 +131,7 @@ def test_unavailable_run_and_symlinks(saved):
 @pytest.mark.parametrize('tracking', ['vo', 'vio'])
 def test_real_recorder_to_ui_and_partial_result(tmp_path, monkeypatch, tracking):
     source = Path(__file__).resolve().parents[4] / 'ros2_ws/src'
-    for pkg in ('atd_bringup', 'atd_mapping'):
+    for pkg in ('atd_bringup', 'atd_mapping', 'atd_localization'):
         monkeypatch.syspath_prepend(str(source / pkg))
     from atd_bringup.replay_gt_geometry import Alignment, PlanarPose, Trace
     from atd_bringup.replay_inputs import ImuProfile
@@ -132,7 +142,10 @@ def test_real_recorder_to_ui_and_partial_result(tmp_path, monkeypatch, tracking)
     trace = Trace((0, 1_000_000_000, 2_000_000_000),
                   tuple(PlanarPose(x, 2., 0.) for x in (0., 1., 2.)))
     imu = ImuProfile('camera_gyro_optical_frame', 400.) if tracking == 'vio' else None
-    recorder = ReplayResult(results, 'manual-selection', .5, trace, {}, imu=imu)
+    recorder = ReplayResult(results, 'manual-selection', .5, trace, {}, imu=imu, ekf=[
+        (0, 'ekf', (5., 10., 0.)),
+        (100_000_000, 'ekf', (5.2, 10., 0.)),
+    ])
     url = '/api/replay/runs/' + recorder.directory.name
     assert api.get(url).json()['samples'] == []
     q = (0., 0., 0., 1.)
@@ -149,6 +162,9 @@ def test_real_recorder_to_ui_and_partial_result(tmp_path, monkeypatch, tracking)
     assert result['samples'][1]['along_m'] == .5 and result['samples'][1]['lateral_m'] == -1.
     assert result['samples'][1]['segment'] != result['samples'][0]['segment']
     assert result['reference'][-1]['x_m'] == 2. and result['reference'][-1]['lap'] is None
+    assert [p['x_m'] for p in result['ekf']] == pytest.approx([0., .2])
+    assert [p['time_s'] for p in result['ekf']] == [0., .1]
+    assert [p['segment'] for p in result['ekf']] == [0, 0]
 
 
 def test_delete_saved_replay_blocks_writer_and_preserves_input_and_siblings(saved):

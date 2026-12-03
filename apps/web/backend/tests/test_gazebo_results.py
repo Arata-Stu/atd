@@ -156,6 +156,28 @@ def test_no_tracking_and_no_trace_have_no_fabricated_contact(archive):
     assert data['samples'] == data['estimates'] == data['reference'] == []
 
 
+def test_delete_only_finished_closed_loop_archive(archive):
+    api, folder, base = archive
+    mapping = folder.parent/'map'
+    save(mapping/'run.json', dict(mode='map'))
+    alias = folder.parent/'alias'
+    alias.symlink_to(folder, target_is_directory=True)
+    current_map = base/'maps/map1/hdmap/map.json'
+    save(current_map, {})
+
+    assert not api.get(URL).json()['items'][0]['deletable']
+    assert api.delete(URL+RUN).status_code == 409 and folder.is_dir()
+    assert api.delete(URL+'/odaiba/map').status_code == 404 and mapping.is_dir()
+    assert api.delete(URL+'/odaiba/alias').status_code == 400 and folder.is_dir()
+    save(folder/'closed_loop.host.json', dict(started=50, ended=52, status='off_course'))
+
+    assert api.get(URL).json()['items'][0]['deletable']
+    assert api.delete(URL+RUN).json() == {'deleted': 'contact'}
+    assert not folder.exists() and current_map.is_file() and mapping.is_dir()
+    assert api.delete(URL+RUN).status_code == 404
+    assert api.get(URL).json()['items'] == []
+
+
 def test_hash_verification_and_confined_paths(archive):
     api, folder, base = archive
     (folder/'hdmap.json').write_text('{}')

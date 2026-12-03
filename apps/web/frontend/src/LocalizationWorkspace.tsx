@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { api } from './api';
+import { BulkResultDelete } from './BulkResultDelete';
 import { DeleteAnalysisButton } from './DeleteAnalysisButton';
 import { ACTIVE, STATUS } from './job_status';
 import { LocalizationResult } from './LocalizationResult';
@@ -101,6 +102,14 @@ export function LocalizationWorkspace({jobs, onLog}: {jobs: Job[]; onLog: (id: s
     catch (e) { setStopping(''); setActionError((e as Error).message); }
   }
 
+  function removeRuns(ids: string[]) {
+    const deleted = new Set(ids);
+    if (deleted.has(followJob.current)) followJob.current = '';
+    setRunId(current => deleted.has(current) ? '' : current);
+    setRuns(list => list?.filter(item => !deleted.has(item.id)) ?? null);
+    setReload(n => n + 1);
+  }
+
   return <div className="content-page validation-page">
     <div className="page-intro"><div><h2>自己位置検証</h2><p>保存地図に別の走行 bag を位置合わせし、推定軌跡・追跡の途絶と、走行ラインに沿った前方軌道を確認します。</p></div>
       <button className="button" onClick={() => setReload(n => n + 1)}><Icon name="refresh" size={16}/>一覧を更新</button></div>
@@ -147,7 +156,13 @@ export function LocalizationWorkspace({jobs, onLog}: {jobs: Job[]; onLog: (id: s
       </select></Field>
       {runs?.some(item => item.id === choice) && <DeleteAnalysisButton key={choice} path={'analysis-results/localization/' + encodeURIComponent(choice)}
         detail={`自己位置検証「${runs.find(item => item.id === choice)?.bag}」（${choice}）を削除しますか？\n検証レポート・軌跡・この走行の前方軌道と速度比較が対象です。`}
-        onDeleted={() => { followJob.current = ''; setRunId(''); setRuns(list => list?.filter(item => item.id !== choice) ?? null); setReload(n => n + 1); }}/>}
+        onDeleted={() => removeRuns([choice])}/>}
+      {runs && <BulkResultDelete endpoint="analysis-results/localization" onDeleted={removeRuns}
+        entries={runs.map(run => ({
+          id: run.id,
+          title: [run.saved_at ? new Date(run.saved_at * 1000).toLocaleString('ja-JP') : '',
+            run.map_id, run.bag, correctionLabel(run), OUTCOMES[run.outcome] || run.outcome].filter(Boolean).join(' · '),
+        }))}/>}
     </div>
     {historyError && <p className="inline-note" role="alert">{historyError}</p>}
     {resultError && <p className="inline-note" role="alert">{resultError}</p>}

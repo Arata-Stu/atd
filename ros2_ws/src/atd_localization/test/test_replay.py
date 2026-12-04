@@ -252,9 +252,16 @@ def test_inspect_bag_reads_real_topic_contract_and_refuses_frame_mismatch(tmp_pa
     topics, duration, evidence = inspect_inputs(tmp_path, description)
     assert set(topics) == set(types) and duration == 1 and evidence['stereo_pairs'] == 2
     raw[-1][1].header.frame_id = 'unexpected'
-    with pytest.raises(ValueError, match='入力フレーム'):
+    with pytest.raises(ValueError, match='入力フレーム') as mismatch:
         inspect_inputs(tmp_path, description)
+    assert "/ri" in str(mismatch.value)
+    assert "地図: frame_id='right_optical', 640x480" in str(mismatch.value)
+    assert "bag: frame_id='unexpected', 640x480" in str(mismatch.value)
     raw[-1][1].header.frame_id = 'right_optical'
+    raw[-1][1].width = 848
+    with pytest.raises(ValueError, match="bag: frame_id='right_optical', 848x480"):
+        inspect_inputs(tmp_path, description)
+    raw[-1][1].width = 640
     raw[0][1].transforms.pop()
     with pytest.raises(ValueError, match='Missing static TF'):
         inspect_inputs(tmp_path, description)

@@ -1,14 +1,14 @@
 import { useEffect, useState } from 'react';
-import { api, bytes } from './api';
+import { api } from './api';
 import { receivedBag } from './calibration';
 import { NumberInput } from './NumberInput';
+import { RemoteBagTree } from './RemoteBagTree';
 import { TransferProgress } from './TransferProgress';
 import { addTransferPreset, BUILTIN_TRANSFER_PRESETS, loadTransferPresets, saveTransferPresets, transferNetwork } from './transferPresets';
-import type { Job, MapDocument } from './types';
+import type { Job, MapDocument, RemoteEntry } from './types';
 import { Field, Icon, Modal } from './ui';
 
 interface Connection { host: string; user: string; port: number; record_root: string; map_root: string; bridge_port: number }
-interface RemoteEntry { name: string; relative: string; is_dir: boolean; is_bag: boolean; bytes: number }
 const connectionLabels = { host: 'ホスト名 / IP', user: 'SSHユーザー', port: 'SSHポート', bridge_port: '観測ポート' };
 
 export function TransferWorkspace({ notify, onJob, onLog, jobs, onCalibration }: {
@@ -26,8 +26,8 @@ export function TransferWorkspace({ notify, onJob, onLog, jobs, onCalibration }:
   const [customPresets, setCustomPresets] = useState(() => loadTransferPresets());
   const [presetDraft, setPresetDraft] = useState<{ name: string; host: string } | null>(null);
   const [presetError, setPresetError] = useState('');
-  const [maps, setMaps] = useState<MapDocument[]>([]), [entries, setEntries] = useState<RemoteEntry[]>([]);
-  const [path, setPath] = useState(''), [map, setMap] = useState(''), [browsed, setBrowsed] = useState(false);
+  const [maps, setMaps] = useState<MapDocument[]>([]);
+  const [map, setMap] = useState('');
   useEffect(() => {
     const abort = new AbortController();
     api<Connection>('connection', undefined, undefined, abort.signal).then(config => {
@@ -57,14 +57,12 @@ export function TransferWorkspace({ notify, onJob, onLog, jobs, onCalibration }:
   function changeConnection(next: Connection) {
     setConnection(next);
     setSaved(false);
-    setEntries([]);
     setSelectedBags([]);
-    setBrowsed(false);
-    setPath('');
   }
-  async function browse(relative: string) {
-    const result = await api<{ items: RemoteEntry[] }>('transfer/browse', { relative, expected_connection: connection });
-    setEntries(result.items); setPath(relative); setBrowsed(true);
+  async function browse(relative: string, signal: AbortSignal) {
+    const { items } = await api<{ items: RemoteEntry[] }>(
+      'transfer/browse', { relative, expected_connection: connection }, undefined, signal);
+    return items;
   }
   function transfer(direction: 'pull' | 'push', target: string | string[]) {
     if (!connection || !canTransfer || transferring) return;
@@ -134,22 +132,17 @@ export function TransferWorkspace({ notify, onJob, onLog, jobs, onCalibration }:
     </Modal>}
     <div className="transfer-columns">
       <section className="content-card">
-        <div className="card-heading"><div className="transfer-direction"><span className="direction-icon"><Icon name="download"/></span><div><span className="eyebrow">JETSON → NOTEBOOK</span><h3>rosbag を受信</h3></div></div><button className="button" disabled={!canTransfer} onClick={() => void run(() => browse(path))}><Icon name="refresh" size={16}/>一覧を取得</button></div>
-        <div className="remote-path"><Icon name="folder" size={17}/><span>{path || '記録ディレクトリ'}</span>{path && <button className="text-button" disabled={!canTransfer} onClick={() => void run(() => browse(path.split('/').slice(0, -1).join('/')))}>上の階層へ</button>}</div>
+        <div className="card-heading"><div className="transfer-direction"><span className="direction-icon"><Icon name="download"/></span><div><span className="eyebrow">JETSON → NOTEBOOK</span><h3>rosbag を受信</h3></div></div></div>
         {selectedBags.length > 0 && <div className="transfer-selection">
           <button className="button primary small" disabled={!canTransfer || transferring}
             onClick={() => transfer('pull', selectedBags)}>選択した {selectedBags.length} 件を順次受信</button>
           <button className="text-button" onClick={() => setSelectedBags([])}>選択を解除</button>
         </div>}
-        <div className="remote-list">{entries.map(entry => <div className="remote-entry" key={entry.relative}>
-          {entry.is_bag ? <input className="transfer-checkbox" type="checkbox" aria-label={`${entry.relative} を受信対象に選択`}
-            checked={selectedBags.includes(entry.relative)} onChange={e => {
-              const checked = e.target.checked;
-              setSelectedBags(items => checked ? [...items, entry.relative] : items.filter(id => id !== entry.relative));
-            }}/> : <span className="entry-icon"><Icon name="folder"/></span>}
-          <button className="entry-name" disabled={!canTransfer || !entry.is_dir} onClick={() => void run(() => browse(entry.relative))}><strong>{entry.name}</strong><small>{entry.is_bag ? 'ROS BAG' : entry.is_dir ? 'フォルダ' : bytes(entry.bytes)}</small></button>
-          {entry.is_bag && <button className="button small" disabled={!canTransfer || transferring} onClick={() => transfer('pull', entry.relative)}><Icon name="download" size={15}/>受信</button>}
-        </div>)}{!entries.length && <div className="card-empty"><Icon name="folder" size={32}/><h4>{browsed ? 'この階層にデータはありません' : 'Jetson の記録を探す'}</h4><p>{browsed ? '上の階層または保存先を確認してください。' : '接続設定を保存し、「一覧を取得」を押してください。'}</p></div>}</div>
+        <RemoteBagTree key={JSON.stringify(connection)} enabled={canTransfer} canReceive={canTransfer && !transferring}
+          selected={selectedBags} load={browse}
+          onSelect={(relative, checked) => setSelectedBags(items => checked
+            ? [...items, relative] : items.filter(id => id !== relative))}
+          onReceive={relative => transfer('pull', relative)}/>
         <TransferProgress job={pullJob}/>
         <div className="card-footnote">記録を停止したbagのディレクトリ全体を転送します。
           {pullJob && <button className="text-button" onClick={() => onLog(pullJob.id)}>実行ログ</button>}{lastReceived && <div className="calibration-pull-link"><span>受信済み · {lastReceived}</span><button className="button small" onClick={() => onCalibration(lastReceived)}>この bag を車両校正へ<Icon name="arrow" size={14}/></button></div>}</div>

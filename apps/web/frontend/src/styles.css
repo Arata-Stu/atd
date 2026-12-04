@@ -276,3 +276,17 @@
 .transfer-progress-line { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 3px 10px; }
 .transfer-progress progress { display: block; width: 100%; height: 8px; margin: 6px 0; accent-color: #31714f; }
 .transfer-page .card-footnote > .text-button { margin-left: 8px; }
+
+
+.remote-tree-root > span { flex: 1; }
+.remote-tree { list-style: none; margin: 0; padding: 0; }
+.remote-tree-branch { margin-left: 22px; border-left: 1px solid var(--line); }
+.remote-tree-folder, .remote-tree-label { display: flex; flex: 1; min-width: 0; align-items: center; gap: 8px; text-align: left; }
+.remote-tree-folder { border: 0; padding: 3px 0; background: none; color: var(--ink); }
+.remote-tree-folder > svg, .remote-tree-chevron { flex: 0 0 auto; color: #648472; }
+.remote-tree-chevron { display: inline-flex; }
+.remote-tree-folder[aria-expanded="true"] .remote-tree-chevron { transform: rotate(90deg); }
+.remote-tree-folder strong, .remote-tree-label strong { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.remote-tree-label { cursor: pointer; }
+.remote-tree-bag > .button { flex: 0 0 auto; }
+.remote-tree-note { margin: 0; padding: 8px 18px; font-size: 12px; }

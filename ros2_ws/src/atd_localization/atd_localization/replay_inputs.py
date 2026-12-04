@@ -94,13 +94,18 @@ def inspect_inputs(bag, meta, *, recorded_stamps=None):
     reader.set_filter(rosbag2_py.StorageFilter(topics=list(settings)))
     stamps = {side: array('q') for side in ('left', 'right')}
     signatures = {}
+    expected_height, expected_width = meta['input_shape'][-2:]
     while reader.has_next():
-        topic, raw, _ = reader.read_next()
+        topic, raw, receipt = reader.read_next()
         side, frame, cls = settings[topic]
         message = deserialize_message(raw, cls)
-        if message.header.frame_id != frame or [message.height, message.width] != list(meta['input_shape'][-2:]):
-            raise ValueError(f'地図の入力フレームまたはモデル解像度と異なります: {topic}')
         stamp = stamp_ns(message.header.stamp)
+        if message.header.frame_id != frame or (message.height, message.width) != (expected_height, expected_width):
+            raise ValueError(
+                f'地図の入力フレームまたはモデル解像度と異なります: {topic} '
+                f'(header stamp={stamp} ns, bag timestamp={receipt} ns)。'
+                f'地図: frame_id={frame!r}, {expected_width}x{expected_height}。'
+                f'bag: frame_id={message.header.frame_id!r}, {message.width}x{message.height}。')
         if stamp <= 0:
             raise ValueError(f'ゼロまたは負の観測時刻です: {topic}')
         if cls is Image:

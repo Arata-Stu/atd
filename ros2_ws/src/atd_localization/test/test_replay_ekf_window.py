@@ -56,3 +56,37 @@ def test_pose_is_displayed_between_reference_observations():
     _, window = ekf.display(SECOND // 2)
     assert window[1] == pytest.approx((3., 5.5, math.pi / 2))
     assert ekf.display(2 * SECOND) == (None, None)
+
+
+def test_until_end_keeps_the_anchor_and_draws_ekf_after_last_stereo(tmp_path):
+    step = SECOND // 10
+    samples = [(i * step, 'ekf', (i / 10., 0., 0.)) for i in range(51)]
+    ekf = ReplayEkf(samples, 0, 1.05, 0.)
+    interval = {}
+    ekf.observe(SECOND, (0., 20., 0.), interval)
+    start = 10 * step + step // 2
+    ekf.observe(start, (3., 4., math.pi / 2), interval)
+    for i in range(11, 41):
+        ekf.observe(i * step, (50., 0., 0.), interval)
+    assert ekf.display(5 * SECOND)[1][1] == pytest.approx((3., 7.95, math.pi / 2))
+    path = list(ekf.dropout_path_to_end())
+    assert path[0] == pytest.approx((3., 4.))
+    assert path[-1] == pytest.approx((3., 7.95))
+    result = ekf.save(tmp_path, last_stereo_stamp=4 * SECOND)
+    assert result['measured_duration_s'] == pytest.approx(2.95)
+    assert result['final_yaw_error_deg'] == pytest.approx(90.)
+
+
+@pytest.mark.parametrize('reset', [False, True])
+def test_until_end_keeps_drawing_after_a_reference_loss_without_crossing_ekf_reset(tmp_path, reset):
+    step = SECOND // 10
+    samples = [(i * step, 'reset' if reset and i >= 30 else 'ekf', (i / 10., 0., 0.)) for i in range(51)]
+    ekf = ReplayEkf(samples, 0, 1., 0.)
+    first, recovered = {}, {}
+    ekf.observe(SECOND, (5., 2., 0.), first)
+    ekf.observe(2 * SECOND, (50., 0., 0.), recovered)
+    path = list(ekf.dropout_path_to_end())
+    assert path[-1] == pytest.approx((6.9 if reset else 9., 2.))
+    result = ekf.save(tmp_path, last_stereo_stamp=5 * SECOND)
+    assert result['issue'] == '比較区間で地図追跡が途切れました。'
+    assert 'final_position_error_m' not in result

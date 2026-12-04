@@ -40,7 +40,8 @@ export function LocalizationWorkspace({jobs, onLog}: {jobs: Job[]; onLog: (id: s
   const canStart = data?.available && map?.ready && selectedBag?.eligible && Number.isFinite(speed) && speed >= .05 && speed <= 4 &&
     (correction !== 'vgl' || (frequency.trim() !== '' && Number.isFinite(vglHz) && vglHz >= 0)) &&
     (!testEkf || (ekfStart.trim() !== '' && Number(ekfStart) >= 0 && Number(ekfStart) <= 86400 &&
-      Number(ekfDuration) >= .001 && Number(ekfDuration) <= 86400)) &&
+      ekfDuration.trim() !== '' && (Number(ekfDuration) === 0 ||
+        (Number(ekfDuration) >= .001 && Number(ekfDuration) <= 86400)))) &&
     (!engine || data.engine_dirs.includes(engine)) && !pending && !active;
 
   useEffect(() => {
@@ -153,8 +154,8 @@ export function LocalizationWorkspace({jobs, onLog}: {jobs: Job[]; onLog: (id: s
               <Field label="ステレオ観測開始から [秒]">
                 <input type="number" min="0" max="86400" step="any" required value={ekfStart} onChange={e => setEkfStart(e.target.value)}/>
               </Field>
-              <Field label="地図補正を止める時間 [秒]">
-                <input type="number" min=".001" max="86400" step="any" required value={ekfDuration} onChange={e => setEkfDuration(e.target.value)}/>
+              <Field label="地図補正を止める時間 [秒]（0 は bag 末尾まで）">
+                <input type="number" min="0" max="86400" step="any" required value={ekfDuration} onChange={e => setEkfDuration(e.target.value)}/>
               </Field>
             </>}
           </div>

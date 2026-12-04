@@ -119,6 +119,7 @@ def test_coverage_only_counts_distinct_fresh_samples_in_same_episode():
     (['--map-correction-source', 'vgl', '--vgl-frequency', '0'], 'vgl', 0.),
     (['--rviz'], 'cuvslam', None),
     (['--ekf-dropout', '.5', '--ekf-dropout-start', '0'], 'cuvslam', None),
+    (['--ekf-dropout', '0', '--rviz'], 'cuvslam', None),
     (['--map-correction-source', 'vgl', '--rviz'], 'vgl', 1.),
 ])
 def test_cli_runs_common_launch_and_persists_outcome(tmp_path, monkeypatch, status, code,
@@ -188,7 +189,7 @@ def test_cli_runs_common_launch_and_persists_outcome(tmp_path, monkeypatch, stat
     assert (path.parent / 'hdmap.json').read_bytes() == hdmap.read_bytes()
     assert result['outcome'] == {'tracking':'tracked_to_end','lost':'no_tracking','error':'failed'}[status]
     if '--ekf-dropout' in args and status != 'error':
-        assert result['ekf_dropout']['duration_s'] == .5
+        assert result['ekf_dropout']['duration_s'] == float(args[args.index('--ekf-dropout') + 1])
         assert result['ekf_dropout']['issue'] == 'bag に RPM＋IMU EKF の観測がありません。'
     if status == 'error':
         assert 'sensor_input_transport' not in result

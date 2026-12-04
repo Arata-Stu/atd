@@ -264,6 +264,7 @@ run_from_menu() {
             [[ "$correction" != back ]] || return 0
             display="$(choose "$title / 走行中の表示" rviz 'RViz で推定姿勢と軌跡を表示' \
                 rviz-ekf 'RViz で地図補正なしの EKF を比較（5秒後から3秒間）' \
+                rviz-ekf-end 'RViz で地図補正なしの EKF を比較（5秒後から bag 末尾まで）' \
                 off '画面なしで検証' back '再生を取り消す')" || return 0
             [[ "$display" != back ]] || return 0
             options=(--select-map)
@@ -271,6 +272,7 @@ run_from_menu() {
             case "$display" in
                 rviz) options+=(--rviz) ;;
                 rviz-ekf) options+=(--rviz --ekf-dropout 3) ;;
+                rviz-ekf-end) options+=(--rviz --ekf-dropout 0) ;;
             esac
             "$@" "${options[@]}" ;;
         replay/*) "$@" --tracking "$action" ;;

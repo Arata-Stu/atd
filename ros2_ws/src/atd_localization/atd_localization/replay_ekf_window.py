@@ -74,7 +74,8 @@ class ReplayEkf:
             if matched is None:
                 return
             self.start = stamp
-            self.end = stamp + round(self.duration_s * 1e9)
+            if self.duration_s != 0:
+                self.end = stamp + round(self.duration_s * 1e9)
             self.window_segment = segment
             self.window_alignment = alignment(local, reference)
             self.interval = interval
@@ -87,7 +88,7 @@ class ReplayEkf:
             return
         if self.rows and stamp <= self.rows[-1][0]:
             return
-        if stamp - self.end > EKF_MAX_GAP_NS:
+        if self.end is not None and stamp - self.end > EKF_MAX_GAP_NS:
             self.issue = '比較区間の終端付近に地図姿勢と EKF の対応がありません。'
             return
 
@@ -95,7 +96,7 @@ class ReplayEkf:
         mx, my, heading = reference
         self.rows.append((stamp, (stamp - self.start) / 1e9, mx, my, heading, x, y, yaw,
                           math.hypot(x - mx, y - my), math.degrees(wrapped(yaw - heading))))
-        self.complete = stamp >= self.end
+        self.complete = self.end is not None and stamp >= self.end
 
     def display(self, stamp):
         """Return the latest recorded pose in map coordinates for each display."""
@@ -106,11 +107,23 @@ class ReplayEkf:
         anchor = self.anchors.get(segment)
         base = (t, transform(local, anchor[1])) if anchor and t >= anchor[0] else None
         window = None
-        if segment == self.window_segment and self.start <= t <= self.end:
+        if (segment == self.window_segment and self.start <= t
+                and (self.end is None or t <= self.end)):
             window = t, transform(local, self.window_alignment)
         return base, window
 
-    def save(self, output):
+    def dropout_path_to_end(self):
+        """Yield the anchored path, including EKF data after the final stereo image."""
+        if self.duration_s != 0 or self.start is None:
+            return
+        yield self.rows[0][5:7]
+        for i in range(bisect_right(self.stamps, self.start), len(self.stamps)):
+            segment, local = self.poses[i]
+            if segment != self.window_segment:
+                break
+            yield transform(local, self.window_alignment)[:2]
+
+    def save(self, output, *, last_stereo_stamp=None):
         result = dict(start_s=self.start_s, duration_s=self.duration_s, samples=len(self.rows))
         if self.rows:
             path = output / 'ekf_dropout.csv'
@@ -121,7 +134,10 @@ class ReplayEkf:
                 writer.writerows(self.rows)
             result.update(samples_file=path.name, actual_start_s=(self.start - self.first_stamp) / 1e9,
                           measured_duration_s=self.rows[-1][1])
-        if self.complete:
+        reaches_tail = (self.duration_s == 0 and not self.issue and len(self.rows) > 1
+                        and last_stereo_stamp is not None
+                        and self.rows[-1][0] >= last_stereo_stamp - EKF_MAX_GAP_NS)
+        if self.complete or reaches_tail:
             result.update(final_position_error_m=self.rows[-1][-2], final_yaw_error_deg=self.rows[-1][-1],
                           max_position_error_m=max(row[-2] for row in self.rows),
                           max_abs_yaw_error_deg=max(abs(row[-1]) for row in self.rows))

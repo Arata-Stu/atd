@@ -60,6 +60,8 @@ class ReplayView:
         self.arrow = marker('Estimated pose', Marker.ARROW, (1., .47, .10))
         self.arrow.scale.x, self.arrow.scale.y, self.arrow.scale.z = .65, .16, .16
         self.arrow.action = Marker.DELETE
+        self.dropout_trail = marker('RPM + IMU EKF (map correction withheld)', Marker.LINE_STRIP, (.29, .86, .92))
+        self.dropout_trail.scale.x = .035
         self.dirty = False
         node.create_timer(.1, self.flush)
 
@@ -84,10 +86,29 @@ class ReplayView:
             self.last_point = point
         self.dirty = True
 
+    def finish_dropout(self, points):
+        points = iter(points)
+        first = next(points, None)
+        if first is None:
+            return
+        retained = [first]
+        last = first
+        for last in points:
+            if math.dist(last, retained[-1]) >= .04:
+                retained.append(last)
+        if last != retained[-1]:
+            retained.append(last)
+        if len(retained) >= 2:
+            self.dropout_trail.points = [Point(x=x, y=y, z=.02) for x, y in retained]
+            self.dirty = True
+
     def flush(self, *, wait_for_ack=False):
         if self.dirty:
             self.trail.points = list(self.segments)
-            self.trajectory.publish(MarkerArray(markers=[self.trail, self.arrow]))
+            markers = [self.trail, self.arrow]
+            if self.dropout_trail.points:
+                markers.append(self.dropout_trail)
+            self.trajectory.publish(MarkerArray(markers=markers))
             self.dirty = False
         if wait_for_ack:
             self.trajectory.wait_for_all_acked(Duration(seconds=1))

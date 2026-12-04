@@ -50,7 +50,7 @@ report = dict(schema='atd.localization.validation.v1', map_id=args.map, bag=args
 if args.map_correction_source == 'vgl':
     report.update(map_correction_source='vgl', vgl_frequency_hz=float(args.vgl_frequency or '1'))
 if args.ekf_dropout is not None:
-    assert (args.ekf_dropout, args.ekf_dropout_start) == ('3.0', '5.0')
+    assert args.ekf_dropout in ('0.0', '3.0') and args.ekf_dropout_start == '5.0'
 (run / 'report.json').write_text(json.dumps(report))
 sys.exit(0 if report['outcome'] == 'tracked_to_end' else 2)
 '''
@@ -109,7 +109,8 @@ def test_options_and_preflight(api):
 
 @pytest.mark.parametrize('outcome,mode,frequency', [
     ('tracked_to_end', {}, None),
-    ('tracked_to_end', {'ekf_dropout': 3.0}, None), ('partial_tracking', {'map_correction_source': 'vgl'}, 1.0),
+    ('tracked_to_end', {'ekf_dropout': 3.0}, None),
+    ('tracked_to_end', {'ekf_dropout': 0.0}, None), ('partial_tracking', {'map_correction_source': 'vgl'}, 1.0),
     ('no_tracking', {'map_correction_source': 'vgl', 'vgl_frequency': 0.0}, 0.0),
 ])
 def test_job_result_belongs_to_this_run(api, monkeypatch, outcome, mode, frequency):

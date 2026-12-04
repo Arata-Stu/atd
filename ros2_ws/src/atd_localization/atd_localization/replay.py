@@ -291,6 +291,8 @@ def run_ros(args, meta, bag, topics, duration, report, output, *, trace=None, rv
             evidence['processed_frames_observed'] = len(cu_frames)
             print(f'cuVSLAM の処理完了通知 {len(cu_frames)} 時刻', flush=True)
         if view is not None:
+            if ekf is not None:
+                view.finish_dropout(ekf.dropout_path_to_end())
             view.flush(wait_for_ack=True)
         return evidence
 
@@ -308,7 +310,7 @@ def main(argv=None):
     parser.add_argument('--run-id', help='Web ジョブが指定する新規 run ID（小文字16進32桁）')
     parser.add_argument('--rate', type=float, default=1., help='bag 再生倍率（0.05〜4）')
     parser.add_argument('--ekf-dropout', type=float, metavar='SECONDS',
-                        help='地図補正を EKF への初期位置合わせだけに限定する区間の長さ [秒]')
+                        help='地図補正を EKF への初期位置合わせだけに限定する長さ [秒]（0 は bag 末尾まで）')
     parser.add_argument('--ekf-dropout-start', type=float, metavar='SECONDS',
                         help='ステレオ観測の先頭から比較区間までの秒数（既定5）')
     parser.add_argument('--rviz', action='store_true', help='保存地図と推定軌跡を RViz で表示する')
@@ -319,8 +321,8 @@ def main(argv=None):
                         help='型付き画像の発行通知・cuVSLAM 処理完了・地図照合の時刻を記録する')
     args = parser.parse_args(argv)
     if args.ekf_dropout is not None:
-        if not math.isfinite(args.ekf_dropout) or not .001 <= args.ekf_dropout <= 86400:
-            parser.error('--ekf-dropout は 0.001〜86400 秒で指定してください')
+        if args.ekf_dropout != 0 and not .001 <= args.ekf_dropout <= 86400:
+            parser.error('--ekf-dropout は 0（bag 末尾まで）または 0.001〜86400 秒で指定してください')
         if args.ekf_dropout_start is None:
             args.ekf_dropout_start = 5.
     if args.ekf_dropout_start is not None and (
@@ -436,7 +438,7 @@ def validate(args, children):
             result.update(run_ros(args, meta, bag, topics, duration, report, output, rviz=rviz, **run_options))
         result.update(report.summary(), trajectory='trajectory.csv')
         if args.ekf_dropout is not None:
-            dropout = result['ekf_dropout'] = ekf.save(output)
+            dropout = result['ekf_dropout'] = ekf.save(output, last_stereo_stamp=stereo['last_stamp_ns'])
             if 'issue' in dropout:
                 print('EKF 地図補正なしの比較: ' + dropout['issue'], flush=True)
             else:

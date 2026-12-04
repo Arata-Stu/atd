@@ -75,3 +75,9 @@ def test_saved_map_and_observed_segments_are_rendered_in_the_preset(tmp_path):
     assert arrow.type == Marker.ARROW and arrow.action == Marker.ADD
     assert arrow.header.frame_id == 'map' and arrow.header.stamp.sec == 8 and arrow.pose.position.x == 13
     assert trajectory.wait_for_all_acked.call_args.args[0].nanoseconds == 1_000_000_000
+
+    view.finish_dropout(iter([(0., 1.), (1., 1.), (1.01, 1.)]))
+    view.flush(wait_for_ack=True)
+    _, _, dropout = trajectory.publish.call_args.args[0].markers
+    assert dropout.type == Marker.LINE_STRIP
+    assert [p.x for p in dropout.points] == [0., 1., 1.01]

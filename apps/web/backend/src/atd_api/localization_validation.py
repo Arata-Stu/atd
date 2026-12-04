@@ -29,7 +29,7 @@ class ValidationRun(BaseModel):
     engine_dir: str | None = None
     map_correction_source: Literal['cuvslam', 'vgl'] = 'cuvslam'
     vgl_frequency: float | None = Field(default=None, ge=0., allow_inf_nan=False)
-    ekf_dropout: float | None = Field(default=None, ge=.001, le=86400, allow_inf_nan=False)
+    ekf_dropout: float | None = Field(default=None, ge=0., le=86400, allow_inf_nan=False)
     ekf_dropout_start: float | None = Field(default=None, ge=0., le=86400, allow_inf_nan=False)
 
 
@@ -135,6 +135,8 @@ def options(store, selected):
 
 
 def payload(store, body):
+    if body.ekf_dropout is not None and 0 < body.ekf_dropout < .001:
+        raise ValueError('EKF の比較時間は 0（bag 末尾まで）または 0.001 秒以上で指定してください')
     if body.ekf_dropout is None and body.ekf_dropout_start is not None:
         raise ValueError('EKF の比較時間を指定してください')
     if body.vgl_frequency is not None and body.map_correction_source != 'vgl':

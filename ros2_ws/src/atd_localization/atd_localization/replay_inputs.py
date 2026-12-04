@@ -94,13 +94,24 @@ def inspect_inputs(bag, meta, *, recorded_stamps=None):
     reader.set_filter(rosbag2_py.StorageFilter(topics=list(settings)))
     stamps = {side: array('q') for side in ('left', 'right')}
     signatures = {}
+    realsense_stereo = (
+        workflow['left_info'] == '/camera/camera/infra1/camera_info'
+        and workflow['right_info'] == '/camera/camera/infra2/camera_info'
+    )
+    left_frame_info_count = 0
     expected_height, expected_width = meta['input_shape'][-2:]
     while reader.has_next():
         topic, raw, receipt = reader.read_next()
         side, frame, cls = settings[topic]
         message = deserialize_message(raw, cls)
         stamp = stamp_ns(message.header.stamp)
-        if message.header.frame_id != frame or (message.height, message.width) != (expected_height, expected_width):
+        # RealSense 4.56.3 expresses right CameraInfo in the left optical frame
+        # and keeps the right camera's baseline as a negative horizontal P[3].
+        left_frame_info = (realsense_stereo and side == 'right' and cls is CameraInfo
+                           and message.header.frame_id == frames[0]
+                           and math.isfinite(message.p[3]) and message.p[3] < 0.)
+        if (message.header.frame_id != frame and not left_frame_info
+                or (message.height, message.width) != (expected_height, expected_width)):
             raise ValueError(
                 f'地図の入力フレームまたはモデル解像度と異なります: {topic} '
                 f'(header stamp={stamp} ns, bag timestamp={receipt} ns)。'
@@ -114,6 +125,7 @@ def inspect_inputs(bag, meta, *, recorded_stamps=None):
                 raise ValueError(f'同じ画像ストリーム内で時刻が逆行・重複しました: {topic}')
             times.append(stamp)
         else:
+            left_frame_info_count += int(left_frame_info)
             signature = camera_signature(message)
             if side in signatures and signature != signatures[side]:
                 raise ValueError(f'走行の途中で CameraInfo の校正値が変わっています: {topic}')
@@ -125,4 +137,7 @@ def inspect_inputs(bag, meta, *, recorded_stamps=None):
         raise ValueError('bag の再生時間を確認できません')
     if recorded_stamps is not None:
         recorded_stamps.update(stamps)
-    return topics, duration / 1e9, stereo_window(stamps['left'], stamps['right'])
+    stereo = stereo_window(stamps['left'], stamps['right'])
+    if left_frame_info_count:
+        stereo['realsense_right_info_in_left_frame'] = left_frame_info_count
+    return topics, duration / 1e9, stereo

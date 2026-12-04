@@ -211,7 +211,8 @@ def verify_build(output: Path, bundle: Path, hardware: dict | None = None) -> di
         raise ValueError('build 完了情報がありません: ' + str(output))
     report = json.loads(report_file.read_text())
     hardware = hardware if hardware is not None else hardware_info()
-    if (type(report.get('schema_version')) is not int or report['schema_version'] != 1 or report.get('status') != 'complete'
+    if (not isinstance(report, dict) or type(report.get('schema_version')) is not int
+            or report['schema_version'] != 1 or report.get('status') != 'complete'
             or report.get('asset_id') != manifest['asset_id']
             or report.get('export_id') != manifest['export_id']
             or report.get('bundle_sha256') != sha256(bundle / 'manifest.json')

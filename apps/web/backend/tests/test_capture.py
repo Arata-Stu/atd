@@ -156,7 +156,7 @@ def test_preflight_requires_runtime_onnx_and_checks_its_export_identity(prepared
     assert any('ONNX' in issue and 'export' in issue for issue in result['issues'])
 
 
-@pytest.mark.parametrize('outcome', ['complete', 'incomplete_map', 'matcher_failure'])
+@pytest.mark.parametrize('outcome', ['complete', 'damaged_engine', 'changed_builder', 'incomplete_map', 'matcher_failure'])
 def test_vgl_publication_and_capture_readiness_share_runtime_requirements(prepared, monkeypatch, outcome):
     from atd_processing import vgl_prepare
     folder = prepared.folder('course')
@@ -167,15 +167,19 @@ def test_vgl_publication_and_capture_readiness_share_runtime_requirements(prepar
     original_engine = prepared.result_root / 'models/vgl/example/engines/notebook/run'
     previous_build = fingerprint(original_engine)
     builder_inputs = []
+    map_models = []
     (folder / 'vgl.json').unlink()
     shutil.rmtree(folder / 'nvidia/cuvgl_map')
     shutil.rmtree(folder / 'vgl_runtime_config')
     share = prepared.result_root / 'fixture-sdk/share'
     for name in ('keypoint_creation_config.pb.txt', 'localizer_config.pb.txt', 'matching_config.pb.txt', 'query_map_config.pb.txt'):
         write(share / 'configs/isaac' / name)
+    binaries = share.parent / 'bin/visual_mapping'
+    extractor = write(binaries / 'export_extractor_engine')
+    write(binaries / 'export_lightglue_engine')
     monkeypatch.setattr(vgl_prepare, 'gpu_identity', lambda: {'gpu_uuid': 'fixture'})
-    monkeypatch.setattr(vgl_prepare, 'package_paths', lambda: (share.parent, share))
-    monkeypatch.setattr(vgl_prepare, 'inspect_engine', lambda path, *args: {'sha256': capture.digest(path)})
+    monkeypatch.setattr(vgl_prepare.build_engine, 'package_paths', lambda: (share.parent, share))
+    monkeypatch.setattr(vgl_prepare.build_engine, 'inspect_engine', lambda path, *args: {'sha256': capture.digest(path)})
     monkeypatch.setattr(vgl_prepare.subprocess, 'check_output', lambda *args, **kwargs:
         '--map_folder --raw_image_folder --config_folder_path --model_dir --binary_folder_path --extract_feature --build_bow_index')
 
@@ -195,21 +199,40 @@ def test_vgl_publication_and_capture_readiness_share_runtime_requirements(prepar
             if outcome == 'matcher_failure' and Path(command[0]).name == 'export_lightglue_engine':
                 raise RuntimeError('SDK matcher failure')
         else:
-            output = Path(next(arg.split('=', 1)[1] for arg in command if arg.startswith('--map_folder=')))
+            options = dict(arg.split('=', 1) for arg in command if '=' in arg)
+            output = Path(options['--map_folder'])
+            map_models.append(Path(options['--model_dir']))
             write(output / 'debug.log')  # 非空directoryだけでは完成と扱わない。
-            if outcome == 'complete':
+            if outcome != 'incomplete_map':
                 write(output / 'keyframes/frames_meta.json', b'{}')
                 write(output / 'bow_index.pb')
                 write(output / 'vocabulary/vocabulary.pb')
     monkeypatch.setattr(vgl_prepare, 'run', run)
     arguments = (prepared.result_root, 'course', model_dir)
-    if outcome == 'complete':
+    expected_builder_calls = 2
+    if outcome in ('complete', 'damaged_engine', 'changed_builder'):
+        other = folder.with_name('other')
+        shutil.copytree(folder / 'nvidia', other / 'nvidia')
         vgl_prepare.prepare(*arguments)
         result = capture.preflight(prepared, 'course')
         assert result['ready'], result
         generated = prepared.result_root / result['model_dir']
         assert len(list(generated.rglob('*.engine'))) == 2
         assert list(generated.rglob('*.onnx')) == [generated / 'aliked_lightglue/aliked.onnx']
+        if outcome == 'damaged_engine':
+            write(generated / 'aliked_lightglue/aliked_424x240.engine', b'damaged')
+        if outcome == 'changed_builder':
+            write(extractor, b'new SDK')
+        original_build = fingerprint(generated)
+        vgl_prepare.prepare(prepared.result_root, 'other', model_dir)
+        published = prepared.result_root / read_json(other / 'vgl.json')['runtime_model_dir']
+        assert map_models == [generated, published]
+        assert fingerprint(generated) == original_build
+        if outcome == 'complete':
+            assert published == generated
+        else:
+            assert published != generated
+            expected_builder_calls = 4
     else:
         error, message = (RuntimeError, 'SDK matcher failure') if outcome == 'matcher_failure' else (ValueError, 'VGL')
         with pytest.raises(error, match=message):
@@ -218,10 +241,10 @@ def test_vgl_publication_and_capture_readiness_share_runtime_requirements(prepar
         assert not (folder / 'nvidia/cuvgl_map').exists()
         assert not (folder / 'vgl_runtime_config').exists()
         if outcome == 'matcher_failure':
-            failed, = (prepared.result_root / 'models/vgl/example/engines/notebook-fixture').iterdir()
+            failed, = (prepared.result_root / 'models/vgl/example/engines/notebook-fixture').glob('failed-*')
             assert (failed / 'build-failed.json').is_file()
             assert not list(failed.rglob('*.onnx'))
-    assert len(builder_inputs) == 2
+    assert len(builder_inputs) == expected_builder_calls
     assert all(not path.exists() for path in builder_inputs)
     assert validate_bundle(export) == original_export
     assert fingerprint(original_engine) == previous_build

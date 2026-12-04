@@ -44,6 +44,22 @@ void coherent_observation(bool vgl)
   expect(state.next_status(.3, true)->state == "waiting_hint" && state.epoch() == 2, "clock rewind");
 }
 
+void realsense_camera_info()
+{
+  using atd_localization::camera_info_frame_matches;
+  const std::array<std::string, 2> topics{
+    "/camera/camera/infra1/camera_info", "/camera/camera/infra2/camera_info"};
+  const std::array<std::string, 2> frames{"left", "right"};
+  expect(camera_info_frame_matches(0, topics, frames, "left", 0.), "left frame");
+  expect(camera_info_frame_matches(1, topics, frames, "right", 0.), "explicit right frame");
+  expect(camera_info_frame_matches(1, topics, frames, "left", -34.), "RealSense right projection");
+  expect(!camera_info_frame_matches(1, topics, frames, "left", 0.), "left frame without stereo baseline");
+  expect(!camera_info_frame_matches(1, topics, frames, "left", 34.), "reversed baseline");
+  auto other = topics;
+  other[1] = "/another/right/camera_info";
+  expect(!camera_info_frame_matches(1, other, frames, "left", -34.), "camera convention applies only to RealSense topics");
+}
+
 void source_conflict()
 {
   TrackingState state(1., false, "cuvslam");
@@ -59,6 +75,7 @@ int main()
     coherent_observation(false);
     coherent_observation(true);
     source_conflict();
+    realsense_camera_info();
   } catch (const std::exception & error) {
     std::cerr << error.what() << "\n";
     return 1;

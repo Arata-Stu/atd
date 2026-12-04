@@ -11,7 +11,9 @@ VGL モデルは Notebook で準備・ONNX export し、export bundle 全体を 
 
 Notebook の Docker 内で `atd-vgl list` に表示される export は、Web UI の「地図とライン」→「VGLモデル一覧」でも確認できる。地図をまだ作っていない段階でモデル名・export ID・入力解像度を確認できる。export 直後に画面を開いたままの場合は「一覧を更新」を押す。
 
-そのモデルを地図に使うには、rosbag から作成した cuVSLAM 地図を開き、「VGL地図を作成」→「使用するVGLモデル」で該当の export を選ぶ。「VGL地図の準備を開始」を押すと、この Notebook の GPU 用 engine と選択した地図の VGL 特徴を生成する。[Notebook の地図作成手順](../apps/web/README.md#map)
+そのモデルを地図に使うには、rosbag から作成した cuVSLAM 地図を開き、「VGL地図を作成」→「使用するVGLモデル」で該当の export を選ぶ。「VGL地図の準備を開始」を押すと、選択した地図の特徴と BoW インデックスを生成する。[Notebook の地図作成手順](../apps/web/README.md#map)
+
+Notebook 用の TensorRT engine は、同じ export・GPU・実行環境（CUDA ドライバ、TensorRT、公式 builder、ATD runtime revision）の地図間で共有する。初回に生成し、以降は保存済みの engine と ONNX を検証して再利用する。再利用時はジョブログに「Notebook 検証済み engine を再利用」と表示する。条件が変わった場合、または検証に通る engine がない場合は別ディレクトリに生成する。この仕組みの導入前に作られた engine は生成時の builder 情報を持たないため、導入後の初回に共有用 engine を生成する。
 
 ### engine 生成後に `bundle 検証失敗` が出た場合
 

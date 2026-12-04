@@ -207,6 +207,8 @@ def test_inspect_bag_reads_real_topic_contract_and_refuses_frame_mismatch(tmp_pa
     from atd_localization.replay_inputs import inspect_inputs
     workflow = dict(left_image='/l', right_image='/r', left_info='/li', right_info='/ri',
                     base_frame='base_link', left_frame='left_optical', right_frame='right_optical', tf_static='/tf_static')
+    workflow['left_info'] = '/camera/camera/infra1/camera_info'
+    workflow['right_info'] = '/camera/camera/infra2/camera_info'
     description = dict(workflow=workflow, input_shape=[1, 3, 480, 640])
     class Image:
         pass
@@ -228,7 +230,7 @@ def test_inspect_bag_reads_real_topic_contract_and_refuses_frame_mismatch(tmp_pa
             for kind in ('image', 'info'):
                 raw.append((workflow[f'{side}_{kind}'],camera(frame, tick)))
     types = dict.fromkeys(['/l','/r'],'sensor_msgs/msg/Image')
-    types.update(dict.fromkeys(['/li','/ri'],'sensor_msgs/msg/CameraInfo'))
+    types.update(dict.fromkeys([workflow['left_info'], workflow['right_info']], 'sensor_msgs/msg/CameraInfo'))
     types['/tf_static'] = 'tf2_msgs/msg/TFMessage'
     counts = [dict(topic_metadata=dict(name=topic,type=kind), message_count=sum(t==topic for t,_ in raw)) for topic,kind in types.items()]
     (tmp_path / 'metadata.yaml').write_text(yaml.safe_dump(dict(rosbag2_bagfile_information=dict(
@@ -254,7 +256,7 @@ def test_inspect_bag_reads_real_topic_contract_and_refuses_frame_mismatch(tmp_pa
     raw[-1][1].header.frame_id = 'unexpected'
     with pytest.raises(ValueError, match='入力フレーム') as mismatch:
         inspect_inputs(tmp_path, description)
-    assert "/ri" in str(mismatch.value)
+    assert workflow['right_info'] in str(mismatch.value)
     assert "地図: frame_id='right_optical', 640x480" in str(mismatch.value)
     assert "bag: frame_id='unexpected', 640x480" in str(mismatch.value)
     raw[-1][1].header.frame_id = 'right_optical'
@@ -262,6 +264,17 @@ def test_inspect_bag_reads_real_topic_contract_and_refuses_frame_mismatch(tmp_pa
     with pytest.raises(ValueError, match="bag: frame_id='right_optical', 848x480"):
         inspect_inputs(tmp_path, description)
     raw[-1][1].width = 640
+    raw[-1][1].header.frame_id = 'left_optical'
+    with pytest.raises(ValueError, match='入力フレーム'):
+        inspect_inputs(tmp_path, description)
+    for topic, message in raw:
+        if topic == workflow['right_info']:
+            message.p[3] = -34.
+    assert inspect_inputs(tmp_path, description)[2]['realsense_right_info_in_left_frame'] == 1
+    raw[-2][1].header.frame_id = 'left_optical'
+    with pytest.raises(ValueError, match='入力フレーム.* /r '):
+        inspect_inputs(tmp_path, description)
+    raw[-2][1].header.frame_id = 'right_optical'
     raw[0][1].transforms.pop()
     with pytest.raises(ValueError, match='Missing static TF'):
         inspect_inputs(tmp_path, description)

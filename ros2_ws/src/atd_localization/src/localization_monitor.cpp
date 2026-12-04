@@ -122,7 +122,8 @@ public:
       cameras_[side] = create_subscription<Camera>(camera_topics_[side], rclcpp::SensorDataQoS(),
         [this, side](const Camera & msg, const rclcpp::MessageInfo & info) {
           if (!source(side == 0 ? "left" : "right", info)) {return;}
-          const bool matches = msg.header.frame_id == camera_frames_[side] &&
+          const bool matches = camera_info_frame_matches(
+            side, camera_topics_, camera_frames_, msg.header.frame_id, msg.p[3]) &&
             msg.width == width_ && msg.height == height_;
           state_.camera(side, stamp_ns(msg.header.stamp), arrival_time(), matches);
           publish();

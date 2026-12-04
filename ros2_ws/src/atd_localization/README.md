@@ -41,6 +41,8 @@ ros2 run atd_localization validate_bag
 
 既定の隔離 ROS domain は 95。地図作成 bag の識別情報、別走行のステレオ入力、静的 TF、対象 GPU 用 engine を検査する。`/data/results/runs/localization/<run>/report.json` に初期位置確定までの時間・追跡時間率・喪失等、`trajectory.csv` に有効な軌跡と車体速度、`hdmap.json` に検証時の HDMap と Raceline を保存する。絶対位置誤差の評価には別途基準位置が必要になる。
 
+RealSense の右 IR `CameraInfo` は、左光学 frame と右側の基線を含む投影行列を持つ場合がある。D455 の左右トピックではこの形式も受理し、左右の画像 frame・解像度と `base_link` から左右光学 frame への静的 TF はそれぞれ検査する。元の bag や校正行列は書き換えない。
+
 ### 地図補正を cuVGL に任せる
 
 Notebook コンテナで同じ地図と bag を指定して比較する。

@@ -12,6 +12,8 @@ import { Field, Icon } from './ui';
 export function LocalizationWorkspace({jobs, onLog}: {jobs: Job[]; onLog: (id: string) => void}) {
   const [mapId, setMapId] = useState(''), [bag, setBag] = useState(''), [engine, setEngine] = useState(''), [rate, setRate] = useState('1');
   const [correction, setCorrection] = useState('cuvslam'), [frequency, setFrequency] = useState('1');
+  const [testEkf, setTestEkf] = useState(false);
+  const [ekfStart, setEkfStart] = useState('5'), [ekfDuration, setEkfDuration] = useState('3');
   const [options, setOptions] = useState<{map: string; data: ValidationOptions} | null>(null);
   const [optionsError, setOptionsError] = useState(''), [actionError, setActionError] = useState('');
   const [submitted, setSubmitted] = useState<Job | null>(null), [pending, setPending] = useState(false), [stopping, setStopping] = useState('');
@@ -37,6 +39,8 @@ export function LocalizationWorkspace({jobs, onLog}: {jobs: Job[]; onLog: (id: s
   const vglHz = Number(frequency);
   const canStart = data?.available && map?.ready && selectedBag?.eligible && Number.isFinite(speed) && speed >= .05 && speed <= 4 &&
     (correction !== 'vgl' || (frequency.trim() !== '' && Number.isFinite(vglHz) && vglHz >= 0)) &&
+    (!testEkf || (ekfStart.trim() !== '' && Number(ekfStart) >= 0 && Number(ekfStart) <= 86400 &&
+      Number(ekfDuration) >= .001 && Number(ekfDuration) <= 86400)) &&
     (!engine || data.engine_dirs.includes(engine)) && !pending && !active;
 
   useEffect(() => {
@@ -89,6 +93,7 @@ export function LocalizationWorkspace({jobs, onLog}: {jobs: Job[]; onLog: (id: s
     try {
       const job = await api<Job>('localization/runs', {map_id: map.id, bag, revision: map.revision, rate: speed,
         map_correction_source: correction, ...(correction === 'vgl' ? {vgl_frequency: vglHz} : {}),
+        ...(testEkf ? {ekf_dropout: Number(ekfDuration), ekf_dropout_start: Number(ekfStart)} : {}),
         ...(engine ? {engine_dir: engine} : {})});
       followJob.current = job.id;
       setSubmitted(job); setStopping('');
@@ -139,7 +144,20 @@ export function LocalizationWorkspace({jobs, onLog}: {jobs: Job[]; onLog: (id: s
               <input type="number" min="0" step="any" required value={frequency} onChange={e => setFrequency(e.target.value)}/>
             </Field>}
             <Field label="Notebook 用 VGL engine"><select value={engine} onChange={e => setEngine(e.target.value)}><option value="">自動選択</option>
-              {data!.engine_dirs.map(path => <option key={path} value={path}>{path}</option>)}</select></Field></div>
+              {data!.engine_dirs.map(path => <option key={path} value={path}>{path}</option>)}</select></Field>
+            <label className="validation-ekf-toggle">
+              <input type="checkbox" checked={testEkf} onChange={e => setTestEkf(e.target.checked)}/>
+              地図補正を止めた間の EKF のずれを測る
+            </label>
+            {testEkf && <>
+              <Field label="ステレオ観測開始から [秒]">
+                <input type="number" min="0" max="86400" step="any" required value={ekfStart} onChange={e => setEkfStart(e.target.value)}/>
+              </Field>
+              <Field label="地図補正を止める時間 [秒]">
+                <input type="number" min=".001" max="86400" step="any" required value={ekfDuration} onChange={e => setEkfDuration(e.target.value)}/>
+              </Field>
+            </>}
+          </div>
         </details>}
       </form>
       {job && <div className="validation-job"><div><strong role="status">{job.cancel_requested && ACTIVE.has(job.status) ? '停止要求中' : STATUS[job.status] || job.status}</strong>

@@ -29,6 +29,8 @@ class ValidationRun(BaseModel):
     engine_dir: str | None = None
     map_correction_source: Literal['cuvslam', 'vgl'] = 'cuvslam'
     vgl_frequency: float | None = Field(default=None, ge=0., allow_inf_nan=False)
+    ekf_dropout: float | None = Field(default=None, ge=.001, le=86400, allow_inf_nan=False)
+    ekf_dropout_start: float | None = Field(default=None, ge=0., le=86400, allow_inf_nan=False)
 
 
 @lru_cache(maxsize=1)
@@ -133,6 +135,8 @@ def options(store, selected):
 
 
 def payload(store, body):
+    if body.ekf_dropout is None and body.ekf_dropout_start is not None:
+        raise ValueError('EKF の比較時間を指定してください')
     if body.vgl_frequency is not None and body.map_correction_source != 'vgl':
         raise ValueError('VGL 照合頻度は地図補正元に cuVGL を選んだ場合に指定できます')
     reference = store.live_reference(body.map_id)
@@ -145,9 +149,13 @@ def payload(store, body):
         raise ValueError('地図の VGL export に対応する engine を選択してください')
     if validator() is None:
         raise ValueError(BUILD_HINT)
-    return dict(map_id=body.map_id, bag=bag, rate=body.rate, engine_dir=body.engine_dir, metadata_sha256=sha,
+    request = dict(map_id=body.map_id, bag=bag, rate=body.rate, engine_dir=body.engine_dir, metadata_sha256=sha,
                 map_correction_source=body.map_correction_source, vgl_frequency=body.vgl_frequency,
                 hdmap_sha256=reference['hdmap_sha256'], map_sha256=reference['map_sha256'])
+    if body.ekf_dropout is not None:
+        request.update(ekf_dropout=body.ekf_dropout, ekf_dropout_start=(
+            5. if body.ekf_dropout_start is None else body.ekf_dropout_start))
+    return request
 
 
 @router.get('/localization/options')
@@ -186,6 +194,9 @@ def execute(store, task, request):
         command.extend(['--map-correction-source', correction])
         if frequency is not None:
             command.extend(['--vgl-frequency', str(frequency)])
+    if request.get('ekf_dropout') is not None:
+        command.extend(['--ekf-dropout', str(request['ekf_dropout']),
+                        '--ekf-dropout-start', str(request['ekf_dropout_start'])])
     env = dict(os.environ, ATD_REPLAY_DDS=os.environ.get('ATD_REPLAY_DDS', 'shm'))
     code = task.run(command, env=env, ros=True, allowed_exit_codes=(0, 2))
     path = confined(store.result_root, Path('runs/localization') / identifier(task.key) / 'report.json')

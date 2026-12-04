@@ -202,6 +202,22 @@ def _ekf_overlay(folder, report, key, filename, absent):
         return [], f'EKF 軌跡を表示できません。{error}'
 
 
+def _ekf_dropout(report):
+    data = report.get('ekf_dropout')
+    if data is None:
+        return None
+    result = {key: _metric(data[key]) for key in ('start_s', 'duration_s')}
+    if isinstance(data.get('issue'), str):
+        return dict(result, issue=data['issue'])
+    for key in ('actual_start_s', 'measured_duration_s', 'final_position_error_m',
+                'max_position_error_m', 'max_abs_yaw_error_deg'):
+        result[key] = _metric(data[key])
+    yaw = data['final_yaw_error_deg']
+    if isinstance(yaw, bool) or not isinstance(yaw, (float, int)) or not -180 <= yaw <= 180:
+        raise ValueError('EKF のヨー角誤差が不正です')
+    return dict(result, final_yaw_error_deg=yaw)
+
+
 def load_result(store, run_id):
     folder = confined(store.result_root, RUNS / identifier(run_id))
     report = _report(folder)
@@ -240,7 +256,7 @@ def load_result(store, run_id):
             report.get('ekf_corrected_issue') or (
                 '補正後の EKF 軌跡を表示するには、元の bag で再検証してください。' if ekf_segments else None))
         return dict(result, segments=segments, states=states, gaps=gaps, pose_samples=report['pose_samples'],
-                    ekf_segments=ekf_segments, ekf_issue=ekf_issue,
+                    ekf_dropout=_ekf_dropout(report), ekf_segments=ekf_segments, ekf_issue=ekf_issue,
                     ekf_corrected_segments=corrected, ekf_corrected_issue=corrected_issue,
                     displayed_samples=sum(len(s['points']) for s in segments), stereo_duration_s=duration,
                     first_tracking_delay_s=_metric(report['first_tracking_delay_s']) if segments else None,

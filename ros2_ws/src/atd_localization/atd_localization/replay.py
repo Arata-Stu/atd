@@ -143,9 +143,10 @@ def check_rviz(rviz):
             raise RuntimeError(f'RViz が終了しました（exit {code}）。画面接続と起動ログを確認してください')
 
 
-def run_ros(args, meta, bag, topics, duration, report, output, *, trace=None, rviz=None):
+def run_ros(args, meta, bag, topics, duration, report, output, *, trace=None, rviz=None, ekf=None):
     from atd_interfaces.msg import LocalizationStatus
     from .observation_node import ObservationNode
+    from .rpm_comparison import planar, pose
 
     os.environ.update(ROS_DOMAIN_ID=str(args.domain), ROS_STATIC_PEERS='')
     with ExitStack() as stack:
@@ -155,6 +156,9 @@ def run_ros(args, meta, bag, topics, duration, report, output, *, trace=None, rv
         if rviz is not None:
             from .replay_view import ReplayView
             view = ReplayView(node, output / 'hdmap.json')
+            if ekf is not None and ekf.stamps:
+                from .replay_view import ReplayEkfView
+                ReplayEkfView(node, ekf)
         stream = stack.enter_context((output / 'trajectory.csv').open('x', newline=''))
         writer = csv.writer(stream)
         writer.writerow(['stamp_ns', 'epoch', 'x_m', 'y_m', 'z_m', 'qx', 'qy', 'qz', 'qw',
@@ -173,6 +177,8 @@ def run_ros(args, meta, bag, topics, duration, report, output, *, trace=None, rv
                 writer.writerow([stamp, msg.epoch, *sample])
                 if view is not None:
                     view.observe(msg, report.intervals[-1])
+                if ekf is not None:
+                    ekf.observe(stamp, planar(pose(msg.pose)), report.intervals[-1])
             elif view is not None and msg.state != 'tracking':
                 view.observe(msg, None)
 
@@ -301,6 +307,10 @@ def main(argv=None):
     parser.add_argument('--vgl-frequency', type=float, help='vgl 方式の照合頻度 [Hz]（既定1、0は初回成功後に手動）')
     parser.add_argument('--run-id', help='Web ジョブが指定する新規 run ID（小文字16進32桁）')
     parser.add_argument('--rate', type=float, default=1., help='bag 再生倍率（0.05〜4）')
+    parser.add_argument('--ekf-dropout', type=float, metavar='SECONDS',
+                        help='地図補正を EKF への初期位置合わせだけに限定する区間の長さ [秒]')
+    parser.add_argument('--ekf-dropout-start', type=float, metavar='SECONDS',
+                        help='ステレオ観測の先頭から比較区間までの秒数（既定5）')
     parser.add_argument('--rviz', action='store_true', help='保存地図と推定軌跡を RViz で表示する')
     parser.add_argument('--domain', type=int, default=DOMAIN, help='隔離する ROS domain（既定95）')
     parser.add_argument('--ready-timeout', type=float, default=120., help='起動準備待ち秒')
@@ -308,6 +318,14 @@ def main(argv=None):
     parser.add_argument('--diagnose-frame-gaps', action='store_true',
                         help='型付き画像の発行通知・cuVSLAM 処理完了・地図照合の時刻を記録する')
     args = parser.parse_args(argv)
+    if args.ekf_dropout is not None:
+        if not math.isfinite(args.ekf_dropout) or not .001 <= args.ekf_dropout <= 86400:
+            parser.error('--ekf-dropout は 0.001〜86400 秒で指定してください')
+        if args.ekf_dropout_start is None:
+            args.ekf_dropout_start = 5.
+    if args.ekf_dropout_start is not None and (
+            args.ekf_dropout is None or not 0 <= args.ekf_dropout_start <= 86400):
+        parser.error('--ekf-dropout-start は --ekf-dropout と併用し、0〜86400 秒で指定してください')
     if args.vgl_frequency is not None:
         if args.map_correction_source != 'vgl':
             parser.error('--vgl-frequency は --map-correction-source vgl と併用してください')
@@ -383,6 +401,21 @@ def validate(args, children):
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError as e:
             raise ValueError('同じ ROS domain で別の検証を実行中です') from e
+        run_options = {}
+        ekf_samples = None
+        if args.rviz or args.ekf_dropout is not None:
+            from .replay_ekf import load_samples
+            from .replay_ekf_window import ReplayEkf
+            try:
+                ekf_samples = load_samples(bag)
+            except (KeyError, OSError, RuntimeError, ValueError) as error:
+                result['ekf_issue'] = f'EKF 軌跡を読み取れません: {error}'
+                print(result['ekf_issue'], file=sys.stderr, flush=True)
+            ekf = ReplayEkf(ekf_samples or [], stereo['first_stamp_ns'], args.ekf_dropout_start, args.ekf_dropout)
+            ekf.issue = result.get('ekf_issue')
+            run_options['ekf'] = ekf
+            if args.rviz and ekf_samples == []:
+                print('bag に RPM＋IMU EKF の観測がありません。', flush=True)
         if args.rviz:
             rviz = start_rviz(args.domain)
             children.callback(stop, rviz)
@@ -390,7 +423,7 @@ def validate(args, children):
         if args.diagnose_frame_gaps:
             trace = FrameTrace()
             try:
-                result.update(run_ros(args, meta, bag, topics, duration, report, output, trace=trace, rviz=rviz))
+                result.update(run_ros(args, meta, bag, topics, duration, report, output, trace=trace, rviz=rviz, **run_options))
             finally:
                 measured = trace.write(output, recorded_stamps)
                 result['frame_trace'] = 'frame_trace.json'
@@ -400,12 +433,20 @@ def validate(args, children):
                                                                    if event.stream == 'map_to_odom'})
             print_frame_summary(measured)
         else:
-            result.update(run_ros(args, meta, bag, topics, duration, report, output, rviz=rviz))
+            result.update(run_ros(args, meta, bag, topics, duration, report, output, rviz=rviz, **run_options))
         result.update(report.summary(), trajectory='trajectory.csv')
-        if result['pose_samples']:
+        if args.ekf_dropout is not None:
+            dropout = result['ekf_dropout'] = ekf.save(output)
+            if 'issue' in dropout:
+                print('EKF 地図補正なしの比較: ' + dropout['issue'], flush=True)
+            else:
+                print(f"EKF 地図補正なし {dropout['measured_duration_s']:.3f} 秒後: "
+                      f"位置 {dropout['final_position_error_m']:.3f} m、"
+                      f"ヨー角 {dropout['final_yaw_error_deg']:+.2f}°", flush=True)
+        if result['pose_samples'] and not result.get('ekf_issue'):
             from .replay_ekf import save_overlay
             try:
-                result.update(save_overlay(bag, output, stereo))
+                result.update(save_overlay(bag, output, stereo, samples=ekf_samples))
             except (KeyError, OSError, RuntimeError, ValueError, csv.Error) as error:
                 result['ekf_issue'] = f'EKF 軌跡を読み取れません: {error}'
                 print(result['ekf_issue'], file=sys.stderr, flush=True)

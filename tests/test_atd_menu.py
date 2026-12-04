@@ -302,6 +302,8 @@ exit 130
         self.assert_call(*command, '--map-correction-source', 'vgl')
         self.menu('replay', picks=['saved-map', 'vgl', 'rviz'], MENU_TEST_CONTAINER='1')
         self.assert_call(*command, '--map-correction-source', 'vgl', '--rviz')
+        self.menu('replay', picks=['saved-map', 'cuvslam', 'rviz-ekf'], MENU_TEST_CONTAINER='1')
+        self.assert_call(*command, '--rviz', '--ekf-dropout', '3')
         self.menu('replay', picks=['saved-map', 'back'], MENU_TEST_CONTAINER='1')
         self.assertFalse(self.calls.exists())
         self.menu('replay', picks=['saved-map', 'cuvslam', 'back'], MENU_TEST_CONTAINER='1')

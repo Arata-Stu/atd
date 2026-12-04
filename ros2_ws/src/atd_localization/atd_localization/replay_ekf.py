@@ -122,8 +122,13 @@ def corrected_path(samples, observations, start, end):
     return fitted
 
 
-def save_overlay(bag, output, stereo):
-    samples = recorded_ekf(bag, load_metadata(bag))
+def load_samples(bag):
+    return recorded_ekf(bag, load_metadata(bag))
+
+
+def save_overlay(bag, output, stereo, *, samples=None):
+    if samples is None:
+        samples = load_samples(bag)
     if not samples:
         return {'ekf_issue': 'bag に RPM＋IMU EKF の軌跡がありません。'}
 

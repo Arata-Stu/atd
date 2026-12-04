@@ -57,6 +57,7 @@ function LineResult({result, jobs, onLog, showEkf, setShowEkf, showCorrected, se
   const plan = useReplayPlanning(result.id, line, planningIssue, time, jobs, config);
   const lastGap = selected === null ? undefined : result.gaps[selected];
   const diagnostics = result.states;
+  const dropout = result.ekf_dropout;
   return <section className="content-card validation-review" aria-label="自己位置検証の結果">
     <div className="card-heading"><div><h3>{result.map_id} の検証結果</h3><span>{result.bag}</span></div>
       <strong className={'validation-outcome outcome-' + result.outcome}>{OUTCOMES[result.outcome] || result.outcome}</strong></div>
@@ -67,6 +68,18 @@ function LineResult({result, jobs, onLog, showEkf, setShowEkf, showCorrected, se
       <div><dt>ステレオ観測時間</dt><dd>{seconds(result.stereo_duration_s)}</dd></div>
       <div><dt>有効な姿勢</dt><dd>{result.pose_samples === null ? '—' : result.pose_samples.toLocaleString() + ' 点'}</dd></div>
     </dl>
+    {dropout && <section aria-label="EKF の地図補正なし比較">
+      <h4>EKF の地図補正なし比較</h4>
+      {'issue' in dropout ? <p className="inline-note">{dropout.issue}</p> : <>
+        <p className="small-note">ステレオ観測開始から {dropout.actual_start_s.toFixed(3)} 秒後の地図姿勢を起点に、{dropout.measured_duration_s.toFixed(3)} 秒間 EKF で推定しました。</p>
+        <dl className="validation-metrics">
+          <div><dt>終端の位置差</dt><dd>{dropout.final_position_error_m.toFixed(3)} m</dd></div>
+          <div><dt>終端のヨー角差</dt><dd>{dropout.final_yaw_error_deg.toFixed(2)}°</dd></div>
+          <div><dt>最大位置差</dt><dd>{dropout.max_position_error_m.toFixed(3)} m</dd></div>
+          <div><dt>最大ヨー角差（絶対値）</dt><dd>{dropout.max_abs_yaw_error_deg.toFixed(2)}°</dd></div>
+        </dl>
+      </>}
+    </section>}
     <ReplayPlanControls speedSettings={speedSettings} setSpeedSettings={setSpeedSettings} line={line} lines={lines} choose={chooseLine} time={time} seek={seekFromTimeline} selection={selection} issue={planningIssue} plan={plan} onLog={onLog} config={config} applyConfig={applyConfig}/>
     <div className="validation-review-grid">
       <section className="validation-map" aria-label={LINE_NAMES[line] + ' と推定軌跡'}>

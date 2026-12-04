@@ -37,6 +37,10 @@ def test_saved_map_and_observed_segments_are_rendered_in_the_preset(tmp_path):
         assert cloud['Topic']['Depth'] == 1 and cloud['Decay Time'] == 0
         assert cloud['Topic']['Reliability Policy'] == 'Best Effort'
         assert cloud['Topic']['Durability Policy'] == 'Volatile'
+    for suffix in ('odom', 'dropout_odom'):
+        display = topics.pop('/localization/replay/rpm_imu/' + suffix)
+        assert display['Enabled'] and display['Class'] == 'rviz_default_plugins/Odometry'
+        assert display['Topic']['Reliability Policy'] == 'Reliable'
     assert not topics
     boundary, reference = hdmap.publish.call_args.args[0].markers
     assert boundary.ns == 'left' and boundary.points[0] == boundary.points[-1]

@@ -178,6 +178,34 @@ def test_delete_only_finished_closed_loop_archive(archive):
     assert api.get(URL).json()['items'] == []
 
 
+def test_legacy_closed_loop_delete_checks_final_report(archive):
+    api, folder, _ = archive
+    legacy_host = folder.parent / 'older-host'
+    legacy_ftg = folder.parent / '20261128T151226Z-closed-loop-ftg-3d-shm-YPazbQ'
+    legacy_ftg_init_error = folder.parent / '20261129T104404Z-closed-loop-ftg-3d-shm-FdKxqx'
+    active = folder.parent / 'active-ftg'
+    partial = folder.parent / 'partial-ftg'
+    map_runner = folder.parent / 'map-runner'
+    save(legacy_host / 'closed_loop.host.json', dict(status='interrupted'))
+    save(legacy_ftg / 'closed_loop.result.json', dict(status='cancelled'))
+    save(legacy_ftg / 'run.json', dict(mode='closed-loop', controller='ftg-3d', status='cancelled'))
+    save(legacy_ftg_init_error / 'run.json', dict(mode='closed-loop', status='error'))
+    save(active / 'run.json', dict(mode='closed-loop', controller='ftg-3d', status='running'))
+    save(partial / 'closed_loop.result.json', dict(status='cancelled'))
+    (partial / 'run.json').write_text('{"mode": ')
+    save(map_runner / 'run.json', dict(mode='closed-loop', controller='map', status='cancelled'))
+
+    runs = {item['id']: item for item in api.get(URL).json()['items']}
+    for path in (legacy_host, legacy_ftg, legacy_ftg_init_error):
+        assert runs[path.name]['deletable']
+        assert api.delete(f'{URL}/odaiba/{path.name}').status_code == 200
+        assert not path.exists()
+    for path in (active, partial, map_runner):
+        assert not runs[path.name]['deletable']
+        assert api.delete(f'{URL}/odaiba/{path.name}').status_code == 409
+        assert path.is_dir()
+
+
 def test_hash_verification_and_confined_paths(archive):
     api, folder, base = archive
     (folder/'hdmap.json').write_text('{}')

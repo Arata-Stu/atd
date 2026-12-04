@@ -18,6 +18,10 @@ from .store import confined, identifier
 ROOT = Path('runs/gazebo')
 router = APIRouter(prefix='/simulation/gazebo-runs')
 LINES = ('raceline', 'centerline', 'custom')
+FINISHED = frozenset({
+    'complete', 'completed', 'off_course', 'command_timeout', 'control_stopped', 'no_progress',
+    'invalid_trace', 'sensor_timeout', 'cancelled', 'interrupted', 'stopped', 'error', 'failed',
+})
 
 
 def artifact(folder, name):
@@ -60,23 +64,41 @@ def label(value):
     return value if isinstance(value, str) else None
 
 
+def ftg_final_report(folder, job):
+    # The standalone FTG runner writes run.json after the Gazebo/ROS children
+    # have shut down. In map mode run.json only covers the Gazebo side.
+    controller = job.get('controller')
+    return (job.get('mode') == 'closed-loop'
+            and (controller == 'ftg-3d' or
+                 (controller is None and '-closed-loop-ftg-3d-' in folder.name))
+            and label(job.get('status')) in FINISHED)
+
+
 def metadata(folder):
     host = document(folder, 'closed_loop.host.json')
     result = document(folder, 'closed_loop.result.json')
     identity = document(folder, 'closed_loop.reference.json')
-    # run.json is also written when startup fails before the trial can emit a result.
-    job = document(folder, 'run.json') if not result and not host else {}
+    # Older host reports may carry a final status without an end timestamp.
+    host_finished = number(host.get('ended')) is not None or label(host.get('status')) in FINISHED
+    job = {}
+    if not host_finished:
+        try:
+            job = document(folder, 'run.json')
+        except (OSError, ValueError):
+            # An optional report that is still being written cannot prove completion.
+            pass
     closed = bool(result or host or identity or job.get('mode') == 'closed-loop' or '-closed-loop-' in folder.name)
     if not closed:
         return None
     if not result and isinstance(job.get('closed_loop'), dict):
         result = job['closed_loop']
-    status = label(result.get('status')) or label(host.get('status')) or ('error' if job.get('error') else 'unknown')
+    status = (label(result.get('status')) or label(host.get('status')) or label(job.get('status'))
+              or ('error' if job.get('error') else 'unknown'))
     times = result.get('lap_times_s')
     if not isinstance(times, list) or any(number(t) is None or t < 0 for t in times):
         times = []
     info = dict(id=folder.name, circuit=folder.parent.name, status=status,
-                deletable=number(host.get('ended')) is not None,
+                deletable=host_finished or (not host and ftg_final_report(folder, job)),
                 reason=label(result.get('reason')) or label(host.get('reason')) or label(job.get('error')) or '',
                 started=number(host.get('started')), map_id=label(identity.get('map_id') or host.get('map_id')),
                 line=label(identity.get('line') or host.get('line')), max_speed_mps=number(host.get('max_speed_mps')),

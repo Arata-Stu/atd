@@ -157,3 +157,20 @@ def test_ekf_overlay_is_optional_and_keeps_each_segment_endpoint(run, monkeypatc
     atomic_json(folder / 'ekf.json', [[[0, 'bogus']]])
     result = view.load_result(store, 'trial')
     assert result['segments'] and result['ekf_segments'] == [] and result['ekf_issue']
+
+
+def test_dropout_summary_includes_signed_yaw_and_is_optional(run):
+    store, folder, _, save = run
+    save([('tracking', 0, 1), ('tracking', 0, 1.4)])
+    assert view.load_result(store, 'trial')['ekf_dropout'] is None
+    path = folder / 'report.json'
+    report = json.loads(path.read_text())
+    comparison = dict(start_s=1., duration_s=.3, actual_start_s=1.01, measured_duration_s=.315,
+                      final_position_error_m=.2, final_yaw_error_deg=-12.,
+                      max_position_error_m=.3, max_abs_yaw_error_deg=14.)
+    atomic_json(path, dict(report, ekf_dropout=comparison))
+    assert view.load_result(store, 'trial')['ekf_dropout'] == comparison
+
+    issue = dict(start_s=1., duration_s=.3, issue='地図追跡が途切れました。')
+    atomic_json(path, dict(report, ekf_dropout=issue))
+    assert view.load_result(store, 'trial')['ekf_dropout'] == issue

@@ -4,9 +4,13 @@ import json
 import math
 
 from geometry_msgs.msg import Point
+from nav_msgs.msg import Odometry
 from rclpy.duration import Duration
-from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
+from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy, qos_profile_sensor_data
+from rosgraph_msgs.msg import Clock
 from visualization_msgs.msg import Marker, MarkerArray
+
+from atd_mapping.frames import stamp_ns
 
 
 def marker(name, kind, color):
@@ -87,3 +91,33 @@ class ReplayView:
             self.dirty = False
         if wait_for_ack:
             self.trajectory.wait_for_all_acked(Duration(seconds=1))
+
+
+class ReplayEkfView:
+    """Publish map-aligned odometry using the bag clock, even without a SLAM pose."""
+
+    def __init__(self, node, ekf):
+        self.ekf = ekf
+        qos = QoSProfile(depth=5, reliability=ReliabilityPolicy.RELIABLE)
+        self.publishers = (
+            node.create_publisher(Odometry, '/localization/replay/rpm_imu/odom', qos),
+            node.create_publisher(Odometry, '/localization/replay/rpm_imu/dropout_odom', qos),
+        )
+        self.last_stamps = [None, None]
+        node.create_subscription(Clock, '/clock', self.observe_clock, qos_profile_sensor_data)
+
+    def observe_clock(self, clock):
+        for i, sample in enumerate(self.ekf.display(stamp_ns(clock.clock))):
+            if sample is None:
+                continue
+            stamp, (x, y, yaw) = sample
+            if self.last_stamps[i] == stamp:
+                continue
+            msg = Odometry()
+            msg.header.frame_id, msg.child_frame_id = 'map', 'base_link'
+            msg.header.stamp.sec, msg.header.stamp.nanosec = divmod(stamp, 1_000_000_000)
+            pose = msg.pose.pose
+            pose.position.x, pose.position.y = x, y
+            pose.orientation.z, pose.orientation.w = math.sin(yaw / 2), math.cos(yaw / 2)
+            self.publishers[i].publish(msg)
+            self.last_stamps[i] = stamp

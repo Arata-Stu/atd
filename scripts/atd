@@ -263,11 +263,15 @@ run_from_menu() {
                 vgl 'cuVGL（1 Hz で地図を照合）' back '再生を取り消す')" || return 0
             [[ "$correction" != back ]] || return 0
             display="$(choose "$title / 走行中の表示" rviz 'RViz で推定姿勢と軌跡を表示' \
+                rviz-ekf 'RViz で地図補正なしの EKF を比較（5秒後から3秒間）' \
                 off '画面なしで検証' back '再生を取り消す')" || return 0
             [[ "$display" != back ]] || return 0
             options=(--select-map)
             if [[ "$correction" = vgl ]]; then options+=(--map-correction-source vgl); fi
-            if [[ "$display" = rviz ]]; then options+=(--rviz); fi
+            case "$display" in
+                rviz) options+=(--rviz) ;;
+                rviz-ekf) options+=(--rviz --ekf-dropout 3) ;;
+            esac
             "$@" "${options[@]}" ;;
         replay/*) "$@" --tracking "$action" ;;
         hotspot/2.4|hotspot/5) "$@" on --band "$action" ;;

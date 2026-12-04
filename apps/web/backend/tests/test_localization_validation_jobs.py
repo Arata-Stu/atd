@@ -22,7 +22,8 @@ import sys
 import time
 
 p = argparse.ArgumentParser()
-for option in ('run-id','map','bag','rate','domain','results-root','record-root','engine-dir','map-correction-source','vgl-frequency'):
+for option in ('run-id','map','bag','rate','domain','results-root','record-root','engine-dir','map-correction-source','vgl-frequency',
+               'ekf-dropout','ekf-dropout-start'):
     p.add_argument('--' + option)
 args = p.parse_args()
 assert os.environ['ATD_REPLAY_DDS'] == 'shm'
@@ -48,6 +49,8 @@ report = dict(schema='atd.localization.validation.v1', map_id=args.map, bag=args
     outcome=os.environ.get('ATD_TEST_OUTCOME', 'partial_tracking'))
 if args.map_correction_source == 'vgl':
     report.update(map_correction_source='vgl', vgl_frequency_hz=float(args.vgl_frequency or '1'))
+if args.ekf_dropout is not None:
+    assert (args.ekf_dropout, args.ekf_dropout_start) == ('3.0', '5.0')
 (run / 'report.json').write_text(json.dumps(report))
 sys.exit(0 if report['outcome'] == 'tracked_to_end' else 2)
 '''
@@ -105,7 +108,8 @@ def test_options_and_preflight(api):
 
 
 @pytest.mark.parametrize('outcome,mode,frequency', [
-    ('tracked_to_end', {}, None), ('partial_tracking', {'map_correction_source': 'vgl'}, 1.0),
+    ('tracked_to_end', {}, None),
+    ('tracked_to_end', {'ekf_dropout': 3.0}, None), ('partial_tracking', {'map_correction_source': 'vgl'}, 1.0),
     ('no_tracking', {'map_correction_source': 'vgl', 'vgl_frequency': 0.0}, 0.0),
 ])
 def test_job_result_belongs_to_this_run(api, monkeypatch, outcome, mode, frequency):

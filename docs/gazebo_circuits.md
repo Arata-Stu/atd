@@ -134,6 +134,8 @@ atd gazebo closed-loop --course odaiba --line raceline --speed 1.5 --laps 2 --rv
 
 端末に表示される `runs/gazebo/odaiba/<run-id>/` の `closed_loop.result.json` で完走周回数、周回タイム、境界への接触や停止理由を確認できる。`scene/rig_motion.jsonl` は Gazebo の車体姿勢と制御状態の時系列、`closed_loop.ros.log` は初期位置推定・追跡・制御のログ。初期化中に終了した場合は `closed_loop.host.json` にも理由が残る。
 
+Web UI の Gazebo 閉ループ走行では、ホスト側の終了記録がある試行をまとめて削除できる。単独起動の FTG は、子プロセスの終了処理後に出力される `run.json` に中断などの終了状態があれば削除できる。
+
 発進時の地図照合を確認するには、該当する試行の保存先で次を実行する。
 
 ```bash

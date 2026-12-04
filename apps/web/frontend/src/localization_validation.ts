@@ -32,6 +32,10 @@ export interface ValidationResult extends ValidationRun {
   states: {time_s: number; state: string; reason: string; epoch: number}[];
   ekf_segments?: Point[][]; ekf_issue?: string | null;
   ekf_corrected_segments?: Point[][]; ekf_corrected_issue?: string | null;
+  ekf_dropout?: {start_s: number; duration_s: number} & (
+    {issue: string} | {actual_start_s: number; measured_duration_s: number; final_position_error_m: number;
+      final_yaw_error_deg: number; max_position_error_m: number; max_abs_yaw_error_deg: number}
+  ) | null;
   gaps: TrackingGap[]; document: MapDocument | null; map_issue: string | null; source_bag: string;
 }
 export interface GapMarker {point: Point; gapIndex: number; side: 'before' | 'after'}

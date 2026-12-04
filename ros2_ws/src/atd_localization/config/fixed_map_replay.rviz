@@ -58,6 +58,48 @@ Visualization Manager:
         Depth: 1
         Reliability Policy: Reliable
         Durability Policy: Transient Local
+    - Class: rviz_default_plugins/Odometry
+      Name: RPM + IMU EKF
+      Enabled: true
+      Topic:
+        Value: /localization/replay/rpm_imu/odom
+        Reliability Policy: Reliable
+        Durability Policy: Volatile
+        History Policy: Keep Last
+        Depth: 5
+      Keep: 500
+      Position Tolerance: 0.15
+      Angle Tolerance: 0.12
+      Shape:
+        Value: Arrow
+        Color: 190; 140; 255
+        Shaft Length: 0.22
+        Shaft Radius: 0.025
+        Head Length: 0.10
+        Head Radius: 0.075
+      Covariance:
+        Value: false
+    - Class: rviz_default_plugins/Odometry
+      Name: RPM + IMU EKF (map correction withheld)
+      Enabled: true
+      Topic:
+        Value: /localization/replay/rpm_imu/dropout_odom
+        Reliability Policy: Reliable
+        Durability Policy: Volatile
+        History Policy: Keep Last
+        Depth: 5
+      Keep: 500
+      Position Tolerance: 0.15
+      Angle Tolerance: 0.12
+      Shape:
+        Value: Arrow
+        Color: 75; 220; 235
+        Shaft Length: 0.22
+        Shaft Radius: 0.025
+        Head Length: 0.10
+        Head Radius: 0.075
+      Covariance:
+        Value: false
   Tools:
     - Class: rviz_default_plugins/Interact
     - Class: rviz_default_plugins/MoveCamera

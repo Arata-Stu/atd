@@ -8,6 +8,7 @@ from atd_mapping.frames import rotate, stamp_ns
 from .state import RigidPose
 
 EKF = '/localization/rpm_imu/odom'
+EKF_MAX_GAP_NS = 200_000_000
 VO = '/visual_slam/tracking/odometry'
 STATUS = '/localization/status'
 FIELDS = ('stamp_ns', 'ekf_frame', 'vslam_session', 'epoch', 'map_id', 'map_sha256', 'map_x_m', 'map_y_m', 'map_yaw_rad',
@@ -65,6 +66,17 @@ class StampCursor:
         return None
 
 
+def interpolate_ekf(bracket, stamp):
+    if bracket is None:
+        return None
+    (left, (frame, a)), (right, (next_frame, b)) = bracket
+    if right - left > EKF_MAX_GAP_NS or frame != next_frame:
+        return None
+    f = (stamp - left) / (right - left) if right != left else 0.
+    ex, ey = (a[j] + f * (b[j] - a[j]) for j in range(2))
+    return frame, (ex, ey, a[2] + f * wrapped(b[2] - a[2]))
+
+
 def aligned_rows(samples, visual, statuses):
     return aligned_stream(sorted(samples.items()), sorted(visual.items()), statuses)
 
@@ -77,17 +89,11 @@ def aligned_stream(samples, visual, statuses, *, on_anchor=None):
             previous = vo_key = None
             continue
         vo = poses.exact(t)
-        bracket = wheels.bracket(t)
-        if vo is None or bracket is None:
+        sample = interpolate_ekf(wheels.bracket(t), t)
+        if vo is None or sample is None:
             previous = None
             continue
-        (left, (frame, a)), (right, (next_frame, b)) = bracket
-        if right-left > 200_000_000 or frame != next_frame:
-            previous = None
-            continue
-        f = (t-left)/(right-left) if right != left else 0.
-        ex, ey = (a[j] + f*(b[j]-a[j]) for j in range(2))
-        yaw = a[2] + f*wrapped(b[2]-a[2])
+        frame, (ex, ey, yaw) = sample
         mx, my, heading = planar(map_pose)
         key = (frame, *tracking)
         # Preserve the wheel trajectory through a visual loss/relocalization on
@@ -115,6 +121,37 @@ def aligned_stream(samples, visual, statuses, *, on_anchor=None):
         previous = (t, map_pose.compose(inverse(vo)))
         aligned_vo = planar(vo_alignment.compose(vo))
         yield (t, *key, mx, my, heading, tx+ax, ty+ay, wrapped(angle+yaw), *aligned_vo, *delta)
+
+
+def recorded_ekf(path, metadata):
+    """Read only recorded rear-axle EKF poses, using their source timestamps."""
+    if not any(entry['topic_metadata']['name'] == EKF and
+               entry['topic_metadata']['type'] == 'nav_msgs/msg/Odometry' and entry['message_count'] > 0
+               for entry in metadata['topics_with_message_count']):
+        return []
+
+    import rosbag2_py
+    from nav_msgs.msg import Odometry
+    from rclpy.serialization import deserialize_message
+
+    reader = rosbag2_py.SequentialReader()
+    reader.open(rosbag2_py.StorageOptions(uri=str(path), storage_id=metadata['storage_identifier']),
+                rosbag2_py.ConverterOptions('', ''))
+    reader.set_filter(rosbag2_py.StorageFilter(topics=[EKF]))
+    samples = []
+    while reader.has_next():
+        message = deserialize_message(reader.read_next()[1], Odometry)
+        frame = message.header.frame_id
+        if (not frame or message.child_frame_id != 'base_link'
+                or not 0 <= message.header.stamp.nanosec < 1_000_000_000):
+            continue
+        try:
+            stamp = stamp_ns(message.header.stamp)
+            point = planar(pose(message.pose.pose))
+        except ValueError:
+            continue
+        samples.append((stamp, frame, point))
+    return samples
 
 
 def read_bag(path):

@@ -136,3 +136,19 @@ def test_single_observed_pose_at_end_has_no_invented_loss(run):
     assert result['outcome'] == 'partial_tracking' and result['tracking_time_fraction'] == 0.
     assert result['segments'][0]['points'] == [[6., 0]]
     assert result['gaps'] == []
+
+
+def test_ekf_overlay_is_optional_and_keeps_each_segment_endpoint(run, monkeypatch):
+    store, folder, _, save = run
+    save([('tracking', 0, 1), ('tracking', 0, 1.4)])
+    assert view.load_result(store, 'trial')['ekf_segments'] == []
+    report = json.loads((folder / 'report.json').read_text())
+    atomic_json(folder / 'report.json', dict(report, ekf_trajectory='ekf.json'))
+    atomic_json(folder / 'ekf.json', [[[0, 0], [1, 1], [2, 2]], [[4, 4]]])
+    monkeypatch.setattr(view, 'SAMPLE_BUDGET', 2)
+    result = view.load_result(store, 'trial')
+    assert result['ekf_segments'] == [[[0, 0], [2, 2]], [[4, 4]]]
+    assert result['ekf_issue'] is None
+    atomic_json(folder / 'ekf.json', [[[0, 'bogus']]])
+    result = view.load_result(store, 'trial')
+    assert result['segments'] and result['ekf_segments'] == [] and result['ekf_issue']

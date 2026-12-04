@@ -402,6 +402,13 @@ def validate(args, children):
         else:
             result.update(run_ros(args, meta, bag, topics, duration, report, output, rviz=rviz))
         result.update(report.summary(), trajectory='trajectory.csv')
+        if result['pose_samples']:
+            from .replay_ekf import save_overlay
+            try:
+                result.update(save_overlay(bag, output, stereo))
+            except (KeyError, OSError, RuntimeError, ValueError, csv.Error) as error:
+                result['ekf_issue'] = f'EKF 軌跡を読み取れません: {error}'
+                print(result['ekf_issue'], file=sys.stderr, flush=True)
         print(f"{result['outcome']}  追跡時間率 {result['tracking_time_fraction']:.1%}  "
               f"有効姿勢 {result['pose_samples']} 件", flush=True)
     except KeyboardInterrupt:

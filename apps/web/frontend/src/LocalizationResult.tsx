@@ -20,13 +20,15 @@ function Endpoint({title, sample}: {title: string; sample: Observation | null}) 
 interface Props {result: ValidationResult; jobs: Job[]; onLog: (id: string) => void}
 export function LocalizationResult(props: Props) {
   const lines = useMemo(() => savedLines(props.result.document), [props.result.document]);
+  const [showEkf, setShowEkf] = useState(false);
   const [line, chooseLine] = useState<LineKind>(() => lines[0] || 'raceline');
   const [time, seek] = useState(props.result.first_tracking_delay_s ?? 0);
   const [config, applyConfig] = useState<ControlConfig | null>(null);
   const [speedSettings,setSpeedSettings] = useState<SpeedSettings | null>(null);
-  return <LineResult speedSettings={speedSettings} setSpeedSettings={setSpeedSettings} key={line} config={config} applyConfig={applyConfig} {...props} lines={lines} line={line} chooseLine={chooseLine} time={time} seek={seek}/>;
+  return <LineResult showEkf={showEkf} setShowEkf={setShowEkf} speedSettings={speedSettings} setSpeedSettings={setSpeedSettings} key={line} config={config} applyConfig={applyConfig} {...props} lines={lines} line={line} chooseLine={chooseLine} time={time} seek={seek}/>;
 }
-function LineResult({result, jobs, onLog, line, lines, chooseLine, time, seek, config, applyConfig, speedSettings, setSpeedSettings}: Props & {
+function LineResult({result, jobs, onLog, showEkf, setShowEkf, line, lines, chooseLine, time, seek, config, applyConfig, speedSettings, setSpeedSettings}: Props & {
+  showEkf: boolean; setShowEkf: (value: boolean) => void;
   speedSettings: SpeedSettings | null; setSpeedSettings: (value:SpeedSettings | null) => void;
   config: ControlConfig | null; applyConfig: (c: ControlConfig | null) => void;
   line: LineKind; lines: LineKind[]; chooseLine: (line: LineKind) => void; time: number; seek: (t: number) => void;
@@ -64,11 +66,16 @@ function LineResult({result, jobs, onLog, line, lines, chooseLine, time, seek, c
     <ReplayPlanControls speedSettings={speedSettings} setSpeedSettings={setSpeedSettings} line={line} lines={lines} choose={chooseLine} time={time} seek={seekFromTimeline} selection={selection} issue={planningIssue} plan={plan} onLog={onLog} config={config} applyConfig={applyConfig}/>
     <div className="validation-review-grid">
       <section className="validation-map" aria-label={LINE_NAMES[line] + ' と推定軌跡'}>
-        <h4>{LINE_NAMES[line]} と推定軌跡</h4>
+        <div className="validation-gap-title"><h4>{LINE_NAMES[line]} と推定軌跡</h4>
+          {!issue && !!result.ekf_segments?.length && <label className="validation-ekf-toggle">
+            <input type="checkbox" checked={showEkf} onChange={event => setShowEkf(event.target.checked)}/>
+            <i/>RPM＋IMU EKF
+          </label>}
+        </div>
         {issue ? <p className="inline-note" role="status">{issue}</p> :
           <><div className="validation-map-frame">
             <MapCanvas doc={result.document} mode="pan" overlay={overlay} selectedGap={selection} onSelectGap={setSelected}
-              referenceLine={line} controlTarget={plan.frame?.valid ? controlOverlay(plan.frame.control, plan.frame.vehicle_pose) : undefined} pose={plan.frame?.vehicle_pose} forwardPath={plan.frame?.valid ? plan.frame.trajectory : undefined}/>
+              referenceLine={line} ekfSegments={showEkf ? result.ekf_segments : undefined} controlTarget={plan.frame?.valid ? controlOverlay(plan.frame.control, plan.frame.vehicle_pose) : undefined} pose={plan.frame?.vehicle_pose} forwardPath={plan.frame?.valid ? plan.frame.trajectory : undefined}/>
           </div>
           <div className="validation-legend" aria-label="地図の凡例">
             <ReferenceLineLegend raceline={line === 'raceline' ? result.document?.lines.raceline : undefined}>
@@ -78,6 +85,7 @@ function LineResult({result, jobs, onLog, line, lines, chooseLine, time, seek, c
             <span><i className="before"/>途絶前の最終姿勢</span><span><i className="after"/>復帰後の初回姿勢</span>
           </div>
           </>}
+        {!issue && result.pose_samples !== null && result.ekf_issue && <p className="small-note">{result.ekf_issue}</p>}
         {result.pose_samples === 0 && <p className="small-note">この走行では地図上の姿勢を確定できませんでした。</p>}
         {result.pose_samples !== null && result.displayed_samples < result.pose_samples && !issue &&
           <p className="small-note">描画 {result.displayed_samples.toLocaleString()} / {result.pose_samples.toLocaleString()} 点（区間の始点・終点を保持）</p>}

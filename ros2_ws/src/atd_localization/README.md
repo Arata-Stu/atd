@@ -43,6 +43,8 @@ ros2 run atd_localization validate_bag
 
 RealSense の右 IR `CameraInfo` は、左光学 frame と右側の基線を含む投影行列を持つ場合がある。D455 の左右トピックではこの形式も受理し、左右の画像 frame・解像度と `base_link` から左右光学 frame への静的 TF はそれぞれ検査する。元の bag や校正行列は書き換えない。
 
+Web UI の自己位置検証で **RPM＋IMU EKF** をオンにすると、記録済みの `/localization/rpm_imu/odom` を地図に重ねる。EKF の各原点は、最初に同時刻で比較できた地図上の姿勢に位置・向きを一度合わせる。cuVSLAM の再照合時も変換を固定し、EKF の観測が途切れたところは線を切る。旧検証結果に追加する場合は、EKF を収録した元 bag で再検証する。
+
 ### 地図補正を cuVGL に任せる
 
 Notebook コンテナで同じ地図と bag を指定して比較する。

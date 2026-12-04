@@ -290,3 +290,8 @@
 .remote-tree-label { cursor: pointer; }
 .remote-tree-bag > .button { flex: 0 0 auto; }
 .remote-tree-note { margin: 0; padding: 8px 18px; font-size: 12px; }
+
+
+.validation-ekf-toggle { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; cursor: pointer; }
+.validation-ekf-toggle input { margin: 0; accent-color: #7553a1; }
+.validation-ekf-toggle i { width: 16px; border-top: 2px dashed #7553a1; }

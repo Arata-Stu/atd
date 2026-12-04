@@ -338,3 +338,27 @@ def test_rejects_invalid_vgl_frequency(options):
     with pytest.raises(SystemExit) as exc:
         replay.main(options)
     assert exc.value.code == 2
+
+
+def test_saved_map_ekf_keeps_one_alignment_and_breaks_unobserved_jumps(tmp_path, monkeypatch):
+    from atd_localization import replay_ekf
+
+    start = 10_000_000_000
+    samples = [(start + offset, frame, (x, 0., 0.)) for offset, frame, x in (
+        (0, 'first', 0.), (100_000_000, 'first', 1.), (200_000_000, 'first', 2.),
+        (600_000_000, 'first', 6.), (700_000_000, 'first', 7.),
+        (800_000_000, 'second', 0.), (900_000_000, 'second', 1.),
+    )]
+    monkeypatch.setattr(replay_ekf, 'load_metadata', lambda _: {})
+    monkeypatch.setattr(replay_ekf, 'recorded_ekf', lambda *_: samples)
+    rows = ['stamp_ns,x_m,y_m,z_m,qx,qy,qz,qw']
+    for offset, x in [(50_000_000, 10.5), (600_000_000, 50.), (800_000_000, 20.)]:
+        rows.append(f'{start + offset},{x},3,0,0,0,0,1')
+    (tmp_path / 'trajectory.csv').write_text('\n'.join(rows) + '\n')
+
+    assert replay_ekf.save_overlay(tmp_path, tmp_path, {
+        'first_stamp_ns': start, 'last_stamp_ns': start + 900_000_000
+    }) == {'ekf_trajectory': 'ekf.json'}
+    assert json.loads((tmp_path / 'ekf.json').read_text()) == [
+        [[11., 3.], [12., 3.]], [[16., 3.], [17., 3.]], [[20., 3.], [21., 3.]]
+    ]

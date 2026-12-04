@@ -21,14 +21,18 @@ interface Props {result: ValidationResult; jobs: Job[]; onLog: (id: string) => v
 export function LocalizationResult(props: Props) {
   const lines = useMemo(() => savedLines(props.result.document), [props.result.document]);
   const [showEkf, setShowEkf] = useState(false);
+  const [showCorrected, setShowCorrected] = useState(false);
   const [line, chooseLine] = useState<LineKind>(() => lines[0] || 'raceline');
   const [time, seek] = useState(props.result.first_tracking_delay_s ?? 0);
   const [config, applyConfig] = useState<ControlConfig | null>(null);
   const [speedSettings,setSpeedSettings] = useState<SpeedSettings | null>(null);
-  return <LineResult showEkf={showEkf} setShowEkf={setShowEkf} speedSettings={speedSettings} setSpeedSettings={setSpeedSettings} key={line} config={config} applyConfig={applyConfig} {...props} lines={lines} line={line} chooseLine={chooseLine} time={time} seek={seek}/>;
+  return <LineResult showEkf={showEkf} setShowEkf={setShowEkf} showCorrected={showCorrected} setShowCorrected={setShowCorrected}
+    speedSettings={speedSettings} setSpeedSettings={setSpeedSettings} key={line} config={config} applyConfig={applyConfig}
+    {...props} lines={lines} line={line} chooseLine={chooseLine} time={time} seek={seek}/>;
 }
-function LineResult({result, jobs, onLog, showEkf, setShowEkf, line, lines, chooseLine, time, seek, config, applyConfig, speedSettings, setSpeedSettings}: Props & {
+function LineResult({result, jobs, onLog, showEkf, setShowEkf, showCorrected, setShowCorrected, line, lines, chooseLine, time, seek, config, applyConfig, speedSettings, setSpeedSettings}: Props & {
   showEkf: boolean; setShowEkf: (value: boolean) => void;
+  showCorrected: boolean; setShowCorrected: (value: boolean) => void;
   speedSettings: SpeedSettings | null; setSpeedSettings: (value:SpeedSettings | null) => void;
   config: ControlConfig | null; applyConfig: (c: ControlConfig | null) => void;
   line: LineKind; lines: LineKind[]; chooseLine: (line: LineKind) => void; time: number; seek: (t: number) => void;
@@ -67,15 +71,23 @@ function LineResult({result, jobs, onLog, showEkf, setShowEkf, line, lines, choo
     <div className="validation-review-grid">
       <section className="validation-map" aria-label={LINE_NAMES[line] + ' と推定軌跡'}>
         <div className="validation-gap-title"><h4>{LINE_NAMES[line]} と推定軌跡</h4>
-          {!issue && !!result.ekf_segments?.length && <label className="validation-ekf-toggle">
+          {!issue && !!result.ekf_segments?.length && <div className="validation-ekf-toggles">
+          <label className="validation-ekf-toggle">
             <input type="checkbox" checked={showEkf} onChange={event => setShowEkf(event.target.checked)}/>
             <i/>RPM＋IMU EKF
+          </label>
+          {!!result.ekf_corrected_segments?.length && <label className="validation-ekf-toggle corrected">
+            <input type="checkbox" checked={showCorrected} onChange={event => setShowCorrected(event.target.checked)}/>
+            <i/>EKF（地図姿勢で補正）
           </label>}
+          </div>}
         </div>
         {issue ? <p className="inline-note" role="status">{issue}</p> :
           <><div className="validation-map-frame">
             <MapCanvas doc={result.document} mode="pan" overlay={overlay} selectedGap={selection} onSelectGap={setSelected}
-              referenceLine={line} ekfSegments={showEkf ? result.ekf_segments : undefined} controlTarget={plan.frame?.valid ? controlOverlay(plan.frame.control, plan.frame.vehicle_pose) : undefined} pose={plan.frame?.vehicle_pose} forwardPath={plan.frame?.valid ? plan.frame.trajectory : undefined}/>
+              referenceLine={line} ekfSegments={showEkf ? result.ekf_segments : undefined}
+              correctedEkfSegments={showCorrected ? result.ekf_corrected_segments : undefined}
+              controlTarget={plan.frame?.valid ? controlOverlay(plan.frame.control, plan.frame.vehicle_pose) : undefined} pose={plan.frame?.vehicle_pose} forwardPath={plan.frame?.valid ? plan.frame.trajectory : undefined}/>
           </div>
           <div className="validation-legend" aria-label="地図の凡例">
             <ReferenceLineLegend raceline={line === 'raceline' ? result.document?.lines.raceline : undefined}>
@@ -86,6 +98,7 @@ function LineResult({result, jobs, onLog, showEkf, setShowEkf, line, lines, choo
           </div>
           </>}
         {!issue && result.pose_samples !== null && result.ekf_issue && <p className="small-note">{result.ekf_issue}</p>}
+        {!issue && result.pose_samples !== null && result.ekf_corrected_issue && <p className="small-note">{result.ekf_corrected_issue}</p>}
         {result.pose_samples === 0 && <p className="small-note">この走行では地図上の姿勢を確定できませんでした。</p>}
         {result.pose_samples !== null && result.displayed_samples < result.pose_samples && !issue &&
           <p className="small-note">描画 {result.displayed_samples.toLocaleString()} / {result.pose_samples.toLocaleString()} 点（区間の始点・終点を保持）</p>}

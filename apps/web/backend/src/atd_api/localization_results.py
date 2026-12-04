@@ -185,13 +185,13 @@ def _gap(before, after, end_s, cause):
                 before=left, after=right)
 
 
-def _ekf_overlay(folder, report):
-    if 'ekf_trajectory' not in report:
-        return [], report.get('ekf_issue') or 'この検証結果に EKF 軌跡がありません。'
+def _ekf_overlay(folder, report, key, filename, absent):
+    if key not in report:
+        return [], absent
     try:
-        if report['ekf_trajectory'] != 'ekf.json':
+        if report[key] != filename:
             raise ValueError('保存ファイル名が不正です')
-        segments = read_json(confined(folder, 'ekf.json'))
+        segments = read_json(confined(folder, filename))
         if not isinstance(segments, list) or not segments or any(not s or not _points(s) for s in segments):
             raise ValueError('軌跡の点列が不正です')
         total = sum(map(len, segments))
@@ -210,7 +210,7 @@ def load_result(store, run_id):
                   hdmap_sha256=report['hdmap_sha256'], document=doc, map_issue=issue,
                   error=report.get('error'), segments=[], gaps=[], states=[], pose_samples=None, displayed_samples=0,
                   first_tracking_delay_s=None, tracking_time_fraction=None, stereo_duration_s=None,
-                  ekf_segments=[], ekf_issue=None)
+                  ekf_segments=[], ekf_issue=None, ekf_corrected_segments=[], ekf_corrected_issue=None)
     if report['outcome'] in ('failed', 'cancelled'):
         return result
     try:
@@ -233,9 +233,15 @@ def load_result(store, run_id):
         # A single fix exactly at the end has zero duration; it is not evidence of a loss.
         if segments and not report['tail_tracked'] and (tail or duration - segments[-1]['end_s'] > _metric(report['tail_tolerance_s'])):
             gaps.append(_gap(segments[-1], None, duration, tail))
-        ekf_segments, ekf_issue = _ekf_overlay(folder, report)
+        ekf_segments, ekf_issue = _ekf_overlay(folder, report, 'ekf_trajectory', 'ekf.json',
+                                               report.get('ekf_issue') or 'この検証結果に EKF 軌跡がありません。')
+        corrected, corrected_issue = _ekf_overlay(
+            folder, report, 'ekf_corrected_trajectory', 'ekf_corrected.json',
+            report.get('ekf_corrected_issue') or (
+                '補正後の EKF 軌跡を表示するには、元の bag で再検証してください。' if ekf_segments else None))
         return dict(result, segments=segments, states=states, gaps=gaps, pose_samples=report['pose_samples'],
                     ekf_segments=ekf_segments, ekf_issue=ekf_issue,
+                    ekf_corrected_segments=corrected, ekf_corrected_issue=corrected_issue,
                     displayed_samples=sum(len(s['points']) for s in segments), stereo_duration_s=duration,
                     first_tracking_delay_s=_metric(report['first_tracking_delay_s']) if segments else None,
                     tracking_time_fraction=fraction)

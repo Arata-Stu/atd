@@ -16,10 +16,11 @@ interface Props {
   controlTarget?: ControlOverlay;
   groundTruth?: GazeboGroundTruth | null;
   ekfSegments?: Point[][];
+  correctedEkfSegments?: Point[][];
   overlay?: TrajectoryOverlay; selectedGap?: {index: number} | null; onSelectGap?: (index: number | null) => void;
   pose?: { x?: number; y?: number; yaw?: number } | null; fitKey?: number; autoFit?: boolean; trail?: Point[];
 }
-export function MapCanvas({ doc, cloud, target = 'left', mode = 'select', visible = {}, onChange, pose, fitKey = 0, autoFit = false, trail = [], overlay, ekfSegments, selectedGap, onSelectGap, referenceLine, forwardPath, planPose, controlTarget, groundTruth }: Props) {
+export function MapCanvas({ doc, cloud, target = 'left', mode = 'select', visible = {}, onChange, pose, fitKey = 0, autoFit = false, trail = [], overlay, ekfSegments, correctedEkfSegments, selectedGap, onSelectGap, referenceLine, forwardPath, planPose, controlTarget, groundTruth }: Props) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const manualView = useRef(false);
   const [size, setSize] = useState({ width: 0, height: 0 });
@@ -176,6 +177,7 @@ export function MapCanvas({ doc, cloud, target = 'left', mode = 'select', visibl
           path(points, '#16835e', 2.5);
         }
       }
+      for (const points of correctedEkfSegments ?? []) path(points, '#ac541c', 2.4, true);
       // Draw the selected endpoints last so overlapping observations remain inspectable.
       const ordered = selectedGap == null ? overlay.markers : [
         ...overlay.markers.filter(m => m.gapIndex !== selectedGap.index), ...overlay.markers.filter(m => m.gapIndex === selectedGap.index),
@@ -233,7 +235,7 @@ export function MapCanvas({ doc, cloud, target = 'left', mode = 'select', visibl
     const scaleWidth = Math.max(1, Math.floor(90 / view.scale / step)) * step * view.scale;
     ctx.strokeStyle = '#65796d'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(24, size.height - 31); ctx.lineTo(24 + scaleWidth, size.height - 31); ctx.stroke();
     ctx.fillStyle = '#65796d'; ctx.font = '11px ui-monospace, monospace'; ctx.fillText(`${(scaleWidth / view.scale).toFixed(step < 1 ? 1 : 0)} m`, 24, size.height - 40);
-  }, [doc, cloud, view, size, target, mode, selected, draft, visible, pose, project, onChange, trail, overlay, ekfSegments, selectedGap, referenceLine, raceStrokes, forwardPath, planPose, controlTarget, groundTruth]);
+  }, [doc, cloud, view, size, target, mode, selected, draft, visible, pose, project, onChange, trail, overlay, ekfSegments, correctedEkfSegments, selectedGap, referenceLine, raceStrokes, forwardPath, planPose, controlTarget, groundTruth]);
   const pointAt = (e: React.PointerEvent | React.WheelEvent): Point => { const rect = canvas.current!.getBoundingClientRect(); return [e.clientX - rect.left, e.clientY - rect.top]; };
   function zoomBy(factor: number) {
     manualView.current = true;

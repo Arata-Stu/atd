@@ -358,7 +358,26 @@ def test_saved_map_ekf_keeps_one_alignment_and_breaks_unobserved_jumps(tmp_path,
 
     assert replay_ekf.save_overlay(tmp_path, tmp_path, {
         'first_stamp_ns': start, 'last_stamp_ns': start + 900_000_000
-    }) == {'ekf_trajectory': 'ekf.json'}
+    }) == {'ekf_trajectory': 'ekf.json',
+           'ekf_corrected_issue': '同じ EKF 区間に対応する地図上の姿勢が 2 点以上必要です。'}
     assert json.loads((tmp_path / 'ekf.json').read_text()) == [
         [[11., 3.], [12., 3.]], [[16., 3.], [17., 3.]], [[20., 3.], [21., 3.]]
     ]
+
+
+def test_saved_map_ekf_fits_position_and_heading_using_multiple_map_fixes():
+    from math import pi
+    from atd_localization.replay_ekf import corrected_path
+
+    step = 100_000_000
+    samples = [(i * step, 'ekf', (i / 10., 0., 0.)) for i in (*range(41), 44, 45)]
+    fixes = [(5 * step // 2, (10., 3.25, pi / 2)),
+             (20 * step, (10., 5.5, pi / 2)),
+             (40 * step, (10., 8., pi / 2)),
+             (45 * step, (20., 10., 0.))]
+    (points,) = corrected_path(samples, fixes, 0, 45 * step)
+    assert len(points) == 39   # Includes the interpolated first fix and ends before the EKF gap.
+    assert [x for x, _ in points] == pytest.approx([10.] * len(points))
+    assert 3.25 < points[0][1] < 3.75
+    assert 7.5 < points[-1][1] < 8.
+    assert all(0 < b[1] - a[1] < .2 for a, b in zip(points, points[1:]))

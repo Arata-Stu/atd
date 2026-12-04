@@ -149,6 +149,11 @@ def test_ekf_overlay_is_optional_and_keeps_each_segment_endpoint(run, monkeypatc
     result = view.load_result(store, 'trial')
     assert result['ekf_segments'] == [[[0, 0], [2, 2]], [[4, 4]]]
     assert result['ekf_issue'] is None
+    assert '再検証' in result['ekf_corrected_issue']
+    atomic_json(folder / 'report.json', dict(report, ekf_trajectory='ekf.json',
+                                             ekf_corrected_trajectory='ekf_corrected.json'))
+    atomic_json(folder / 'ekf_corrected.json', [[[0, 1], [1, 2], [2, 3]]])
+    assert view.load_result(store, 'trial')['ekf_corrected_segments'] == [[[0, 1], [2, 3]]]
     atomic_json(folder / 'ekf.json', [[[0, 'bogus']]])
     result = view.load_result(store, 'trial')
     assert result['segments'] and result['ekf_segments'] == [] and result['ekf_issue']

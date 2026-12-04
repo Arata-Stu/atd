@@ -61,6 +61,10 @@ class Relative(TransferRequest):
     relative: str = ''
 
 
+class PullBatch(TransferRequest):
+    relatives: list[str] = Field(min_length=1)
+
+
 class Push(TransferRequest):
     id: str
 
@@ -345,6 +349,21 @@ def create_app(record_root=None, result_root=None, static_dir=None):
         if confined(store.record_root, relative, False).exists():
             raise ValueError('受信先が既に存在します')
         return jobs.start('pull', dict(connection=p, relative=relative), ['transfer', 'record:' + relative], 'SCP bag 受信: ' + relative)
+
+    @app.post('/api/transfer/pull-batch')
+    def pull_batch(body: PullBatch):
+        p = transfer_connection(body.expected_connection)
+        relatives = []
+        for value in body.relatives:
+            path = Path(transfers.relative(value))
+            if path == Path('.'):
+                raise ValueError('bag ディレクトリを選択してください')
+            name = path.as_posix()
+            if name not in relatives:
+                relatives.append(name)
+        return jobs.start('pull', dict(connection=p, relatives=relatives),
+                          ['transfer', *('record:' + name for name in relatives)],
+                          f'SCP bag 一括受信 · {len(relatives)} 件')
 
     @app.post('/api/transfer/push')
     def push(body: Push):

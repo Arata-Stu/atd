@@ -2,6 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { api } from './api';
 import type { Job } from './types';
 import { JobLog } from './JobLog';
+import { TransferProgress } from './TransferProgress';
 import { Icon } from './ui';
 import { ACTIVE, STATUS } from './job_status';
 import { calibrationHash, receivedBag } from './calibration';
@@ -50,6 +51,11 @@ export function App() {
   const dirty = useRef(false);
   const notify = useCallback((message: string, error = false) => setNotice({ message, error }), []);
   const onDirty = useCallback((value: boolean) => { dirty.current = value; }, []);
+  useEffect(() => {
+    if (!notice || notice.error) return;
+    const timer = window.setTimeout(() => setNotice(null), 4500);
+    return () => window.clearTimeout(timer);
+  }, [notice]);
   const refreshJobs = useCallback(async () => { const result = await api<{ items: Job[] }>('jobs'); setJobs(result.items); setConnected(true); }, []);
   const updateJobList = useCallback(() => { void refreshJobs().catch(e => notify(e.message, true)); }, [refreshJobs, notify]);
   function openJobLog(id: string) {
@@ -110,7 +116,7 @@ export function App() {
       <div className="page-container">
         <Suspense fallback={<p role="status">画面を読み込んでいます…</p>}>
           {page === 'map' && <MapWorkspace notify={notify} onDirty={onDirty} onJob={updateJobList} jobs={jobs} onTransfer={() => navigate('transfer')}/>}
-          {page === 'transfer' && <TransferWorkspace notify={notify} onJob={updateJobList} jobs={jobs} onCalibration={bag => navigate('calibration', bag)}/>}
+          {page === 'transfer' && <TransferWorkspace notify={notify} onJob={updateJobList} onLog={openJobLog} jobs={jobs} onCalibration={bag => navigate('calibration', bag)}/>}
           {page === 'localization' && <LocalizationWorkspace jobs={jobs} onLog={openJobLog}/>}
           {page === 'live' && <LiveWorkspace notify={notify} capture={capture} onCapture={showCapture}/>}
           {page === 'input' && <InputWorkspace notify={notify} onDirty={onDirty} jobs={jobs} onLog={openJobLog}/>}
@@ -126,7 +132,7 @@ export function App() {
     </main>
     {notice && <div className={'toast ' + (notice.error ? 'error' : '')} role={notice.error ? 'alert' : 'status'}><Icon name={notice.error ? 'info' : 'check'} size={19}/><span>{notice.message}</span><button className="icon-button" aria-label="通知を閉じる" onClick={() => setNotice(null)}><Icon name="close" size={16}/></button></div>}
     <button className={'jobs-trigger ' + (active.length ? 'running' : '')} onClick={() => setDrawer(!drawer)} aria-expanded={drawer}><Icon name="list" size={18}/><span>ジョブ</span><b>{active.length || jobs.length}</b><Icon name={drawer ? 'close' : 'chevron'} size={15}/></button>
-    {drawer && <section className="jobs-drawer" aria-label="ジョブとログ"><header><div><span className="eyebrow">ACTIVITY</span><h3>ジョブとログ</h3></div><div className="button-row"><button className="button small" onClick={() => setManageHistory(true)}>履歴を整理</button><button className="icon-button" aria-label="ジョブを閉じる" onClick={() => setDrawer(false)}><Icon name="close"/></button></div></header><div className="jobs-layout"><div className="jobs-list">{jobs.map(job => <button key={job.id} className={jobId === job.id ? 'selected' : ''} onClick={() => setJobId(job.id)}><span className={'job-state ' + job.status}>{job.cancel_requested && ACTIVE.has(job.status) ? '停止要求中' : STATUS[job.status] || job.status}</span><strong>{job.title || job.kind || job.id}</strong><small>{job.message || job.id}</small></button>)}{!jobs.length && <p className="panel-empty">実行した処理はここに表示されます。</p>}</div><JobLog key={jobId} jobId={jobId} title={selectedJob?.title || '実行ログ'}>
+    {drawer && <section className="jobs-drawer" aria-label="ジョブとログ"><header><div><span className="eyebrow">ACTIVITY</span><h3>ジョブとログ</h3></div><div className="button-row"><button className="button small" onClick={() => setManageHistory(true)}>履歴を整理</button><button className="icon-button" aria-label="ジョブを閉じる" onClick={() => setDrawer(false)}><Icon name="close"/></button></div></header><div className="jobs-layout"><div className="jobs-list">{jobs.map(job => <button key={job.id} className={jobId === job.id ? 'selected' : ''} onClick={() => setJobId(job.id)}><span className={'job-state ' + job.status}>{job.cancel_requested && ACTIVE.has(job.status) ? '停止要求中' : STATUS[job.status] || job.status}</span><strong>{job.title || job.kind || job.id}</strong><small>{job.message || job.id}</small></button>)}{!jobs.length && <p className="panel-empty">実行した処理はここに表示されます。</p>}</div><JobLog key={jobId} jobId={jobId} title={selectedJob?.title || '実行ログ'} details={<TransferProgress job={selectedJob}/>}>
         {received && page !== 'calibration' && <button className="button small" onClick={() => navigate('calibration', received)}>この bag を車両校正へ</button>}
         {selectedJob && ACTIVE.has(selectedJob.status) && <button className="button small" disabled={!!selectedJob.cancel_requested} onClick={async () => {
           try { await api(`jobs/${encodeURIComponent(jobId)}/cancel`, {}); await refreshJobs(); notify('停止を要求しました'); }

@@ -31,6 +31,9 @@ export interface Job {
   id: string; title?: string; kind?: string; status: string; message?: string;
   created_at?: string; started_at?: string; finished_at?: string; progress?: number;
   cancel_requested?: boolean;
+  transfer_progress?: { phase: 'preparing' | 'copying' | 'verifying'; transferred_bytes: number;
+    total_bytes: number | null; bytes_per_second: number | null };
+  transfer_batch?: { index: number; count: number; target: string };
   action?: string; resources?: string[]; result?: { map?: string; revision?: number; pointcloud_ready?: boolean; [key: string]: unknown } | null;
   [key: string]: unknown;
 }

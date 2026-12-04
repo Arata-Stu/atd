@@ -422,7 +422,8 @@ def test_spaces_unicode_scp_pull_and_reserve_response_loss(tmp_path, monkeypatch
     class Work:
         def check(self): pass
         def log(self, text): pass
-        def run(self, argv):
+        def transfer_progress(self, *args, **kwargs): pass
+        def run(self, argv, *, on_poll):
             assert argv[0] == 'scp' and '-O' not in argv
             assert argv[-2] == 'admin@jetson:' + str(remote_records / bag_relative)
             shutil.copytree(Path(argv[-2].split(':', 1)[1]), Path(argv[-1]))
@@ -434,6 +435,66 @@ def test_spaces_unicode_scp_pull_and_reserve_response_loss(tmp_path, monkeypatch
         module.push(store, Work(), config, 'map')
     assert calls[-1][0] == 'cleanup'
     assert not list(remote_maps.iterdir())
+
+
+def test_pull_batch_accepts_one_job_and_preserves_selection_order(client, monkeypatch):
+    from unittest.mock import Mock
+
+    config = dict(client.get('/api/connection').json(), host='192.168.55.1')
+    assert client.put('/api/connection', json=config).status_code == 200
+    start = Mock(return_value={'id': 'batch'})
+    monkeypatch.setattr(client.app.state.jobs, 'start', start)
+    route = '/api/transfer/pull-batch'
+    reply = client.post(route, json={'relatives': ['folder/b', 'a', 'folder//b'], 'expected_connection': config})
+    assert reply.status_code == 200 and reply.json() == {'id': 'batch'}
+    action, payload, resources, _title = start.call_args.args
+    assert action == 'pull'
+    assert payload['relatives'] == ['folder/b', 'a']
+    assert resources == ['transfer', 'record:folder/b', 'record:a']
+    assert client.post(route, json={'relatives': ['../elsewhere']}).status_code == 400
+
+
+def test_scp_progress_reports_bytes_rate_and_verification(monkeypatch):
+    from unittest.mock import Mock
+
+    from atd_api import transfers
+
+    clock = [0.]
+    monkeypatch.setattr(transfers.time, 'monotonic', lambda: clock[0])
+    task = Mock()
+    measure = Mock(side_effect=[30, OSError('sample unavailable'), 75])
+    def scp(_argv, *, on_poll):
+        for clock[0] in (.2, 2., 3., 4., 6.):
+            on_poll()
+    task.run.side_effect = scp
+
+    transfers._copy(task, ['scp'], {'file.mcap': {'size': 100}}, measure)
+
+    assert [entry.args for entry in task.transfer_progress.call_args_list] == [
+        ('copying',), ('copying', 30, 100, 15.), ('copying', 30, 100, None),
+        ('copying', 75, 100, 11.25), ('verifying', 100, 100)]
+    assert '照合中' in task.transfer_progress.call_args.kwargs['message']
+
+
+def test_scp_batch_continues_sequentially_after_a_failed_bag(monkeypatch):
+    from unittest.mock import Mock
+
+    from atd_api import transfers
+
+    task = Mock(state={})
+    attempted = []
+    def pull(_store, work, _config, bag):
+        assert work is task
+        assert work.state['transfer_batch']['index'] == len(attempted) + 1
+        attempted.append(bag)
+        if bag == 'second':
+            raise ValueError('already downloaded')
+    monkeypatch.setattr(transfers, 'pull', pull)
+    result = transfers.pull_batch(None, task, {}, ['first', 'second', 'third'])
+    assert attempted == ['first', 'second', 'third']
+    assert result['records'] == ['first', 'third']
+    assert result['failures'] == [{'record': 'second', 'reason': 'already downloaded'}]
+    assert task.state['result'] == result
 
 
 @pytest.mark.parametrize('value', ['../out', '階層/../out', 'foo\x00bar', 'foo\nbar', '-option', 'foo*', 'foo?', 'foo[0]', 'foo$HOME', 'foo;pwd', 'foo`pwd`', 'foo|pwd', 'foo\\bar'])

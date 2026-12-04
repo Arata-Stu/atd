@@ -9,6 +9,7 @@ import re
 import shlex
 import shutil
 import signal
+import stat
 import time
 import subprocess
 import tempfile
@@ -80,7 +81,7 @@ def inventory(root, check=lambda: None):
 
 # クライアントから任意の Python / shell を渡す窓口は提供しない。
 REMOTE = r'''
-import hashlib,json,os,pathlib,re,shutil,sys
+import hashlib,json,os,pathlib,re,shutil,stat,sys
 
 def path(root,relative=''):
     root=pathlib.Path(root)
@@ -121,6 +122,15 @@ try:
     elif action=='reserve':
         if not target.name.startswith('.atd-upload-'): raise ValueError('invalid stage')
         target.mkdir(parents=False,exist_ok=False); result={'ok':True}
+    elif action=='progress':
+        if not re.fullmatch(r'\.atd-upload-[a-f0-9]{32}', target.name): raise ValueError('invalid stage')
+        bundle=path(target,'bundle')
+        size=0
+        for current,dirs,names in os.walk(bundle,followlinks=False):
+            for name in names:
+                observed=(pathlib.Path(current)/name).lstat()
+                if stat.S_ISREG(observed.st_mode): size+=observed.st_size
+        result={'bytes':size}
     elif action=='publish':
         if not target.name.startswith('.atd-upload-'): raise ValueError('invalid stage')
         source=path(target,'bundle'); dest=path(b['root'],b['destination'])
@@ -138,18 +148,18 @@ except Exception as e:
 '''
 
 
-def request(raw, action, root, relative_path='', task=None, **extra):
+def request(raw, action, root, relative_path='', task=None, *, timeout=120, **extra):
     p = connection(raw)
     body = dict(action=action, root=root, relative=relative(relative_path), **extra)
     argv = ['ssh', *OPTIONS, '-p', str(p['port']), f"{p['user']}@{p['host']}", 'python3 -c ' + shlex.quote(REMOTE)]
     if task is None:
         try:
-            result = subprocess.run(argv, input=json.dumps(body), text=True, capture_output=True, timeout=120)
+            result = subprocess.run(argv, input=json.dumps(body), text=True, capture_output=True, timeout=timeout)
         except subprocess.TimeoutExpired as error:
             raise ValueError('SSH 応答がタイムアウトしました。変更要求の結果は未確認です。状態を確認してください') from error
     else:
         process = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True)
-        first, deadline = True, time.monotonic() + 120
+        first, deadline = True, time.monotonic() + timeout
         try:
             while True:
                 task.check()
@@ -178,6 +188,47 @@ def request(raw, action, root, relative_path='', task=None, **extra):
     return response
 
 
+def _received_bytes(root, files):
+    size = 0
+    for name, expected in files.items():
+        try:
+            observed = (root / name).lstat()
+        except FileNotFoundError:
+            continue
+        if stat.S_ISREG(observed.st_mode):
+            size += min(observed.st_size, expected['size'])
+    return size
+
+
+def _copy(task, argv, files, measure):
+    total = sum(entry['size'] for entry in files.values())
+    previous_at, transferred = time.monotonic(), 0
+    next_poll = previous_at + 1.
+    task.transfer_progress('copying', total=total)
+
+    def update():
+        nonlocal previous_at, transferred, next_poll
+        if time.monotonic() < next_poll:
+            return
+        try:
+            observed = measure()
+        except (OSError, ValueError):
+            observed = None
+        now = time.monotonic()
+        next_poll = now + 2.
+        rate = None
+        if type(observed) is int and observed >= 0:
+            current = max(transferred, min(observed, total))
+            elapsed = now - previous_at
+            rate = (current - transferred) / elapsed if elapsed > 0 else None
+            previous_at, transferred = now, current
+        task.transfer_progress('copying', transferred, total, rate)
+
+    # Small transfers can finish between samples. SCP completion supplies the final size.
+    task.run(argv, on_poll=update)
+    task.transfer_progress('verifying', total, total, message='転送完了。ファイルの照合中です')
+
+
 def pull(store, task, raw, bag):
     p, bag = connection(raw), relative(bag)
     if not bag or bag == '.':
@@ -185,13 +236,17 @@ def pull(store, task, raw, bag):
     target = confined(store.record_root, bag, exists=False)
     if target.exists():
         raise ValueError('同名の bag があります')
+    task.transfer_progress('preparing', message='準備中。Jetson 側の bag を照合しています')
     before = request(p, 'inventory', p['record_root'], bag, task=task)['files']
     if 'metadata.yaml' not in before:
         raise ValueError('metadata.yaml がある録画停止済み bag を選択してください')
     store.record_root.mkdir(parents=True, exist_ok=True)
     stage = Path(tempfile.mkdtemp(prefix='.atd-pull-', dir=store.record_root))
     try:
-        task.run(['scp', *OPTIONS, '-P', str(p['port']), '-r', f"{p['user']}@{p['host']}:{p['record_root']}/{bag}", str(stage / 'bag')])
+        destination = stage / 'bag'
+        _copy(task, ['scp', *OPTIONS, '-P', str(p['port']), '-r',
+                     f"{p['user']}@{p['host']}:{p['record_root']}/{bag}", str(destination)],
+              before, lambda: _received_bytes(destination, before))
         task.check()
         if inventory(stage / 'bag', task.check) != before or request(p, 'inventory', p['record_root'], bag, task=task)['files'] != before:
             raise ValueError('bag の内容が変化したか、転送後の hash が一致しません')
@@ -206,9 +261,30 @@ def pull(store, task, raw, bag):
         shutil.rmtree(stage)
 
 
+def pull_batch(store, task, connection, relatives):
+    records, failures = [], []
+    for index, bag in enumerate(relatives, 1):
+        task.check()
+        task.state['transfer_batch'] = dict(index=index, count=len(relatives), target=bag)
+        task.transfer_progress('preparing', message=f'[{index}/{len(relatives)}] 受信: {bag}')
+        try:
+            pull(store, task, connection, bag)
+        except (OSError, ValueError) as error:
+            failures.append(dict(record=bag, reason=str(error)))
+            task.log(f'受信失敗: {bag} · {error}')
+        else:
+            records.append(bag)
+            task.log(f'受信済み: {bag}')
+        task.state['result'] = dict(records=records, failures=failures,
+                                    record=records[-1] if records else None, verified=not failures)
+        task.persist()
+    return task.state['result']
+
+
 def push(store, task, raw, key):
     p, key = connection(raw), identifier(key)
     from .exports import export_map
+    task.transfer_progress('preparing', message='準備中。送信する地図を確定しています')
     export_map(store, key)
     source = confined(store.maps_root, key)
     stage = '.atd-upload-' + uuid.uuid4().hex
@@ -221,7 +297,9 @@ def push(store, task, raw, key):
         try:
             # mkdir 後に応答が失われても、自分の UUID 一時領域を掃除する。
             request(p, 'reserve', p['map_root'], stage)
-            task.run(['scp', *OPTIONS, '-P', str(p['port']), '-r', str(bundle), f"{p['user']}@{p['host']}:{p['map_root']}/{stage}/"])
+            _copy(task, ['scp', *OPTIONS, '-P', str(p['port']), '-r', str(bundle),
+                         f"{p['user']}@{p['host']}:{p['map_root']}/{stage}/"], expected,
+                  lambda: request(p, 'progress', p['map_root'], stage, task=task, timeout=2).get('bytes'))
             task.check()
             return request(p, 'publish', p['map_root'], stage, destination=key, files=expected)
         finally:

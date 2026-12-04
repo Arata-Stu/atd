@@ -3,7 +3,7 @@ import { api } from './api';
 
 type LogPage = { text: string; start: number; offset: number };
 
-export function JobLog({ jobId, title, children }: { jobId: string; title: string; children: ReactNode }) {
+export function JobLog({ jobId, title, details, children }: { jobId: string; title: string; details?: ReactNode; children: ReactNode }) {
   const [log, setLog] = useState<LogPage | null>(null);
   const [following, setFollowing] = useState(true);
   const [loadingOlder, setLoadingOlder] = useState(false);
@@ -123,6 +123,7 @@ export function JobLog({ jobId, title, children }: { jobId: string; title: strin
         </button>}
       </div>
     </div>
+    {details}
     {error && <p className="inline-note" role="status">{error}</p>}
     {copyNotice && <p className="inline-note" role="status">{copyNotice}</p>}
     {manualCopy && <textarea aria-label="コピー用のエラー内容" readOnly rows={3} value={manualCopy}

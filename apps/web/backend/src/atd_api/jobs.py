@@ -241,7 +241,15 @@ class Task:
         self.state['message'] = text
         self.persist()
 
-    def run(self, argv, env=None, ros=False, allowed_exit_codes=(0,)):
+    def transfer_progress(self, phase, transferred=0, total=None, rate=None, *, message=None):
+        self.state['transfer_progress'] = dict(phase=phase, transferred_bytes=transferred,
+                                               total_bytes=total, bytes_per_second=rate)
+        if message:
+            self.log(message)
+        else:
+            self.persist()
+
+    def run(self, argv, env=None, ros=False, allowed_exit_codes=(0,), *, on_poll=None):
         self.check()
         self.log('実行: ' + ' '.join(map(str, argv)))
         if ros or argv[0] == 'ros2':
@@ -258,6 +266,8 @@ class Task:
         try:
             while process.poll() is None:
                 self.check()
+                if on_poll is not None:
+                    on_poll()
                 time.sleep(0.15)
             if process.returncode not in allowed_exit_codes:
                 raise ValueError(f'外部処理が終了コード {process.returncode} で失敗しました。ログを確認してください')

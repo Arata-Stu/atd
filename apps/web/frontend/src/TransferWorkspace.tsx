@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { api, bytes } from './api';
 import { receivedBag } from './calibration';
 import { NumberInput } from './NumberInput';
+import { TransferProgress } from './TransferProgress';
 import { addTransferPreset, BUILTIN_TRANSFER_PRESETS, loadTransferPresets, saveTransferPresets, transferNetwork } from './transferPresets';
 import type { Job, MapDocument } from './types';
 import { Field, Icon, Modal } from './ui';
@@ -10,11 +11,15 @@ interface Connection { host: string; user: string; port: number; record_root: st
 interface RemoteEntry { name: string; relative: string; is_dir: boolean; is_bag: boolean; bytes: number }
 const connectionLabels = { host: 'ホスト名 / IP', user: 'SSHユーザー', port: 'SSHポート', bridge_port: '観測ポート' };
 
-export function TransferWorkspace({ notify, onJob, jobs, onCalibration }: {
-  notify: (message: string, error?: boolean) => void; onJob: (id?: string) => void;
+export function TransferWorkspace({ notify, onJob, onLog, jobs, onCalibration }: {
+  notify: (message: string, error?: boolean) => void; onJob: (id?: string) => void; onLog: (id: string) => void;
   jobs: Job[]; onCalibration: (bag: string) => void;
 }) {
-  const lastReceived = receivedBag(jobs.find(job => job.action === 'pull'));
+  const pullJob = jobs.find(job => job.action === 'pull');
+  const pushJob = jobs.find(job => job.action === 'push');
+  const transferring = [pullJob, pushJob].some(job => job?.status === 'starting' || job?.status === 'running');
+  const lastReceived = receivedBag(pullJob);
+  const [selectedBags, setSelectedBags] = useState<string[]>([]);
   const [connection, setConnection] = useState<Connection | null>(null);
   const [loadError, setLoadError] = useState('');
   const [saved, setSaved] = useState(false), [busy, setBusy] = useState(false);
@@ -53,6 +58,7 @@ export function TransferWorkspace({ notify, onJob, jobs, onCalibration }: {
     setConnection(next);
     setSaved(false);
     setEntries([]);
+    setSelectedBags([]);
     setBrowsed(false);
     setPath('');
   }
@@ -60,18 +66,21 @@ export function TransferWorkspace({ notify, onJob, jobs, onCalibration }: {
     const result = await api<{ items: RemoteEntry[] }>('transfer/browse', { relative, expected_connection: connection });
     setEntries(result.items); setPath(relative); setBrowsed(true);
   }
-  function transfer(direction: 'pull' | 'push', target: string) {
-    if (!connection || !canTransfer) return;
+  function transfer(direction: 'pull' | 'push', target: string | string[]) {
+    if (!connection || !canTransfer || transferring) return;
+    const multiple = Array.isArray(target);
     const network = transferNetwork(connection.host, customPresets);
-    const action = direction === 'pull' ? `rosbag「${target}」を受信` : `地図「${target}」を送信`;
+    const action = multiple ? `rosbag ${target.length} 件を受信` : direction === 'pull'
+      ? `rosbag「${target}」を受信` : `地図「${target}」を送信`;
     if (!network.isUsb && !window.confirm(
       `現在の接続先は ${network.label}（${connection.user}@${connection.host}）です。\nUSB 用の宛先以外で${action}しますか？`
     )) return;
     void run(async () => {
-      const body = direction === 'pull' ? { relative: target } : { id: target };
-      const job = await api<Job>(`transfer/${direction}`, { ...body, expected_connection: connection });
+      const body = multiple ? { relatives: target } : direction === 'pull' ? { relative: target } : { id: target };
+      const job = await api<Job>(`transfer/${multiple ? 'pull-batch' : direction}`, { ...body, expected_connection: connection });
       onJob(job.id);
-      notify(direction === 'pull' ? `${target} の受信を受け付けました` : '地図の送信を受け付けました');
+      if (multiple) setSelectedBags([]);
+      notify(action + 'するジョブを開始しました');
     });
   }
   return <div className="content-page transfer-page">
@@ -127,20 +136,33 @@ export function TransferWorkspace({ notify, onJob, jobs, onCalibration }: {
       <section className="content-card">
         <div className="card-heading"><div className="transfer-direction"><span className="direction-icon"><Icon name="download"/></span><div><span className="eyebrow">JETSON → NOTEBOOK</span><h3>rosbag を受信</h3></div></div><button className="button" disabled={!canTransfer} onClick={() => void run(() => browse(path))}><Icon name="refresh" size={16}/>一覧を取得</button></div>
         <div className="remote-path"><Icon name="folder" size={17}/><span>{path || '記録ディレクトリ'}</span>{path && <button className="text-button" disabled={!canTransfer} onClick={() => void run(() => browse(path.split('/').slice(0, -1).join('/')))}>上の階層へ</button>}</div>
+        {selectedBags.length > 0 && <div className="transfer-selection">
+          <button className="button primary small" disabled={!canTransfer || transferring}
+            onClick={() => transfer('pull', selectedBags)}>選択した {selectedBags.length} 件を順次受信</button>
+          <button className="text-button" onClick={() => setSelectedBags([])}>選択を解除</button>
+        </div>}
         <div className="remote-list">{entries.map(entry => <div className="remote-entry" key={entry.relative}>
-          <span className={'entry-icon ' + (entry.is_bag ? 'bag' : '')}><Icon name={entry.is_bag ? 'list' : 'folder'}/></span>
+          {entry.is_bag ? <input className="transfer-checkbox" type="checkbox" aria-label={`${entry.relative} を受信対象に選択`}
+            checked={selectedBags.includes(entry.relative)} onChange={e => {
+              const checked = e.target.checked;
+              setSelectedBags(items => checked ? [...items, entry.relative] : items.filter(id => id !== entry.relative));
+            }}/> : <span className="entry-icon"><Icon name="folder"/></span>}
           <button className="entry-name" disabled={!canTransfer || !entry.is_dir} onClick={() => void run(() => browse(entry.relative))}><strong>{entry.name}</strong><small>{entry.is_bag ? 'ROS BAG' : entry.is_dir ? 'フォルダ' : bytes(entry.bytes)}</small></button>
-          {entry.is_bag && <button className="button small" disabled={!canTransfer} onClick={() => transfer('pull', entry.relative)}><Icon name="download" size={15}/>受信</button>}
+          {entry.is_bag && <button className="button small" disabled={!canTransfer || transferring} onClick={() => transfer('pull', entry.relative)}><Icon name="download" size={15}/>受信</button>}
         </div>)}{!entries.length && <div className="card-empty"><Icon name="folder" size={32}/><h4>{browsed ? 'この階層にデータはありません' : 'Jetson の記録を探す'}</h4><p>{browsed ? '上の階層または保存先を確認してください。' : '接続設定を保存し、「一覧を取得」を押してください。'}</p></div>}</div>
-        <div className="card-footnote">記録を停止したbagのディレクトリ全体を転送します。{lastReceived && <div className="calibration-pull-link"><span>受信済み · {lastReceived}</span><button className="button small" onClick={() => onCalibration(lastReceived)}>この bag を車両校正へ<Icon name="arrow" size={14}/></button></div>}</div>
+        <TransferProgress job={pullJob}/>
+        <div className="card-footnote">記録を停止したbagのディレクトリ全体を転送します。
+          {pullJob && <button className="text-button" onClick={() => onLog(pullJob.id)}>実行ログ</button>}{lastReceived && <div className="calibration-pull-link"><span>受信済み · {lastReceived}</span><button className="button small" onClick={() => onCalibration(lastReceived)}>この bag を車両校正へ<Icon name="arrow" size={14}/></button></div>}</div>
       </section>
       <section className="content-card">
         <div className="card-heading"><div className="transfer-direction"><span className="direction-icon upload"><Icon name="upload"/></span><div><span className="eyebrow">NOTEBOOK → JETSON</span><h3>地図を送信</h3></div></div></div>
         <div className="send-content"><Field label="送信する地図"><select value={map} onChange={e => setMap(e.target.value)}><option value="">保存済みの地図を選択</option>{maps.map(item => <option key={item.id} value={item.id}>{item.title || item.id} · rev {item.revision}</option>)}</select></Field>
           <div className="transfer-route"><span>このPC<strong>地図・HDMap・ライン</strong></span><Icon name="arrow"/><span>Jetson<strong>{connection.host || '未設定'}</strong></span></div>
           <p className="small-note">{map && !source?.cuvslam_ready && source?.kind !== 'nvidia_offline' && <strong>この地図はHDMapのみです。自己位置推定用のNVIDIA地図は含みません。<br/></strong>}地図を検証してから新しいディレクトリに配置します。転送した地図の走行への適用は別の操作です。</p>
-          <button className="button primary full" disabled={!canTransfer || !map} onClick={() => transfer('push', map)}><Icon name="upload" size={17}/>地図を送信する</button>
-        </div><div className="card-footnote">転送の進捗とログは右下の「ジョブ」から確認できます。</div>
+          <button className="button primary full" disabled={!canTransfer || transferring || !map} onClick={() => transfer('push', map)}><Icon name="upload" size={17}/>地図を送信する</button>
+        </div>
+        <TransferProgress job={pushJob}/>
+        {pushJob && <div className="card-footnote"><button className="text-button" onClick={() => onLog(pushJob.id)}>実行ログ</button></div>}
       </section>
     </div>
   </div>;

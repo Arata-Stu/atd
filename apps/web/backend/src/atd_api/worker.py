@@ -57,7 +57,9 @@ def execute(store, task, action, payload):
         from .capture import capture
         return capture(store, task, payload)
     if action == 'pull':
-        from .transfers import pull
+        from .transfers import pull, pull_batch
+        if 'relatives' in payload:
+            return pull_batch(store, task, payload['connection'], payload['relatives'])
         return pull(store, task, payload['connection'], payload['relative'])
     if action == 'push':
         from .transfers import push
@@ -85,7 +87,11 @@ def main():
         try:
             task.check()
             result = execute(store, task, request['action'], request['payload'])
-            task.state.update(status='succeeded', result=result, message='完了しました')
+            if request['action'] == 'pull' and result.get('failures'):
+                task.state.update(status='failed', result=result,
+                                  message=f"受信済み {len(result['records'])} 件・失敗 {len(result['failures'])} 件")
+            else:
+                task.state.update(status='succeeded', result=result, message='完了しました')
         except Cancelled as error:
             task.state.update(status='cancelled', message=str(error))
         except BaseException as error:

@@ -4,11 +4,12 @@ set -euo pipefail
 
 usage() {
     cat <<'EOF'
-使い方: scripts/dev.sh [--host notebook|pc|jetson] [--workspace DIR] [--build] [--dry-run]
+使い方: scripts/dev.sh [--host notebook|pc|jetson] [--workspace DIR] [--build] [--realsense-cuda cuda|zero-copy] [--dry-run]
 
   --host       自動判定を上書きして、保存先のホスト設定を選択する
   --workspace  保存済みの ROS workspace を単発で上書きする
   --build      追加 Dockerfile をローカル build してから起動する
+  --realsense-cuda  Jetson Orin で SDK CUDA または CUDA zero-copy の試験構成を使う
   --dry-run    設定とコマンドを表示する。CLI / Docker は起動しない
   -h, --help   この説明を表示する
 
@@ -38,12 +39,17 @@ task_host=""
 task_build=false
 task_dry_run=false
 task_workspace_override=""
+task_realsense_cuda=off
 while (($#)); do
     case "$1" in
-        --host|--workspace)
+        --host|--workspace|--realsense-cuda)
             (($# >= 2)) || fail "$1 の値を指定してください"
             [[ -n "$2" ]] || fail "$1 の値が空です"
-            if [[ "$1" = --host ]]; then task_host="$2"; else task_workspace_override="$2"; fi
+            case "$1" in
+                --host) task_host="$2" ;;
+                --workspace) task_workspace_override="$2" ;;
+                --realsense-cuda) task_realsense_cuda="$2" ;;
+            esac
             shift 2
             ;;
         --build) task_build=true; shift ;;
@@ -71,6 +77,11 @@ if [[ -z "$task_host" ]]; then
     task_host="$(detect_atd_host)"
     task_host_selection="auto"
 fi
+case "$task_realsense_cuda" in
+    off) ;;
+    cuda|zero-copy) [[ "$task_host" = jetson ]] || fail '--realsense-cuda は Jetson Orin 用です' ;;
+    *) fail '--realsense-cuda は cuda または zero-copy を指定してください' ;;
+esac
 source "${task_project_dir}/scripts/lib/workspace.sh"
 atd_load_workspace "$task_project_dir" "$task_host" || exit 1
 task_workspace="${task_workspace_override:-$ATD_RESOLVED_ROS_WS}"
@@ -206,11 +217,15 @@ task_runtime_revision="$(atd_runtime_revision "$task_project_dir")" || exit 1
 export ATD_RUNTIME_REV="$task_runtime_revision"
 # 起動引数は起動構成ごとに生成する。イメージタグには build 用の入力だけを反映する。
 export ATD_GENERATED_DOCKER_DIR="${task_project_dir}/.cache/docker/${ATD_RUNTIME_REV}"
+if [[ "$task_realsense_cuda" != off ]]; then
+    ATD_GENERATED_DOCKER_DIR+="-${task_realsense_cuda}"
+fi
 export DOCKER_ARGS_FILE="${ATD_GENERATED_DOCKER_DIR}/dev.${task_host}.dockerargs"
 task_container_name="atd_${task_host}_dev"
 task_cli_args=(activate --config "docker.run.container_name=${task_container_name}")
 if $task_build; then task_cli_args+=(--build-local); fi
 printf 'host: %s (%s)\ncontainer: %s\nworkspace: %s\n' "$task_host" "$task_host_selection" "$task_container_name" "$ISAAC_ROS_WS"
+printf 'RealSense SDK CUDA: %s\n' "$task_realsense_cuda"
 printf 'Git checkout: %s -> /workspaces/atd (read-write)\n' "$task_project_dir"
 task_build_tmpdir=""
 if [[ "$task_host" = pc ]] && $task_build; then
@@ -290,6 +305,8 @@ for destination, (source, writable) in expected.items():
             or mount.get("RW") != writable):
         sys.exit("エラー: 起動済みコンテナの mount が設定と異なります。記録等を終了してコンテナを再作成してください: " + sys.argv[1])
 environment = dict(item.split("=", 1) for item in container.get("Config", {}).get("Env", []) if "=" in item)
+if environment.get("ATD_REALSENSE_CUDA_MODE", "off") != sys.argv[3]:
+    sys.exit("エラー: RealSense SDK CUDA の試験構成が異なります。コンテナを再作成してください: " + sys.argv[1])
 ssh_source = os.environ.get("ATD_HOST_SSH_DIR", "")
 ssh_agent = os.environ.get("ATD_HOST_SSH_AGENT", "")
 if ssh_source:
@@ -327,7 +344,7 @@ if os.environ.get("ATD_SERIAL_ACCESS") == "1":
 if any(environment.get(key) != value for key, value in required.items()):
     sys.exit("エラー: 起動済みコンテナの依存・DDS 設定が古いか異なります。処理を終了し、必要なら --build で再構築してコンテナを再作成してください: " + sys.argv[1])
 print("running")
-' "$task_container_name" "$task_build")" || exit 1
+' "$task_container_name" "$task_build" "$task_realsense_cuda")" || exit 1
         if [[ "$task_container_state" = running ]]; then task_attach=true; fi
     fi
 fi
@@ -361,7 +378,7 @@ if [[ -n "$task_build_tmpdir" ]]; then
 fi
 
 task_image_revision="$(atd_image_revision "$task_project_dir")" || exit 1
-python3 - "$task_project_dir" "$ATD_GENERATED_DOCKER_DIR" "$task_image_revision" "$DOCKER_ARGS_FILE" "$task_source_layout" <<'PY'
+python3 - "$task_project_dir" "$ATD_GENERATED_DOCKER_DIR" "$task_image_revision" "$DOCKER_ARGS_FILE" "$task_source_layout" "$task_realsense_cuda" <<'PY'
 import os
 from pathlib import Path
 import re
@@ -469,8 +486,16 @@ else:
     os.close(fd)
 
 destination.mkdir(parents=True, exist_ok=True)
-for output, content in ((destination / 'Dockerfile.atd', dockerfile),
-                        (Path(sys.argv[4]), ''.join(arguments).encode())):
+outputs = [(destination / 'Dockerfile.atd', dockerfile), (Path(sys.argv[4]), ''.join(arguments).encode())]
+mode = sys.argv[6]
+if mode != 'off':
+    template = (root / 'docker/Dockerfile.realsense455').read_text()
+    setting = 'ARG REALSENSE_CUDA_MODE=off\n'
+    if template.count(setting) != 1:
+        sys.exit('エラー: RealSense SDK CUDA の既定値を識別できません')
+    outputs.append((destination / 'Dockerfile.realsense455',
+                    template.replace(setting, f'ARG REALSENSE_CUDA_MODE={mode}\n').encode()))
+for output, content in outputs:
     if not output.exists() or output.read_bytes() != content:
         with tempfile.NamedTemporaryFile(dir=destination, delete=False) as stream:
             temporary = Path(stream.name)

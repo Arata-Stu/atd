@@ -15,36 +15,63 @@ ARG LIBREALSENSE_SOURCE_VERSION=v2.59.2
 ARG LIBREALSENSE_SOURCE_REVISION=e535e2445cfd00c31f67761ec13e0f99cb31c2dc
 ARG REALSENSE_ROS_GIT_URL=https://github.com/carbuncle01/realsense-ros.git
 # Fork commit on atd/d455-driver, based on upstream 4.59.2.
-ARG REALSENSE_ROS_REVISION=2804112cb1010661968186c031fe29b6902b005c
+ARG REALSENSE_ROS_REVISION=6b4f7927df9cf14009d98b7a600a60171681b657
 # Leave memory headroom on Orin Nano during C++ compilation.
 ARG REALSENSE_BUILD_JOBS=2
+ARG REALSENSE_CUDA_MODE=off
 
 RUN --mount=type=cache,sharing=locked,target=/var/cache/apt \
     --mount=type=cache,sharing=locked,target=/var/lib/apt/lists \
     apt-get update && apt-get install -y --no-install-recommends \
-        cmake libusb-1.0-0-dev pkg-config nlohmann-json3-dev
+        cmake libusb-1.0-0-dev pkg-config nlohmann-json3-dev \
+    && case "${REALSENSE_CUDA_MODE}" in \
+        off) ;; \
+        cuda|zero-copy) \
+            test "$(dpkg --print-architecture)" = arm64 \
+            && apt-get install -y --no-install-recommends cuda-toolkit-13-2 ;; \
+        *) exit 2 ;; \
+    esac
 
-# The ARM64 SDK enables NEON by default. Keep RSUSB and disable SDK CUDA only.
-RUN git clone --depth 1 --branch "${LIBREALSENSE_SOURCE_VERSION}" \
+# The ARM64 SDK enables NEON by default. The CUDA experiment keeps RSUSB.
+# The pinned SDK omits Orin sm_87 for CUDA 13, which nvcc 13.2 supports.
+RUN sdk_cuda=OFF && sdk_zc=OFF && sdk_arch=() \
+    && if [ "${REALSENSE_CUDA_MODE}" != off ]; then sdk_cuda=ON; fi \
+    && if [ "${REALSENSE_CUDA_MODE}" = zero-copy ]; then sdk_zc=ON; fi \
+    && git clone --depth 1 --branch "${LIBREALSENSE_SOURCE_VERSION}" \
         https://github.com/realsenseai/librealsense.git /tmp/librealsense \
     && test "$(git -C /tmp/librealsense rev-parse HEAD)" = "${LIBREALSENSE_SOURCE_REVISION}" \
+    && if [ "$sdk_cuda" = ON ]; then \
+        sed -i 's/^    set(CMAKE_CUDA_ARCHITECTURES \${CUDA_ARCH_LIST})$/    set(CMAKE_CUDA_ARCHITECTURES 87)/' \
+            /tmp/librealsense/CMake/cuda_config.cmake \
+        && grep -qx '    set(CMAKE_CUDA_ARCHITECTURES 87)' /tmp/librealsense/CMake/cuda_config.cmake \
+        && sdk_arch=(-DCMAKE_CUDA_COMPILER=/usr/local/cuda-13.2/bin/nvcc \
+            -DCUDA_TOOLKIT_ROOT_DIR=/usr/local/cuda-13.2); \
+    fi \
     && cmake -S /tmp/librealsense -B /tmp/librealsense/build \
         -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr/local \
-        -DFORCE_RSUSB_BACKEND=ON -DBUILD_WITH_CUDA=OFF -DBUILD_WITH_CUDA_ZEROCOPY=OFF \
+        -DFORCE_RSUSB_BACKEND=ON -DBUILD_WITH_CUDA="$sdk_cuda" -DBUILD_WITH_CUDA_ZEROCOPY="$sdk_zc" \
+        "${sdk_arch[@]}" \
         -DBUILD_WITH_DDS=OFF -DUSE_EXTERNAL_NLOHMANN_JSON=ON \
         -DBUILD_EXAMPLES=OFF -DBUILD_GRAPHICAL_EXAMPLES=OFF -DBUILD_GLSL_EXTENSIONS=OFF \
         -DBUILD_TOOLS=OFF -DBUILD_UNIT_TESTS=OFF -DBUILD_VIEWER_TESTS=OFF \
         -DBUILD_PYTHON_BINDINGS=OFF -DCHECK_FOR_UPDATES=OFF -DENABLE_AI_ASSISTANT=OFF -DENABLE_STATS=OFF \
-    && grep -qx 'BUILD_WITH_CUDA:BOOL=OFF' /tmp/librealsense/build/CMakeCache.txt \
+    && grep -qx "BUILD_WITH_CUDA:BOOL=$sdk_cuda" /tmp/librealsense/build/CMakeCache.txt \
+    && grep -qx "BUILD_WITH_CUDA_ZEROCOPY:BOOL=$sdk_zc" /tmp/librealsense/build/CMakeCache.txt \
     && if [ "$(dpkg --print-architecture)" = arm64 ]; then \
         grep -qx 'BUILD_WITH_NEON:BOOL=ON' /tmp/librealsense/build/CMakeCache.txt; \
     fi \
     && cmake --build /tmp/librealsense/build --parallel "${REALSENSE_BUILD_JOBS}" \
     && cmake --install /tmp/librealsense/build \
+    && if [ "$sdk_cuda" = ON ]; then \
+        /usr/local/cuda-13.2/bin/cuobjdump --list-elf /usr/local/lib/librealsense2.so \
+            | grep 'sm_87' >/dev/null; \
+    fi \
     && install -D -m 0644 /tmp/librealsense/config/99-realsense-libusb.rules \
         /etc/udev/rules.d/99-realsense-libusb.rules \
     && ldconfig \
     && rm -rf /tmp/librealsense
+
+ENV ATD_REALSENSE_CUDA_MODE=${REALSENSE_CUDA_MODE}
 
 # Retain the ROS base installation prefix and Debian package discovery. Only
 # resolve and build the camera node/component and their interfaces.

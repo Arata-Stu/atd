@@ -216,7 +216,7 @@ bringup 実行中の可視化は今回の要件に含むが、アプリからの
 - 同リリースの Nvblox の D455 サンプルには、深度・カラー画像が統合されず地図が空になる既知問題が記載されている。
 - この問題を D455 を使う全処理の非対応と解釈しない。Nvblox 自体の採用も未決定である。
 - カメラ firmware、librealsense、realsense-ros は互換性のある組み合わせを確認し、環境構築時に版を記録する。
-- NVIDIA の基準は SDK `v2.56.3` / driver `r/4.56.3`。ATD の `realsense/d455-driver` では公式 SDK `v2.59.2` と、公式 driver `4.59.2` をベースにした `carbuncle01/realsense-ros` の commit を固定する。RSUSB、SDK の CUDA 無効化、ROS driver の Debian パッケージ化を維持する。D455 の各ストリームは SDK コールバック入口で診断する。試験構成と実機検証は区別する。
+- NVIDIA の基準は SDK `v2.56.3` / driver `r/4.56.3`。ATD の `realsense/d455-driver` では公式 SDK `v2.59.2` と、公式 driver `4.59.2` をベースにした `carbuncle01/realsense-ros` の commit を固定する。RSUSB と ROS driver の Debian パッケージ化を維持する。SDK の CUDA は通常無効とし、Jetson Orin の比較試験では CUDA のみと CUDA zero-copy 有効の構成を選べる。D455 の各ストリームは SDK コールバック入口で診断する。試験構成と実機検証は区別する。
 - ユーザーが報告した過去の CUDA 有効構成での起動失敗について、CUDA が原因であったことや、この変更で解消することは未確認である。
 
 参照: [Isaac ROS 5 リリースノート](https://nvidia-isaac-ros.github.io/v/release-5.0/releases/index.html)、[RealSense セットアップ](https://nvidia-isaac-ros.github.io/v/release-5.0/getting_started/sensors/realsense_setup.html)、[ATD の RealSense layer](../docker/Dockerfile.realsense455)

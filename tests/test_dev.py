@@ -36,6 +36,9 @@ if sys.argv[1:2] == ["activate"]:
     entry["generated_directory"] = str(generated)
     entry['docker_args_file'] = os.environ['DOCKER_ARGS_FILE']
     entry["generated_dockerfile"] = (generated / "Dockerfile.atd").read_text()
+    real_sense = generated / "Dockerfile.realsense455"
+    if real_sense.exists():
+        entry["generated_realsense_dockerfile"] = real_sense.read_text()
     entry["generated_context"] = str((generated / "../../../docker").resolve())
     # 上流 loader と同じ変数展開を行い、shell=True に渡る引数を字句解析する。
     entry["mount_args"] = [
@@ -122,6 +125,8 @@ if state == "different_dds":
     environment["RMW_IMPLEMENTATION"] = "rmw_cyclonedds_cpp"
 if state == "different_runtime":
     environment["ATD_RUNTIME_REV"] = "outdated"
+if state == "cuda":
+    environment["ATD_REALSENSE_CUDA_MODE"] = "cuda"
 if state == "legacy":
     environment.clear()
 print(json.dumps([{
@@ -650,6 +655,36 @@ class DevScriptTests(unittest.TestCase):
         self.assertIn("--build-local", result.stdout)
         self.assertIn("read-write", result.stdout)
         self.assertEqual(self.calls(), [])
+
+    def test_realsense_cuda_variants_select_distinct_dockerfiles(self):
+        for mode in ("off", "cuda", "zero-copy"):
+            with self.subTest(mode=mode):
+                flags = [] if mode == "off" else ["--realsense-cuda", mode]
+                result = self.invoke("jetson", "--build", *flags)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                activation, = self.activations()
+                suffix = "" if mode == "off" else f"-{mode}"
+                self.assertEqual(Path(activation["generated_directory"]).name, activation["runtime"] + suffix)
+                if mode == "off":
+                    self.assertNotIn("generated_realsense_dockerfile", activation)
+                else:
+                    self.assertIn(f"ARG REALSENSE_CUDA_MODE={mode}\n", activation["generated_realsense_dockerfile"])
+                self.assertEqual(activation["generated_context"], str(PROJECT / "docker"))
+                self.reset_calls()
+
+    def test_realsense_cuda_rejects_notebook_and_wrong_running_image(self):
+        result = self.invoke("pc", "--realsense-cuda", "zero-copy", "--dry-run")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Jetson Orin", result.stderr)
+        self.assertEqual(self.calls(), [])
+        result = self.invoke("jetson", "--realsense-cuda", "zero-copy", env={"ATD_TEST_CONTAINER": "cuda"})
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("試験構成が異なります", result.stderr)
+        self.assertEqual(self.activations(), [])
+        self.reset_calls()
+        result = self.invoke("jetson", "--realsense-cuda", "cuda", env={"ATD_TEST_CONTAINER": "cuda"})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.activations(), [])
 
     def test_notebook_build_passes_explicit_tmpdir_to_cli(self):
         tmpdir = self.root / "custom-tmp"

@@ -69,6 +69,23 @@ ros2 topic echo /diagnostics
 
 記録の `mapping` / `calibration` profile では診断も任意トピックとして保存する。同一時間帯で機器カウンタの飛びや時刻間隔の異常が増えていれば、SDK コールバックまでの経路を調査する。SDK 入力が連続し bag 側だけで欠落が見える場合は、ROS driver 内の処理、DDS、recorder、ストレージが候補となる。診断サンプルの間引きや必要なメタデータの欠落がある場合は、切り分けできる範囲が狭まる。
 
+### Jetson Orin で CUDA zero-copy を比較する
+
+Jetson ホストで下記を順に使う。両構成で SDK と driver の固定 commit は共通。切り替える際は運転・記録を終了してコンテナを停止し、同じ名前で再作成する。
+
+```bash
+# A: SDK CUDA 有効、CUDA zero-copy 無効
+./scripts/dev.sh --build --realsense-cuda cuda
+# B: SDK CUDA と CUDA zero-copy を有効化
+./scripts/dev.sh --build --realsense-cuda zero-copy
+# 通常構成の SDK CUDA 無効に戻す
+./scripts/dev.sh --build
+```
+
+各構成で同じ D455、firmware、ストリーム設定を使い、`./scripts/bringup.sh d455 diagnostics_period:=1.0` で起動する。コンテナ内の `printenv ATD_REALSENSE_CUDA_MODE` で構成を確認し、`ros2 topic echo /diagnostics` で定常区間の累積値の差分をストリームごとに比較する。試験構成では画像フレームに SDK の `rs2_get_frame_gpu_data` を呼び、検査した `gpu_pointer_checks` と GPU から参照可能な `gpu_mapped_frames` を出す。正の差分は、SDK コールバックで渡されたそのフレームのメモリを GPU から参照でき、ポインタ取得時のアップロードが発生していないことを示す。両構成で受信数と既存の欠落診断も照合する。[SDK API](https://github.com/realsenseai/librealsense/blob/v2.59.2/include/librealsense2/h/rs_frame.h)
+
+CUDA 処理区間の転送削減を測る場合は、別の試験で両構成とも同じ RGB／Depth プロファイルと `align_depth.enable` を使い、対応する出力を購読した状態で CUDA メモリ転送をプロファイルする。SDK 入口の診断値からは、アライメント内部の転送量、USB 取得から SDK 入口までのコピー、ROS メッセージ生成や rosbag 保存でのコピーは測れない。
+
 ## 実装と検証範囲
 
 Docker が固定する SDK `v2.59.2` と、公式 driver `4.59.2` をベースとする ATD 向け fork を使う。[SDK config API](https://github.com/realsenseai/librealsense/blob/v2.59.2/include/librealsense2/hpp/rs_pipeline.hpp)・[上流の driver launch](https://github.com/realsenseai/realsense-ros/blob/4.59.2/realsense2_camera/launch/rs_launch.py)・[driver fork](https://github.com/carbuncle01/realsense-ros)

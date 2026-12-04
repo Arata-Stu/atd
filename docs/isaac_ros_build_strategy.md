@@ -125,7 +125,7 @@ Foxglove Bridge のパッケージ導入と、bridge の起動・公開設定・
 `docker/isaac_ros/build_image_layers.yaml` で `image_key_order: [isaac_ros.realsense455.atd]` を指定する。
 上流で順序未定義の custom key は名前順に並ぶため、YAML の追加 key の記載順だけに依存しない。ベースの build context と registry の既定設定は維持する。
 
-`realsense/d455-driver` では、公式 SDK `v2.59.2` と、公式 ROS driver `4.59.2` に SDK 入口診断を追加した `carbuncle01/realsense-ros` fork をそれぞれ commit で固定する。driver の変更は fork の `atd/d455-driver` で行い、Dockerfile の `REALSENSE_ROS_REVISION` を更新する。RSUSB を使用し、SDK の CUDA と CUDA zero-copy は OFF、arm64 の NEON は ON とする。Isaac ROS の CUDA はベースイメージが提供する。[driver fork](https://github.com/carbuncle01/realsense-ros)・[上流 ROS driver リリース](https://github.com/realsenseai/realsense-ros/releases/tag/4.59.2)・[上流 SDK リリース](https://github.com/realsenseai/librealsense/releases/tag/v2.59.2)
+`realsense/d455-driver` では、公式 SDK `v2.59.2` と、公式 ROS driver `4.59.2` に SDK 入口診断を追加した `carbuncle01/realsense-ros` fork をそれぞれ commit で固定する。driver の変更は fork の `atd/d455-driver` で行い、Dockerfile の `REALSENSE_ROS_REVISION` を更新する。RSUSB を使用し、通常構成は SDK の CUDA と CUDA zero-copy を OFF、arm64 の NEON を ON とする。Jetson Orin の検証時は `dev.sh --realsense-cuda cuda|zero-copy` を使う。両試験イメージで CUDA Toolkit 13.2 と Orin の `sm_87` を指定する。[driver fork](https://github.com/carbuncle01/realsense-ros)・[上流 ROS driver リリース](https://github.com/realsenseai/realsense-ros/releases/tag/4.59.2)・[上流 SDK リリース](https://github.com/realsenseai/librealsense/releases/tag/v2.59.2)・[NVIDIA JetPack 7.2](https://developer.nvidia.com/embedded/jetpack/downloads/archive-7.2)
 
 SDK は CMake でライブラリを構築し、Viewer、サンプル、CLI ツール、Python binding、テスト、SDK 内蔵 DDS を省く。ROS 側は `realsense2_camera_msgs` と `realsense2_camera` をテスト無効で Debian パッケージ化する。車体の取付 TF は ATD の車両パッケージ、カメラ内部 TF は driver が配信する。
 

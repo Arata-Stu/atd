@@ -6,70 +6,78 @@
 # distribution of this software and related documentation without an express
 # license agreement from NVIDIA CORPORATION is strictly prohibited.
 #
-# Based on NVIDIA-ISAAC-ROS/isaac-ros-cli release-5.0 docker/Dockerfile.realsense.
-# ATD 用の差分: この層で CUDA Toolkit を追加導入せず、librealsense を --no_cuda で構築する。
-# CLI / Isaac ROS 本体の CUDA は無効化しない。
+# ATD adaptation of NVIDIA-ISAAC-ROS/isaac-ros-cli release-5.0 Dockerfile.realsense.
 ARG BASE_IMAGE
 FROM ${BASE_IMAGE}
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 
-ARG LIBREALSENSE_SOURCE_VERSION=v2.56.3
-ARG REALSENSE_ROS_GIT_URL=https://github.com/realsenseai/realsense-ros.git
-ARG REALSENSE_ROS_VERSION=r/4.56.3
-ARG LIBREALSENSE_BUILD_TOOL_OPTIONS=--force_rsusb
+ARG LIBREALSENSE_SOURCE_VERSION=v2.59.2
+ARG LIBREALSENSE_SOURCE_REVISION=e535e2445cfd00c31f67761ec13e0f99cb31c2dc
+ARG REALSENSE_ROS_GIT_URL=https://github.com/carbuncle01/realsense-ros.git
+# Fork commit on atd/d455-driver, based on upstream 4.59.2.
+ARG REALSENSE_ROS_REVISION=2804112cb1010661968186c031fe29b6902b005c
+# Leave memory headroom on Orin Nano during C++ compilation.
+ARG REALSENSE_BUILD_JOBS=2
 
-# 公式 isaac_ros ベース内に apt 導入された CLI の補助ファイルを再利用する。
-# COPY はホストの build context を参照するため、ここではコンテナ内で cp する。
-# ホスト側の /etc/isaac-ros-cli や CLI のソースには変更を加えない。
-RUN mkdir -p /opt/realsense \
-    && cp /etc/isaac-ros-cli/docker/scripts/build-librealsense.sh \
-        /opt/realsense/build-librealsense.sh \
-    && cp /etc/isaac-ros-cli/docker/scripts/install-realsense-dependencies.sh \
-        /opt/realsense/install-realsense-dependencies.sh \
-    && cp /etc/isaac-ros-cli/docker/patches/realsense-ros-lyrical.patch \
-        /opt/realsense/realsense-ros-lyrical.patch
-
-RUN chmod +x /opt/realsense/install-realsense-dependencies.sh \
-    && /opt/realsense/install-realsense-dependencies.sh
-
-# --no_cuda は固定で渡す。追加オプションを変更しても CUDA 無効の方針を維持する。
-RUN chmod +x /opt/realsense/build-librealsense.sh \
-    && /opt/realsense/build-librealsense.sh \
-        -v "${LIBREALSENSE_SOURCE_VERSION}" ${LIBREALSENSE_BUILD_TOOL_OPTIONS} --no_cuda \
-    && grep -Eq '^BUILD_WITH_CUDA:BOOL=(OFF|FALSE|false|0)$' \
-        "${HOME}/librealsense/build/CMakeCache.txt"
-
-# 以下の ROS driver 構築は公式 realsense 層と同じ版・Lyrical パッチを使用する。
 RUN --mount=type=cache,sharing=locked,target=/var/cache/apt \
     --mount=type=cache,sharing=locked,target=/var/lib/apt/lists \
+    apt-get update && apt-get install -y --no-install-recommends \
+        cmake libusb-1.0-0-dev pkg-config nlohmann-json3-dev
+
+# The ARM64 SDK enables NEON by default. Keep RSUSB and disable SDK CUDA only.
+RUN git clone --depth 1 --branch "${LIBREALSENSE_SOURCE_VERSION}" \
+        https://github.com/realsenseai/librealsense.git /tmp/librealsense \
+    && test "$(git -C /tmp/librealsense rev-parse HEAD)" = "${LIBREALSENSE_SOURCE_REVISION}" \
+    && cmake -S /tmp/librealsense -B /tmp/librealsense/build \
+        -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr/local \
+        -DFORCE_RSUSB_BACKEND=ON -DBUILD_WITH_CUDA=OFF -DBUILD_WITH_CUDA_ZEROCOPY=OFF \
+        -DBUILD_WITH_DDS=OFF -DUSE_EXTERNAL_NLOHMANN_JSON=ON \
+        -DBUILD_EXAMPLES=OFF -DBUILD_GRAPHICAL_EXAMPLES=OFF -DBUILD_GLSL_EXTENSIONS=OFF \
+        -DBUILD_TOOLS=OFF -DBUILD_UNIT_TESTS=OFF -DBUILD_VIEWER_TESTS=OFF \
+        -DBUILD_PYTHON_BINDINGS=OFF -DCHECK_FOR_UPDATES=OFF -DENABLE_AI_ASSISTANT=OFF -DENABLE_STATS=OFF \
+    && grep -qx 'BUILD_WITH_CUDA:BOOL=OFF' /tmp/librealsense/build/CMakeCache.txt \
+    && if [ "$(dpkg --print-architecture)" = arm64 ]; then \
+        grep -qx 'BUILD_WITH_NEON:BOOL=ON' /tmp/librealsense/build/CMakeCache.txt; \
+    fi \
+    && cmake --build /tmp/librealsense/build --parallel "${REALSENSE_BUILD_JOBS}" \
+    && cmake --install /tmp/librealsense/build \
+    && install -D -m 0644 /tmp/librealsense/config/99-realsense-libusb.rules \
+        /etc/udev/rules.d/99-realsense-libusb.rules \
+    && ldconfig \
+    && rm -rf /tmp/librealsense
+
+# Retain the ROS base installation prefix and Debian package discovery. Only
+# resolve and build the camera node/component and their interfaces.
+RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
+    --mount=type=cache,target=/var/lib/apt/lists,sharing=locked \
+    apt-get update && apt-get install -y --no-install-recommends \
+        debhelper fakeroot python3-bloom
+
+RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
+    --mount=type=cache,target=/var/lib/apt/lists,sharing=locked \
     : "${ROS_ROOT:?ROS_ROOT must be set by the ROS base layer}" \
-    && test "${ROS_DISTRO}" = "lyrical" \
-    && mkdir -p "${ROS_ROOT}/src" && cd "${ROS_ROOT}/src" \
-    && git clone --depth 1 "${REALSENSE_ROS_GIT_URL}" -b "${REALSENSE_ROS_VERSION}" \
-    && git -C realsense-ros apply /opt/realsense/realsense-ros-lyrical.patch
-
-RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
-    apt-get update && apt-get install -y \
-        devscripts \
-        dh-make \
-        python3-bloom
-
-RUN rosdep update \
-    && rosdep install -y --from-paths "${ROS_ROOT}/src/realsense-ros" \
-        --skip-keys librealsense2 --ignore-src
-
-RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
-    cd "${ROS_ROOT}/src/realsense-ros" && source "${ROS_ROOT}/setup.bash" \
-    && cd "${ROS_ROOT}/src/realsense-ros/realsense2_camera_msgs" \
-    && bloom-generate rosdebian && fakeroot debian/rules binary \
-    && cd ../ && apt-get install -y ./*.deb && rm ./*.deb \
-    && cd "${ROS_ROOT}/src/realsense-ros/realsense2_description" \
-    && bloom-generate rosdebian && fakeroot debian/rules binary \
-    && cd ../ && apt-get install -y ./*.deb && rm ./*.deb \
-    && cd "${ROS_ROOT}/src/realsense-ros/realsense2_camera" \
+    && test "${ROS_DISTRO}" = lyrical \
+    && git init /tmp/realsense-ros \
+    && cd /tmp/realsense-ros \
+    && git fetch --depth 1 "${REALSENSE_ROS_GIT_URL}" "${REALSENSE_ROS_REVISION}" \
+    && git checkout --detach FETCH_HEAD \
+    && test "$(git rev-parse HEAD)" = "${REALSENSE_ROS_REVISION}" \
+    && source "${ROS_ROOT}/setup.bash" \
+    && rosdep update \
+    && apt-get update \
+    && rosdep install -y --from-paths realsense2_camera_msgs realsense2_camera \
+        --ignore-src --skip-keys librealsense2 \
+        -t buildtool -t buildtool_export -t build -t build_export -t exec \
+    && export DEB_BUILD_OPTIONS="nocheck parallel=${REALSENSE_BUILD_JOBS}" \
+    && (cd realsense2_camera_msgs && bloom-generate rosdebian && fakeroot debian/rules binary) \
+    && apt-get install -y --no-install-recommends ./ros-lyrical-realsense2-camera-msgs_*.deb \
+    && cd realsense2_camera \
     && bloom-generate rosdebian \
     && sed -i 's/dh_shlibdeps -/dh_shlibdeps --dpkg-shlibdeps-params=--ignore-missing-info -/g' debian/rules \
-    && sed -i "s/ros-${ROS_DISTRO}-librealsense2, //g" debian/control \
+    && sed -i 's/ros-lyrical-librealsense2, //g' debian/control \
     && fakeroot debian/rules binary \
-    && cd ../ && apt-get install -y ./*.deb \
-    && cd ../ && rm -Rf "${ROS_ROOT}/src/realsense-ros"
+    && cd .. \
+    && apt-get install -y --no-install-recommends ./ros-lyrical-realsense2-camera_*.deb \
+    && test -x "${ROS_ROOT}/lib/realsense2_camera/realsense2_camera_node" \
+    && test -f "${ROS_ROOT}/share/ament_index/resource_index/rclcpp_components/realsense2_camera" \
+    && cd / && rm -rf /tmp/realsense-ros

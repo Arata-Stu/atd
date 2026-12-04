@@ -1,4 +1,5 @@
-"""Validate the exact requested profiles with SDK before starting the official driver."""
+"""Validate the exact requested profiles with the SDK before starting the driver."""
+from math import isfinite
 from pathlib import Path
 from runpy import run_path
 import yaml
@@ -20,9 +21,13 @@ def start_camera(context):
     settings = with_overrides(load(LaunchConfiguration('config').perform(context)), values)
     if not any(value['enabled'] for value in settings['streams'].values()):
         return [LogInfo(msg='D455: all streams OFF; camera driver is not started')]
+    period = float(LaunchConfiguration('diagnostics_period').perform(context))
+    if not isfinite(period) or period < 0:
+        raise ValueError('diagnostics_period must be a finite non-negative number of seconds')
     settings = probe.validate(settings)
     source = Path(get_package_share_directory('realsense2_camera')) / 'launch/rs_launch.py'
     checked = driver_arguments(settings)
+    checked['diagnostics_period'] = str(period)
     target = LaunchConfiguration('target_container').perform(context)
     if target:
         # rs_launch.py sets additional camera parameters, including exposure and HDR.
@@ -45,6 +50,7 @@ def generate_launch_description():
         DeclareLaunchArgument('config', default_value=str(DEFAULT_PATH)),
         DeclareLaunchArgument('serial', default_value=''),
         DeclareLaunchArgument('target_container', default_value=''),
+        DeclareLaunchArgument('diagnostics_period', default_value='1.0'),
         *(DeclareLaunchArgument(key, default_value='') for key in OVERRIDE_ARGUMENTS),
         OpaqueFunction(function=start_camera),
     ])

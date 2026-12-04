@@ -410,6 +410,7 @@ class CompositionTests(unittest.TestCase):
         declarations = {value.args[0]: value.default_value for value in self.generate(True)
                         if hasattr(value, 'default_value')}
         self.assertEqual(declarations['camera_config'], '/data/results/runs/bringup/d455.yaml')
+        self.assertEqual(declarations['diagnostics_period'], '1.0')
         self.assertEqual(declarations['vehicle_profile'], '/data/results/runs/vehicle/layout.yaml')
         self.assertTrue(all(key in declarations for key in CAMERA_ARGUMENTS))
         self.assertEqual(declarations['recording'], 'true')

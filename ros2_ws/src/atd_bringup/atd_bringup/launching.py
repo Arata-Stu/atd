@@ -36,6 +36,7 @@ def description(manual=False, localization=False, camera=True, autonomous=False,
     if camera:
         defaults.update({
             'camera_config': '/data/results/runs/bringup/d455.yaml', 'camera_serial': '',
+            'diagnostics_period': '1.0',
             'vehicle_config': str(share('atd_vehicle_description') / 'config/vehicle.yaml'),
             **{key: '' for key in CAMERA_ARGUMENTS},
         })
@@ -91,6 +92,7 @@ def description(manual=False, localization=False, camera=True, autonomous=False,
         actions.append(OpaqueFunction(function=setup_ftg))
     if camera:
         camera_args = {'config': arguments['camera_config'], 'serial': arguments['camera_serial'],
+                       'diagnostics_period': arguments['diagnostics_period'],
                        **{key: arguments[key] for key in CAMERA_ARGUMENTS}}
         if localization:
             camera_args['target_container'] = '/atd_localization_container'

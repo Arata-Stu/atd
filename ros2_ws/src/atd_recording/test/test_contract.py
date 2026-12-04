@@ -48,6 +48,8 @@ class RecordingContractTest(unittest.TestCase):
                 self.assertNotIn('/localization/rpm_imu/odom', required)
                 self.assertIn('/system/jetson/diagnostics', topics)
                 self.assertNotIn('/system/jetson/diagnostics', required)
+                self.assertEqual('/diagnostics' in topics, profile in ('mapping', 'calibration'))
+                self.assertNotIn('/diagnostics', required)
                 autonomous = {'/planning/status', '/control/status', '/control/speed_status', '/vehicle/auto_drive/status'}
                 self.assertTrue(autonomous <= set(topics))
                 self.assertTrue(autonomous.isdisjoint(required))

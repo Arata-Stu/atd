@@ -120,7 +120,7 @@ atd hotspot on --band 5
 - カメラを外した状態で、ホスト側の udev 規則を準備する。既定の規則は librealsense `v2.56.3` を参照する。
 - 規則の反映後、D455 を USB 3 対応のポート・ケーブルへ接続する。
 - SDK / ROS driver はコンテナ内の `realsense455` layer を使う。firmware の書換えは setup が自動実行しない。
-- 現在の SDK / driver は `v2.56.3` / `r/4.56.3`。Isaac ROS 5 の公式 firmware 基準は `5.16.0.1` であり、実機の組合せを確認する。[公式 RealSense 手順](https://nvidia-isaac-ros.github.io/v/release-5.0/getting_started/sensors/realsense_setup.html)
+- `realsense/d455-driver` では SDK `v2.59.2` / driver `4.59.2` を試験する。Isaac ROS 5 の公式基準は firmware `5.16.0.1`、SDK `v2.56.3`、driver `r/4.56.3`。実機の組合せを記録し、SDK／driver の比較時は firmware をそろえる。[公式 RealSense 手順](https://nvidia-isaac-ros.github.io/v/release-5.0/getting_started/sensors/realsense_setup.html)
 
 IR・RGB・IMU・Depth は利用候補として残す。全ストリームの常時同時起動・記録を必須にはせず、必要な組合せの取得・時刻・負荷を対象機で確認する。
 

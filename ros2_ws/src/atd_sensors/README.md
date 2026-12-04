@@ -1,6 +1,6 @@
 # atd_sensors
 
-D455 の起動要求を保存し、Jetson の librealsense SDK で実機対応を確認してから公式 ROS driver を起動する。SDK の Python binding は使わない。`atd_realsense_probe` は C++20 の照会 CLI で、stream の列挙と `config.can_resolve()` の検査だけを行い、pipeline を start しない。
+D455 の起動要求を保存し、Jetson の librealsense SDK で実機対応を確認してから ROS driver を起動する。SDK の Python binding は使わない。`atd_realsense_probe` は C++20 の照会 CLI で、stream の列挙と `config.can_resolve()` の検査だけを行い、pipeline を start しない。
 
 ## 起動要求と実機対応
 
@@ -13,7 +13,7 @@ D455 の起動要求を保存し、Jetson の librealsense SDK で実機対応�
 
 この表は要求する初期値であり、接続済み個体の対応一覧ではない。SDK、firmware、接続状態によっては要求値が対応しない。特に accel 200 Hz も実機照会で検査し、未対応の場合に別の周波数へ自動変更しない。stream ごとの存在確認に加え、全ON構成の同時成立を SDK で検査する。検査成功は実際の配信速度・欠落・USB帯域の実測とは区別する。
 
-ROS driver 4.56.3 は左右 Infra に1つの `depth_module.infra_profile` を使う。左右の ON/OFF は独立し、両方 ON の解像度とFPSは共通とする。IMU は既定 `unite_imu_method=0` で生の accel / gyro を別々に配信する。1または2で統合する場合は両方を ON にする。全stream OFF の直接launchはSDK照会もdriver起動も行わない。
+ROS driver は左右 Infra に1つの `depth_module.infra_profile` を使う。左右の ON/OFF は独立し、両方 ON の解像度とFPSは共通とする。IMU は既定 `unite_imu_method=0` で生の accel / gyro を別々に配信する。1または2で統合する場合は両方を ON にする。全stream OFF の直接launchはSDK照会もdriver起動も行わない。
 
 ## 操作
 
@@ -48,8 +48,29 @@ ros2 run atd_sensors atd_realsense_probe --serial SERIAL --validate --stream inf
 
 namespace/name は `camera/camera`、topic は `/camera/camera/infra1/...` 等、基準frameは `camera_link`。D455内部のstatic TFは公式driverの `publish_tf=true` / `tf_publish_rate=0.0` に任せ、車両への取付TFは `atd_vehicle_description` が担当する。
 
+## D455 の SDK 入口診断
+
+`d455.launch.py` と ATD の bringup では、既定で毎秒 `/diagnostics` に発行する。`diagnostics_period:=0.0` で停止でき、変更は起動時に適用する。
+
+```bash
+# Jetson の ATD コンテナ内
+ros2 topic echo /diagnostics
+```
+
+有効な左右 IR、RGB、加速度、ジャイロ、Depth の各ストリームに `SDK ingress` の項目が出る。SDK が ROS driver にフレームを引き渡した時点で集計し、画像の加工や ROS メッセージの発行はその後に行う。カウンタは stream を再起動すると初期化される。
+
+| 主な値 | 見方 |
+| --- | --- |
+| `callback_frames` | SDK から受け取ったフレーム数。購読者の有無によらず計測する |
+| `device_counter_frames` / `missing_counter_slots` | 機器カウンタ付きフレーム数と、連続する機器カウンタで観測した番号の飛び。未取得時は SDK 生成の番号で補完しない |
+| `device_timestamp_frames` / `device_timestamp_gaps` | 機器時刻付きフレーム数と、間隔が設定周期の1.5倍以上だった回数。D455 IMU のように機器カウンタがない場合にも使えるが、時刻の間隔から欠落数は確定できない |
+| `counter_regressions` / `device_timestamp_regressions` | 逆行の回数。周回・リセット等で基準を取り直し、欠落数には加えない |
+| `last_callback_age_ms` | 最終 SDK コールバックからの経過時間。無受信が1秒続くと ERROR |
+
+記録の `mapping` / `calibration` profile では診断も任意トピックとして保存する。同一時間帯で機器カウンタの飛びや時刻間隔の異常が増えていれば、SDK コールバックまでの経路を調査する。SDK 入力が連続し bag 側だけで欠落が見える場合は、ROS driver 内の処理、DDS、recorder、ストレージが候補となる。診断サンプルの間引きや必要なメタデータの欠落がある場合は、切り分けできる範囲が狭まる。
+
 ## 実装と検証範囲
 
-Docker が固定する SDK v2.56.3 / ROS driver r/4.56.3 を使う。新たなSDKの取得やインストールはこのpackageから行わない。公式の [SDK config API](https://github.com/realsenseai/librealsense/blob/v2.56.3/include/librealsense2/hpp/rs_pipeline.hpp)、[stream profile API](https://github.com/realsenseai/librealsense/blob/v2.56.3/include/librealsense2/hpp/rs_sensor.hpp)、[driver launch](https://github.com/realsenseai/realsense-ros/blob/r/4.56.3/realsense2_camera/launch/rs_launch.py) と [serial handling](https://github.com/realsenseai/realsense-ros/blob/r/4.56.3/realsense2_camera/src/realsense_node_factory.cpp) を参照した。
+Docker が固定する SDK `v2.59.2` と、公式 driver `4.59.2` をベースとする ATD 向け fork を使う。[SDK config API](https://github.com/realsenseai/librealsense/blob/v2.59.2/include/librealsense2/hpp/rs_pipeline.hpp)・[上流の driver launch](https://github.com/realsenseai/realsense-ros/blob/4.59.2/realsense2_camera/launch/rs_launch.py)・[driver fork](https://github.com/carbuncle01/realsense-ros)
 
 portable tests は設定・不正値・SDK応答・TUI・launch構造をfakeの照会／ROSモジュールで検証する。ホストにはROS・SDK・カメラがないため、C++ SDK CLIの対象SDKとの実build、ROS packageのbuild/install、実USB列挙、組合せ検査、実配信と実TFの検証は別途必要。照会CLIはセンサを開始しないが、driverと同時に実行せず、停止後に設定を変更する。

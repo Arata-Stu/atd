@@ -5,7 +5,7 @@ ament_auto_find_build_dependencies()
 find_package(ament_cmake_python REQUIRED)
 # Docker builds the pinned SDK from source. Its CMake package is realsense2;
 # the rosdep/system dependency is named librealsense2.
-find_package(realsense2 2.56.3 EXACT REQUIRED)
+find_package(realsense2 2.59.2 EXACT REQUIRED)
 ament_auto_add_executable(atd_realsense_probe src/realsense_probe.cpp)
 target_compile_features(atd_realsense_probe PRIVATE cxx_std_20)
 target_compile_options(atd_realsense_probe PRIVATE -Wall -Wextra -Wpedantic)

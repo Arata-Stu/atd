@@ -13,7 +13,7 @@ Notebook の Web UI の「車両設定」で車両寸法と D455 の取付位置
 | `base_link → camera_link` | 同 node。取付変換6値を入力し、カメラ取付TFを有効にした場合だけ発行 |
 | `camera_link → camera_*_frame → camera_*_optical_frame` 等 | RealSense driver。内部の較正値・有効ストリームから配信 |
 
-RealSense 側は `publish_tf=true` / `tf_publish_rate=0.0` で内部 static TF を発行する。車体側 node は内部カメラTFを重複発行しない。[公式 driver のTF実装](https://github.com/realsenseai/realsense-ros/blob/r/4.56.3/realsense2_camera/src/tfs.cpp)
+RealSense 側は `publish_tf=true` / `tf_publish_rate=0.0` で内部 static TF を発行する。車体側 node は内部カメラTFを重複発行しない。[公式 driver のTF実装](https://github.com/realsenseai/realsense-ros/blob/4.59.2/realsense2_camera/src/tfs.cpp)
 
 `map` / `odom` の変換は自己位置推定が担当するため、この node では発行しない。未計測のカメラ取付位置を原点や identity で補完しない。車体寸法は配置の確認用であり、保存しただけで既存のライン生成設定・制御器の車両パラメータへ反映されるものではない。
 

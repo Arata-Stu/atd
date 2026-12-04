@@ -59,7 +59,7 @@ def normalize(value):
                 raise ValueError(f'{key}.{field} must be a positive integer <= {maximum}')
     left, right = (result['streams'][key] for key in ('infra1', 'infra2'))
     if left['enabled'] and right['enabled'] and mode(left) != mode(right):
-        raise ValueError('driver 4.56.3 uses one shared infra profile for infra1/infra2')
+        raise ValueError('the RealSense driver uses one shared infra profile for infra1/infra2')
     if result['unite_imu_method'] and not all(result['streams'][key]['enabled'] for key in ('accel', 'gyro')):
         raise ValueError('united IMU requires both accel and gyro; use unite_imu_method=0 for separate streams')
     return result

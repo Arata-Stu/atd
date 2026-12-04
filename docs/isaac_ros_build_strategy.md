@@ -125,16 +125,11 @@ Foxglove Bridge のパッケージ導入と、bridge の起動・公開設定・
 `docker/isaac_ros/build_image_layers.yaml` で `image_key_order: [isaac_ros.realsense455.atd]` を指定する。
 上流で順序未定義の custom key は名前順に並ぶため、YAML の追加 key の記載順だけに依存しない。ベースの build context と registry の既定設定は維持する。
 
-`Dockerfile.realsense455` は、`isaac_ros` ベース内の `/etc/isaac-ros-cli/docker/` にある build helper 2 本と `realsense-ros-lyrical.patch` を `RUN cp` で `/opt/realsense` に再利用する。
-ホスト側のファイルを `COPY` する方式や、CLI ソース一式の vendor 化は行わない。ホストの apt 版 CLI と、ベース内の apt 版 CLI のバージョンが同一とは仮定せず、実際のビルド時に補助ファイルの存在と挙動を確認する。
+`realsense/d455-driver` では、公式 SDK `v2.59.2` と、公式 ROS driver `4.59.2` に SDK 入口診断を追加した `carbuncle01/realsense-ros` fork をそれぞれ commit で固定する。driver の変更は fork の `atd/d455-driver` で行い、Dockerfile の `REALSENSE_ROS_REVISION` を更新する。RSUSB を使用し、SDK の CUDA と CUDA zero-copy は OFF、arm64 の NEON は ON とする。Isaac ROS の CUDA はベースイメージが提供する。[driver fork](https://github.com/carbuncle01/realsense-ros)・[上流 ROS driver リリース](https://github.com/realsenseai/realsense-ros/releases/tag/4.59.2)・[上流 SDK リリース](https://github.com/realsenseai/librealsense/releases/tag/v2.59.2)
 
-SDK `v2.56.3` / driver `r/4.56.3`、RSUSB、Lyrical パッチ、driver の Debian パッケージ構築は維持する。
-標準 RealSense layer の CUDA Toolkit を追加 apt 導入する処理を省き、SDK の build helper に `--no_cuda` を固定で渡す。
-SDK build 後には `CMakeCache.txt` の `BUILD_WITH_CUDA` が無効であることを検査する処理を追加した。実 build での検査通過は未確認である。
-ベースに含まれる CUDA を除去する変更ではなく、他の Isaac ROS GPU 処理を無効化する構成でもない。
+SDK は CMake でライブラリを構築し、Viewer、サンプル、CLI ツール、Python binding、テスト、SDK 内蔵 DDS を省く。ROS 側は `realsense2_camera_msgs` と `realsense2_camera` をテスト無効で Debian パッケージ化する。車体の取付 TF は ATD の車両パッケージ、カメラ内部 TF は driver が配信する。
 
-ユーザーが報告した過去の CUDA 有効構成での起動失敗について、原因を CUDA と断定しない。今回の変更による解消も未確認である。
-D455 の IR・RGB・IMU・Depth の利用候補は維持し、実際の起動、CPU 負荷、FPS、フレーム欠落、他処理との同時実行性能は実機で検証する。
+SDK の CUDA zero-copy には SDK の CUDA ビルドが必要である。ROS の intra-process 経路は別にあり、対応する ATD の処理と RealSense を同じ component container に置く。USB 取得から ROS 画像メッセージを構築するまでにコピーがあり、外部プロセスの rosbag 記録は DDS を経由する。Docker ビルド時間、Jetson での CPU 負荷と欠落、Isaac ROS との同時実行は対象機で計測する。[SDK CMake オプション](https://github.com/realsenseai/librealsense/blob/v2.59.2/CMake/lrs_options.cmake)・[上流の intra-process 通信](https://github.com/realsenseai/realsense-ros/tree/4.59.2#efficient-intra-process-communication)
 
 変更を反映するには、利用中の処理を終了し、同名の実行中コンテナを停止してから `./scripts/dev.sh --build` で再構築・起動する。
 既存コンテナへの再接続だけでは新しい SDK 構成は反映されない。

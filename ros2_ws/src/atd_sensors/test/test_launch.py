@@ -53,7 +53,7 @@ def loaded_launch():
 
 class CameraLaunchTests(unittest.TestCase):
     def context(self):
-        return {'config': '/tmp/requested.yaml', 'serial': '', 'target_container': '',
+        return {'config': '/tmp/requested.yaml', 'serial': '', 'target_container': '', 'diagnostics_period': '1.0',
                 **{key: '' for key in OVERRIDE_ARGUMENTS}}
 
     def test_exact_sdk_validation_precedes_official_driver_with_requested_parameters(self):
@@ -77,12 +77,14 @@ class CameraLaunchTests(unittest.TestCase):
         self.assertEqual(parameters['camera_namespace'], 'camera')
         self.assertEqual(parameters['camera_name'], 'camera')
         self.assertEqual(parameters['publish_tf'], 'true')
+        self.assertEqual(parameters['diagnostics_period'], '1.0')
         self.assertTrue({'config_file', 'json_file_path', 'rosbag_filename'}.isdisjoint(parameters))
 
     def test_component_uses_upstream_typed_defaults_and_only_validated_overrides(self):
         defaults = [{'name': key, 'default': value} for key, value in {
             'depth_module.exposure': '8500', 'rosbag_filename': "''", 'enable_color': 'false',
-            'serial_no': "''", 'reconnect_timeout': '6.', 'depth_module.infra_profile': '0,0,0'}.items()]
+            'serial_no': "''", 'reconnect_timeout': '6.', 'depth_module.infra_profile': '0,0,0',
+            'diagnostics_period': '0.0'}.items()]
         with loaded_launch() as launch, patch.object(launch, 'load', return_value=deepcopy(DEFAULTS)), \
                 patch.object(launch.probe, 'validate', side_effect=lambda value: {**value, 'serial': '001234'}), \
                 patch.object(launch, 'run_path', return_value={'configurable_parameters': defaults}):
@@ -97,6 +99,7 @@ class CameraLaunchTests(unittest.TestCase):
         self.assertEqual(camera.extra_arguments, [{'use_intra_process_comms': True}])
         params, = camera.parameters
         self.assertIs(params['enable_color'], True)
+        self.assertEqual(params['diagnostics_period'], 1.0)
         self.assertEqual((params['depth_module.exposure'], params['reconnect_timeout'], params['rosbag_filename']), (8500, 6., ''))
         self.assertEqual((params['serial_no'], params['depth_module.infra_profile']), ('_001234', '640,480,90'))
 

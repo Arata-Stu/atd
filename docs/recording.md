@@ -1,6 +1,10 @@
 # Joy・プロポからの rosbag 記録
 
-Jetson の `atd_recording` が Joy・プロポの操作イベントを受け取り、共通の rosbag2 recorder を開始・停止する。起動しただけでは録画しない。保存形式は MCAP、保存先はコンテナの `/data/record/rosbags/<bag_id>/`。ホストでは setup で指定した record 保存先の `rosbags/` に対応する。
+Jetson の `atd_recording` が Joy・プロポの操作イベントを受け取り、共通の rosbag2 recorder を開始・停止する。起動しただけでは録画しない。保存形式は MCAP、保存先はコンテナの `/data/record/rosbags/MM-DD/HH-mm/<bag名>/`。ホストでは setup で指定した record 保存先の `rosbags/` に対応する。
+
+日付と時刻は記録開始時の日本時間。たとえば `rosbags/12-04/09-21/mapping_ir12-640x480-90Hz_rgb-640x480-30Hz_accel-200Hz_gyro-400Hz_pico/` に保存する。`ir12` は左右 IR、`pico` は基板のテレメトリ、`ekf` は RPM＋IMU オドメトリを表す。同じ分に同じ名前があれば `_02`、`_03` の順で保存する。
+
+名前には記録開始時に publisher が見えている記録対象と、D455 が返した解像度・設定 Hz が入る。設定値が取れなければそのセンサー名のみを付ける。実際の記録件数は metadata を確認する。転送画面では月日・時分の順にフォルダを開いて選ぶ。
 
 ## 起動
 
@@ -105,7 +109,7 @@ Jetson の Docker 内で、実際に表示された保存先を指定する。
 
 ```bash
 ros2 topic echo /recording/status --once
-ros2 bag info /data/record/rosbags/<bag_id>
+ros2 bag info /data/record/rosbags/MM-DD/HH-mm/<bag名>
 ```
 
 最初は短い記録で、Joy開始→プロポ停止、その逆、同じボタンの再押下、必須ストリーム不足、通常終了を確認する。地図用bagでは左右画像の件数・stampの対応・欠落、CameraInfoと `/tf_static` の内容を別に検査する。「保存確定」はカメラの実効FPSや地図作成の成功を保証しない。

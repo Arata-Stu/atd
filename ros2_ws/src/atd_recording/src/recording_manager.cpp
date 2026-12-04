@@ -1,3 +1,4 @@
+#include "atd_recording/bag_path.hpp"
 #include "atd_recording/core.hpp"
 #include "atd_recording/native_session.hpp"
 
@@ -6,7 +7,7 @@
 #include <cmath>
 #include <condition_variable>
 #include <filesystem>
-#include <iomanip>
+#include <future>
 #include <mutex>
 #include <optional>
 #include <sstream>
@@ -18,6 +19,8 @@
 #include <unistd.h>
 
 #include "atd_interfaces/msg/operator_event.hpp"
+#include "rcl_interfaces/msg/parameter_type.hpp"
+#include "rcl_interfaces/srv/get_parameters.hpp"
 #include "rclcpp/rclcpp.hpp"
 #include "rclcpp_components/register_node_macro.hpp"
 #include "std_msgs/msg/string.hpp"
@@ -146,6 +149,7 @@ public:
     core_ = Core(static_cast<int64_t>(event_timeout * 1e9));
     root_lock_ = std::make_unique<RootLock>(options_.root);
     context_ = get_node_base_interface()->get_context();
+    camera_parameters_ = create_client<rcl_interfaces::srv::GetParameters>("/camera/camera/get_parameters");
     status_pub_ = create_publisher<std_msgs::msg::String>("/recording/status", rclcpp::QoS(1).reliable());
     const auto event_qos = rclcpp::QoS(10).reliable().durability_volatile();
     joy_sub_ = create_subscription<atd_interfaces::msg::OperatorEvent>("/teleop/events", event_qos,
@@ -210,14 +214,45 @@ private:
     }
     return missing;
   }
-  std::string unique_path()
+  std::map<std::string, std::string> camera_modes(const std::set<std::string> & topics)
   {
-    // Recorder creates this directory itself. Existing paths are never reused.
-    for (;;) {
-      std::ostringstream id;
-      id << "bag_" << instance_ << '_' << ++session_number_;
-      const auto path = std::filesystem::path(options_.root) / id.str();
-      if (!std::filesystem::exists(path)) {return path.string();}
+    using rcl_interfaces::msg::ParameterType;
+    auto request = std::make_shared<rcl_interfaces::srv::GetParameters::Request>();
+    if (topics.contains("/camera/camera/infra1/image_rect_raw") ||
+      topics.contains("/camera/camera/infra2/image_rect_raw"))
+    {
+      request->names.emplace_back("depth_module.infra_profile");
+    }
+    if (topics.contains("/camera/camera/color/image_raw")) {
+      request->names.emplace_back("rgb_camera.color_profile");
+    }
+    if (topics.contains("/camera/camera/depth/image_rect_raw")) {
+      request->names.emplace_back("depth_module.depth_profile");
+    }
+    if (topics.contains("/camera/camera/accel/sample")) {request->names.emplace_back("accel_fps");}
+    if (topics.contains("/camera/camera/gyro/sample") || topics.contains("/camera/camera/imu")) {
+      request->names.emplace_back("gyro_fps");
+    }
+    if (request->names.empty() || !camera_parameters_->service_is_ready()) {return {};}
+    try {
+      auto response = camera_parameters_->async_send_request(request);
+      if (response.wait_for(std::chrono::milliseconds(400)) != std::future_status::ready) {
+        camera_parameters_->remove_pending_request(response.request_id);
+        return {};
+      }
+      const auto result = response.get();
+      std::map<std::string, std::string> modes;
+      for (size_t i = 0; i < std::min(request->names.size(), result->values.size()); ++i) {
+        const auto & value = result->values[i];
+        if (value.type == ParameterType::PARAMETER_STRING) {modes[request->names[i]] = value.string_value;}
+        if (value.type == ParameterType::PARAMETER_INTEGER) {
+          modes[request->names[i]] = std::to_string(value.integer_value);
+        }
+      }
+      return modes;
+    } catch (const std::exception & error) {
+      RCLCPP_WARN(get_logger(), "Camera modes unavailable for bag name: %s", error.what());
+      return {};
     }
   }
   void run_session()
@@ -228,8 +263,6 @@ private:
     std::unique_ptr<NativeSession> session;
     ClosedBag closed;
     try {
-      path = unique_path();
-      {std::lock_guard lock(mutex_); active_path_ = path;}
       const auto deadline = Clock::now() + std::chrono::duration<double>(options_.start_timeout_s);
       while (!cancelled()) {
         failure = storage_problem();
@@ -238,6 +271,18 @@ private:
         if (detail.empty()) {break;}
         if (Clock::now() >= deadline) {failure = "missing_required_topics"; break;}
         wait_for_cancel(0.1);
+      }
+      if (failure.empty() && !cancelled()) {
+        std::set<std::string> publishing;
+        for (const auto & topic : options_.topics) {
+          if (count_publishers(topic) > 0) {publishing.insert(topic);}
+        }
+        const auto basename = sensor_name(options_.profile, publishing, camera_modes(publishing));
+        if (!cancelled()) {
+          path = next_bag_path(options_.root, std::chrono::system_clock::now(), basename).string();
+          std::lock_guard lock(mutex_);
+          active_path_ = path;
+        }
       }
       if (cancelled()) {failure = "start_cancelled";}
       if (failure.empty()) {
@@ -347,7 +392,6 @@ private:
   std::condition_variable condition_;
   std::atomic_bool shutting_down_{false};
   bool pending_start_{};
-  uint64_t session_number_{};
   std::optional<double> started_at_;
   std::optional<double> stopped_elapsed_;
   std::optional<Clock::time_point> started_steady_;
@@ -355,6 +399,7 @@ private:
   std::thread worker_;
   rclcpp::Publisher<std_msgs::msg::String>::SharedPtr status_pub_;
   rclcpp::Subscription<atd_interfaces::msg::OperatorEvent>::SharedPtr joy_sub_, rc_sub_;
+  rclcpp::Client<rcl_interfaces::srv::GetParameters>::SharedPtr camera_parameters_;
   rclcpp::TimerBase::SharedPtr timer_;
 };
 }  // namespace atd_recording

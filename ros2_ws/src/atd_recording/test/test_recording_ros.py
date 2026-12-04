@@ -1,4 +1,5 @@
 """Installed-node integration test. Only test-specific topics and a temporary bag are used."""
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 import signal
 import subprocess
@@ -62,9 +63,10 @@ def test_joy_start_propo_stop_writes_readable_mcap(tmp_path):
 
         wait_until(lambda: statuses and statuses[-1]['state'] == 'idle'
                    and joy.get_subscription_count() > 0 and propo.get_subscription_count() > 0)
-        assert not list(root.glob('bag_*'))
+        assert not list(root.rglob('metadata.yaml'))
         send(joy, 'joy', OperatorEvent.RECORD_START)
         wait_until(lambda: statuses[-1]['state'] == 'recording' and samples.get_subscription_count() > 0)
+        recording_started_at = statuses[-1]['started_at']
         # 入力機器が記録開始後に現れても rosbag2 が両方を発見できることを確認する。
         command_pub = node.create_publisher(DriveCommand, command_topic, 1)
         feedback_pub = node.create_publisher(JoyDriveStatus, feedback_topic, qos_profile_sensor_data)
@@ -89,7 +91,12 @@ def test_joy_start_propo_stop_writes_readable_mcap(tmp_path):
         status = statuses[-1]
         assert status['state'] == 'idle' and status['last_result']['success'], status
         bag = Path(status['last_result']['bag_path'])
-        assert bag.parent == root
+        jst = timezone(timedelta(hours=9))
+        started = datetime.fromtimestamp(recording_started_at, jst)
+        day, minute, name = bag.relative_to(root).parts
+        assert name == 'inputs'
+        assert (day, minute) in {(candidate.strftime('%m-%d'), candidate.strftime('%H-%M'))
+                                 for candidate in (started, started - timedelta(minutes=1))}
         reader = rosbag2_py.SequentialReader()
         reader.open(rosbag2_py.StorageOptions(uri=str(bag), storage_id='mcap'),
                     rosbag2_py.ConverterOptions('', ''))

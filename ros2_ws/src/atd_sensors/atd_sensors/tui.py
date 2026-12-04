@@ -123,7 +123,7 @@ def main(argv=None):
         rejected = probe.unsupported(settings, device)
         if rejected:
             print('未対応の要求値: ' + ', '.join(rejected) + '（自動変更しません）', file=sys.stderr)
-        choices = [('device', '接続するD455を選び直す')]
+        choices = [('start', '保存して起動'), ('device', '接続するD455を選び直す')]
         for key in STREAMS:
             value = settings['streams'][key]
             numbers = mode(value) if key in VIDEO else (value['fps'],)
@@ -131,7 +131,7 @@ def main(argv=None):
             choices.append((key, label))
         choices += [('infra_mode', '左右共通 Infra 解像度・FPS'),
                     ('imu_method', f'IMU出力: {settings["unite_imu_method"]} (0=別々 / 1=copy / 2=補間)'),
-                    ('start', '保存して起動'), ('save', '保存のみで終了'), ('quit', '保存せず終了')]
+                    ('save', '保存のみで終了'), ('quit', '保存せず終了')]
         try:
             selected = choose('D455設定', choices)
             if selected == 'quit':

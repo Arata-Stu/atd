@@ -63,10 +63,9 @@ class TuiTests(unittest.TestCase):
     def test_save_and_launch_runs_validation_first_and_preserves_literal_other_args(self):
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp) / 'camera settings.yaml'
-            choices = iter(['start'])
             with patch('sys.stdin.isatty', return_value=True), patch('sys.stdout.isatty', return_value=True), \
                     patch('atd_sensors.tui.probe.devices', return_value=[device()]), \
-                    patch('atd_sensors.tui.choose', side_effect=lambda *args: next(choices)), \
+                    patch('atd_sensors.tui.choose', side_effect=lambda _title, options: options[0][0]), \
                     patch('atd_sensors.tui.load', return_value=deepcopy(DEFAULTS)), \
                     patch('atd_sensors.tui.probe.validate', side_effect=lambda value, _: value) as validate, \
                     patch('os.execvp', side_effect=SystemExit(0)) as execute, self.assertRaises(SystemExit):

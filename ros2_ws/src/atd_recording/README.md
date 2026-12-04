@@ -58,7 +58,7 @@ required_type_mismatch required_publishers_lost manager_shutdown
 
 ## 保存と検査
 
-既定は `/data/record/rosbags/bag_<instance>_<session>/`。URI を再利用しない。record root の `.atd_recording.lock` を `flock` し、同じ保存先の manager 多重起動を拒否する。lock file は inode を維持するため削除しない。部分 bag も保持する。
+既定は `/data/record/rosbags/MM-DD/HH-mm/<bag名>/`。月日と時分は記録開始時の日本時間。bag 名は記録プロファイル、開始時に配信が見える記録対象、取得できた D455 の解像度・設定 Hz から作る。同じ名前には `_02` 以降を付け、URI を再利用しない。record root の `.atd_recording.lock` を `flock` し、同じ保存先の manager 多重起動を拒否する。lock file は inode を維持するため削除しない。部分 bag も保持する。
 
 開始前に必須 publisher / 型と空き容量を待つ。記録中も容量、必須 publisher の存在、native executor を監視し、異常時は閉じる。停止後は `metadata.yaml` を再読込し、MCAP storage、記録件数、明示 topic と型、必須 topic の非ゼロ件数、参照する MCAP の regular file / 非ゼロサイズ / 前後 magic を検査する。重複・絶対パス・親ディレクトリ参照・symlink を拒否する。失敗は部分 bag の成功扱いにしない。
 

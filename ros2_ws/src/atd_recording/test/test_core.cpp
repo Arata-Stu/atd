@@ -1,3 +1,4 @@
+#include "atd_recording/bag_path.hpp"
 #include "atd_recording/core.hpp"
 #include "atd_recording/file_checks.hpp"
 
@@ -122,6 +123,28 @@ void file_validation()
   if (!created) {throw std::runtime_error("mkdtemp failed");}
   const fs::path root(created);
   struct Cleanup {fs::path root; ~Cleanup() {std::error_code error; fs::remove_all(root, error);}} cleanup{root};
+  using namespace std::chrono;
+  const auto t = sys_days(year{2026}/December/4) + minutes(21);
+  const std::set<std::string> topics{"/camera/camera/infra1/image_rect_raw", "/camera/camera/infra2/image_rect_raw",
+    "/camera/camera/color/image_raw", "/camera/camera/gyro/sample", "/vehicle/pico/telemetry"};
+  const std::map<std::string, std::string> modes{{"depth_module.infra_profile", "640,480,90"},
+    {"rgb_camera.color_profile", "640x480x30"}, {"gyro_fps", "400"}, {"accel_fps", "200"}};
+  const auto name = atd_recording::sensor_name("mapping", topics, modes);
+  CHECK(name == "mapping_ir12-640x480-90Hz_rgb-640x480-30Hz_gyro-400Hz_pico");
+  CHECK(atd_recording::sensor_name("inputs", {}, modes) == "inputs");
+  CHECK(atd_recording::sensor_name("mapping", {"/camera/camera/infra2/image_rect_raw"},
+    {{"depth_module.infra_profile", "../unsafe"}}) == "mapping_ir2");
+  const auto first = atd_recording::next_bag_path(root, t, name);
+  CHECK(first == root / "12-04" / "09-21" / name);
+  CHECK(fs::is_directory(first.parent_path()) && !fs::exists(first));
+  fs::create_directory(first);
+  const auto second = atd_recording::next_bag_path(root, t, name);
+  CHECK(second == first.parent_path() / (name + "_02"));
+  fs::create_symlink(root / "uncreated", second);
+  CHECK(atd_recording::next_bag_path(root, t, name) == first.parent_path() / (name + "_03"));
+  CHECK(atd_recording::next_bag_path(root, t + hours(15), "inputs") ==
+    root / "12-05" / "00-21" / "inputs");
+
   const std::string magic("\x89MCAP0\r\n", 8);
   const auto write = [&](const std::string & file, const std::string & bytes) {std::ofstream out(root / file, std::ios::binary); out << bytes;};
   write("one.mcap", magic + "test envelope payload" + magic);

@@ -106,7 +106,9 @@ class TeleopRouteTests(unittest.TestCase):
         node.auto_drive = self.bridge.AutoDriveWindow()
         node.speed_window = self.bridge.SpeedWindow(node.cache)
         node.settings = {key + '_topic': '/' + key for key in
-                         ('localization', 'planning', 'control', 'speed_control', 'auto_drive', 'odometry', 'pose', 'velocity')}
+                         ('localization', 'planning', 'control', 'speed_control', 'auto_drive', 'odometry', 'pose', 'velocity',
+                          'jetson_diagnostics', 'joy_status', 'joy_drive_status', 'pico_status')}
+        node.settings['joy_node'] = '/atd_joy_node'
         node.count_publishers = lambda _: 0
         node.get_clock = Mock()
         node.get_clock().now().nanoseconds = 100_000_000_000

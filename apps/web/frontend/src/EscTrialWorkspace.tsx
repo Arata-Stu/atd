@@ -116,7 +116,7 @@ export function EscTrialWorkspace() {
   return <div className="content-page esc-page">
     <div className="page-intro"><div><h2>ESC 試験</h2><p>スロットルの手順を Jetson に予約し、端末から開始した試験を監視します。</p></div>
       <span className={'connection-indicator ' + (fresh ? 'online' : '')}><i/>{fresh ? status?.identity?.hostname || 'Jetson 接続中' : statusError ? 'Jetson 未接続' : 'Jetson 接続を確認中'}</span></div>
-    {statusError && <div className="inline-note" role="alert">{statusError}　接続先は「データ転送」で設定します。</div>}
+    {statusError && <div className="inline-note" role="alert">{statusError}　接続先は右上の「Jetson 接続設定」で設定します。</div>}
     {fresh && !status?.enabled && <div className="inline-note" role="status">試験モードが無効です。Jetson で <code>./scripts/bringup.sh esc-trial</code> を起動してください。</div>}
     {fresh && status?.enabled && !instance && <div className="inline-note">接続先の Jetson を識別できません。接続を確認してください。</div>}
     <div className="esc-columns">

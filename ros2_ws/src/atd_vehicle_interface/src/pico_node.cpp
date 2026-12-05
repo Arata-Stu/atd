@@ -1,5 +1,6 @@
 #include "atd_vehicle_interface/protocol.hpp"
 #include "atd_vehicle_interface/serial.hpp"
+#include "telemetry_quality.hpp"
 
 #include <chrono>
 #include <cmath>
@@ -58,6 +59,7 @@ private:
   {
     serial_.close();
     progress_ = Progress{};
+    quality_.reset();
     discarded_total_ += lines_.discarded();
     lines_ = Lines{};
     info_seen_ = false;
@@ -135,9 +137,16 @@ private:
     // INFO/STREAMの応答より前のフレームは、前セッションの送信残りかもしれない。
     if (!stream_confirmed_) {++rejected_; return;}
     const double now = steady_now();
+    const bool first_frame = !progress_.have();
     const auto result = progress_.accept(*sample, now);
     if (result == Progress::Result::rejected) {++rejected_; return;}
-    if (result == Progress::Result::reset) {++epoch_; ++board_resets_;}
+    if (first_frame) {++streams_started_;}
+    if (result == Progress::Result::reset) {
+      ++epoch_;
+      ++board_resets_;
+      quality_.reset();
+    }
+    quality_.observe(sample->sequence, sample->board_us, now);
     stamp_ = this->now();
     last_error_.clear();
     const bool rc_valid = progress_.rc_valid(now, timeout_);
@@ -178,8 +187,9 @@ private:
   {
     const double now = steady_now();
     YAML::Node state;
+    const bool streaming = serial_.connected() && progress_.fresh(now, timeout_);
     state["connected"] = serial_.connected();
-    state["streaming"] = serial_.connected() && progress_.fresh(now, timeout_);
+    state["streaming"] = streaming;
     state["serial"] = device_.serial;
     state["path"] = device_.path;
     state["instance_id"] = session();
@@ -194,6 +204,20 @@ private:
     state["rejected_frames"] = rejected_;
     state["discarded_lines"] = discarded_total_ + lines_.discarded();
     state["board_resets"] = board_resets_;
+    const auto measured = quality_.summarize(now);
+    auto link = state["usb_quality"];
+    link["window_s"] = TelemetryQuality::window_s;
+    link["reconnections"] = streams_started_ ? streams_started_ - 1 : 0;
+    link["missing_total"] = measured.missing_total;
+    if (streaming && measured.intervals) {
+      link["missing_frames"] = measured.missing;
+      link["loss_percent"] = 100.0 * measured.missing / (measured.intervals + measured.missing);
+      if (measured.received_hz) {link["received_hz"] = *measured.received_hz;}
+      link["board_p95_ms"] = measured.board_ms[0];
+      link["board_max_ms"] = measured.board_ms[1];
+      link["host_p95_ms"] = measured.host_ms[0];
+      link["host_max_ms"] = measured.host_ms[1];
+    }
     if (!serial_.connected() || !progress_.have()) {
       state["telemetry"] = YAML::Node(YAML::NodeType::Null);
     } else {
@@ -248,6 +272,8 @@ private:
   Serial serial_;
   Lines lines_;
   Progress progress_;
+  TelemetryQuality quality_;
+  uint64_t streams_started_{};
   rclcpp::Time stamp_{0, 0, RCL_ROS_TIME};
   rclcpp::Publisher<atd_interfaces::msg::PicoTelemetry>::SharedPtr telemetry_pub_;
   rclcpp::Publisher<std_msgs::msg::String>::SharedPtr status_pub_;

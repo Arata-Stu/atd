@@ -132,7 +132,7 @@ Jetson の記録対応 profile（`manual`、`joy-drive`、`localization`、`auto
    ```
 
    地図を直接指定する場合は `./scripts/bringup.sh localization map_id:=course_a`。現在の GPU に適合する engine が複数あるときは、地図に記録された build を優先する。選択を求められたときは、表示された候補を `engine_dir:=models/vgl/<asset>/engines/<target>/<build>` で指定する。左右 IR を有効にした保存済み D455 設定が使われる。運転にはプロポ・Pico の手動モードを使う。
-5. Notebook Docker で `atd-web` を起動し、「データ転送」の SSH 接続先を確認して [ライブ画面](http://127.0.0.1:8766/#live)を開く。「Jetson の地図を表示」で基準ラインと実走軌跡、車両の向きを重ねて確認できる。車速は VO の車体前後速度 [m/s] で、後退は負。初期位置待ち・地図照合中・追跡中・追跡喪失・更新途絶を区別する。同じ ID でも cuVSLAM 地図や HDMap の版が異なる場合は重畳を保留する。再照合を確認できない場合は、プロポで停車し、この profile を起動し直して初期位置を確認する。
+5. Notebook Docker で `atd-web` を起動し、右上の「Jetson 接続設定」で SSH 接続先を確認して [ライブ画面](http://127.0.0.1:8766/#live)を開く。「Jetson の地図を表示」で基準ラインと実走軌跡、車両の向きを重ねて確認できる。車速は VO の車体前後速度 [m/s] で、後退は負。初期位置待ち・地図照合中・追跡中・追跡喪失・更新途絶を区別する。同じ ID でも cuVSLAM 地図や HDMap の版が異なる場合は重畳を保留する。再照合を確認できない場合は、プロポで停車し、この profile を起動し直して初期位置を確認する。
 
 同じ `localization` 起動で `atd_planning` が後輪軸中心の姿勢を選んだラインへ投影する。プロポを手動側にして走行し、ライブ画面でライン上の前方軌道、横ずれ [m]、目標速度と推定速度 [m/s] を確認する。動かすのはプロポと Pico で、planner が配信するのは観測用の `/planning/status`。対話起動では地図の選択後、生成・保存済みの候補からラインを選べる。地図 ID を直接指定した場合の既定は Raceline。選んだラインが未生成なら前方軌道は無効になり、理由が表示される。
 
@@ -193,7 +193,7 @@ Notebook の Docker 内で `atd-web` を起動し、「ライブ」を開くと�
 ## タミヤ ESC の手順試験
 
 1. Jetson で Rev6 Pico・プロポ受信機・ESC を準備し、最初は駆動輪を浮かせる。プロポのスロットルを中立、操作権スイッチ を HOST 側にする。Jetson ホストで `./scripts/build.sh --packages-up-to atd_bringup` を実行し、対話端末で `./scripts/bringup.sh esc-trial` を起動する。制御用 USB CDC0 が複数見つかった場合は、使う機体の `port:=/dev/serial/by-id/…-if00` を指定する。
-2. Notebook Docker で `atd-web` を起動し、Studio の「データ転送」で Jetson の SSH 接続先を設定する。「ESC 試験」で動作、出力の大きさ、保持時間を並べて予約する。ステアリングは試験中、中立に固定する。
+2. Notebook Docker で `atd-web` を起動し、Studio の右上にある「Jetson 接続設定」で SSH 接続先を設定する。「ESC 試験」で動作、出力の大きさ、保持時間を並べて予約する。ステアリングは試験中、中立に固定する。
 3. Jetson 端末に表示された手順・対象ポートを確認し、試験 ID を入力する。初期例では前進 → 制動 → 停止確認 → 中立 → 後退 → 中立の順に出力する。「停止確認」では直前の負指令を保持する。車輪の停止を目視して端末に `STOP` を入力する。設定時間内に確認できなければ試験を中止する。後退中に「前進」を置くと直接正の指令に切り替わる。
 4. 試験中は UI でステップ、符号付き指令、基板報告の ESC パルス幅 [µs]、推定 ESC 状態を確認する。UI の中止は Jetson への要求。Jetson 端末の Ctrl-C でも試験を中止できる。プロポに切り替えると Pico が手動操作を引き継ぐ。試験終了時は HOST 出力を解除する。試験ごとの手順・結果は Jetson の `/data/results/runs/esc_trials/<id>.json`、時系列は同名の `.jsonl` に残る。
 

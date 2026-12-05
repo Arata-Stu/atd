@@ -18,10 +18,17 @@ export interface PicoTelemetry extends Freshness {
   uart_errors?: number; rpm_edges?: number; tx0_dropped?: number; tx1_dropped?: number;
   rx0_rejected?: number; rx1_rejected?: number;
 }
+export interface PicoUsbQuality {
+  window_s?: number; reconnections?: number; missing_total?: number;
+  missing_frames?: number; loss_percent?: number; received_hz?: number;
+  board_p95_ms?: number; board_max_ms?: number; host_p95_ms?: number; host_max_ms?: number;
+}
 export interface PropoState {
   connected: boolean; identity?: PropoIdentity; message?: string; ready?: boolean; input_current?: boolean;
   board: (Freshness & { connected: boolean; streaming: boolean; serial?: string; path?: string;
-    instance_id?: string; reason?: string; telemetry_timeout_s?: number; authority_channel?: number; servo_neutral_us?: number; telemetry: PicoTelemetry | null }) | null;
+    instance_id?: string; reason?: string; telemetry_timeout_s?: number; authority_channel?: number; servo_neutral_us?: number;
+    malformed_frames?: number; rejected_frames?: number; board_resets?: number;
+    usb_quality?: PicoUsbQuality; telemetry: PicoTelemetry | null }) | null;
   input: (Freshness & { configuring: boolean; profile_valid: boolean; profile_path: string;
     profile?: PropoProfile; ready: boolean; reason: string; input_instance_id?: string; serial?: string; input_age_s?: number;
     roles?: Partial<Record<PropoRole, { channel: number; raw: number | null; position: PropoPosition | 'unknown' }>> }) | null;

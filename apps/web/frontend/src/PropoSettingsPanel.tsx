@@ -14,6 +14,40 @@ function positionLabel(role: PropoRole, position: PropoPosition | null): string 
     : role === 'recording' ? position === 'high' ? '記録開始側' : '記録停止側' : position === 'high' ? '高側' : '低側';
 }
 const rawText = (value: number | undefined) => Number.isFinite(value) ? String(value) : '—';
+const measuredText = (value: number | undefined, unit: string, decimals = 1) =>
+  typeof value === 'number' && Number.isFinite(value) ? `${value.toFixed(decimals)} ${unit}` : '—';
+
+function PicoUsbMonitor({board, streaming}: {board: PropoState['board']; streaming: boolean}) {
+  const quality = board?.stale === false ? board.usb_quality : undefined;
+  const live = streaming ? quality : undefined;
+  const count = rawText(live?.missing_frames);
+  return <section className="pico-usb-monitor" aria-label="Pico USB 通信品質">
+    <h4>Pico USB 通信品質 <small>CDC1 テレメトリ</small></h4>
+    {quality ? <>
+      <dl className="pico-usb-metrics">
+        <div><dt>Jetson 受信レート</dt><dd>{measuredText(live?.received_hz, 'Hz')}</dd></div>
+        <div><dt>連番欠落</dt><dd data-loss={(live?.missing_frames ?? 0) > 0}>{count === '—' ? count :
+          `${count} 件 · ${measuredText(live?.loss_percent, '%', 2)}`}</dd></div>
+        <div><dt>Pico 報告間隔 P95 / 最大</dt><dd>{measuredText(live?.board_p95_ms, 'ms')} / {measuredText(live?.board_max_ms, 'ms')}</dd></div>
+        <div><dt>Jetson 受信間隔 P95 / 最大</dt><dd>{measuredText(live?.host_p95_ms, 'ms')} / {measuredText(live?.host_max_ms, 'ms')}</dd></div>
+      </dl>
+      <p className="small-note">{!streaming ? 'テレメトリの受信待ちです。' :
+        live?.received_hz === undefined ? '受信レートを計測中です。' :
+        `最長 ${rawText(quality.window_s)} 秒の集計です。受信間隔には Jetson の USB 読み出し周期が含まれます。`}</p>
+      <details>
+        <summary>累積カウンタ</summary>
+        <dl className="pico-usb-metrics">
+          <div><dt>連番欠落</dt><dd>{rawText(quality.missing_total)}</dd></div>
+          <div><dt>再接続</dt><dd>{rawText(quality.reconnections)}</dd></div>
+          <div><dt>基板再起動の検出</dt><dd>{rawText(board?.board_resets)}</dd></div>
+          <div><dt>Pico の送信破棄</dt><dd>{rawText(streaming ? board?.telemetry?.tx1_dropped : undefined)}</dd></div>
+          <div><dt>Jetson の形式・CRC エラー</dt><dd>{rawText(board?.malformed_frames)}</dd></div>
+          <div><dt>Jetson の受信拒否</dt><dd>{rawText(board?.rejected_frames)}</dd></div>
+        </dl>
+      </details>
+    </> : <p className="small-note">{board?.stale === false ? 'Jetson から通信品質データを受信していません。' : 'Jetson の監視データを待っています。'}</p>}
+  </section>;
+}
 
 export function PropoSettingsPanel({ notify, onDirty }: {
   notify: (message: string, error?: boolean) => void; onDirty: (value: boolean) => void;
@@ -157,7 +191,7 @@ export function PropoSettingsPanel({ notify, onDirty }: {
   const flags = displayedTelemetry?.sbus_flags;
   const faultText = picoFaultText(displayedTelemetry?.fault_bits);
   const connectionIssue = !responseFresh || statusError
-    ? statusError || status?.message || 'Jetson の監視接続を待っています。「データ転送」の接続先と、Jetson の入力起動を確認してください。'
+    ? statusError || status?.message || 'Jetson の監視接続を待っています。右上の「Jetson 接続設定」と、Jetson の入力起動を確認してください。'
     : '';
   const needsProfileRefresh = !!profile && (bindingInvalid || responseFresh && !matching);
   const signalStatus = last ? '前回の受信値' : validRc ? 'プロポ信号は有効'
@@ -176,6 +210,7 @@ export function PropoSettingsPanel({ notify, onDirty }: {
         </div>
         <div className="controller-state"><span className={'connection-indicator ' + (validRc ? 'online' : '')}><i/>{signalStatus}</span></div>
       </div>
+      <PicoUsbMonitor board={board ?? null} streaming={telemetryFresh}/>
       <div className="propo-monitor-options"><label>表示チャンネル数<select aria-label="プロポ 表示チャンネル数" value={visibleCount} onChange={e => setPreferredCount(propoDisplayCount(e.target.value))}>{PROPO_DISPLAY_COUNTS.map(count => <option key={count} value={count} disabled={count < minimumCount}>{count}ch</option>)}</select></label><small>{visibleCount > preferredCount ? `割り当て済みのチャンネルを含むため ${visibleCount}ch まで表示しています。` : '表示の選択はこの Notebook に保存します。'}</small></div>
       <div className="mapping-scroll"><table className="mapping-table propo-channel-table" data-previous={!!last}><thead><tr><th>入力</th><th>PWM 相当（{last ? '前回値' : 'µs'}）</th><th>S.BUS raw{last ? '（前回値）' : ''}</th><th>配置</th></tr></thead><tbody>
         {Array.from({ length: visibleCount }, (_, index) => index + 1).map(channel => {

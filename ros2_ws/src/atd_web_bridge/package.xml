@@ -19,6 +19,7 @@
   <exec_depend>atd_recording</exec_depend>
   <exec_depend>rosbag2_py</exec_depend><exec_depend>rosbag2_storage_mcap</exec_depend>
   <exec_depend>rclpy</exec_depend><exec_depend>rcl_interfaces</exec_depend>
+  <exec_depend>diagnostic_msgs</exec_depend>
   <exec_depend>nav_msgs</exec_depend><exec_depend>geometry_msgs</exec_depend>
   <exec_depend>sensor_msgs</exec_depend><exec_depend>std_msgs</exec_depend>
   <exec_depend>std_srvs</exec_depend><exec_depend>python3-yaml</exec_depend>

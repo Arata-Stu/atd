@@ -12,6 +12,8 @@ import { SimulationWorkspace } from './SimulationWorkspace';
 import { MapWorkspace } from './MapWorkspace';
 import { TransferWorkspace } from './TransferWorkspace';
 import { LiveWorkspace } from './LiveWorkspace';
+import { JetsonConnectionDialog } from './JetsonConnectionDialog';
+import type { JetsonConnection } from './JetsonConnectionDialog';
 
 const InputWorkspace = lazy(() => import('./InputWorkspace').then(module => ({ default: module.InputWorkspace })));
 const VehicleWorkspace = lazy(() => import('./VehicleWorkspace').then(module => ({ default: module.VehicleWorkspace })));
@@ -48,6 +50,28 @@ export function App() {
     new URLSearchParams(window.location.hash.split('?')[1]).get('view') === 'capture');
   const [jobs, setJobs] = useState<Job[]>([]), [drawer, setDrawer] = useState(false), [jobId, setJobId] = useState('');
   const [manageHistory, setManageHistory] = useState(false);
+  const [jetson, setJetson] = useState<JetsonConnection | null>(null);
+  const [jetsonError, setJetsonError] = useState('');
+  const [connectionOpen, setConnectionOpen] = useState(false);
+  const loadJetson = useCallback(async (signal?: AbortSignal) => {
+    setJetsonError('');
+    try {
+      const value = await api<JetsonConnection>('connection', undefined, undefined, signal);
+      setJetson(value);
+    } catch (e) {
+      if (!signal?.aborted) setJetsonError((e as Error).message);
+    }
+  }, []);
+  useEffect(() => {
+    const abort = new AbortController();
+    void loadJetson(abort.signal);
+    return () => abort.abort();
+  }, [loadJetson]);
+  const jetsonKey = JSON.stringify(jetson);
+  function openConnection() {
+    setConnectionOpen(true);
+    if (!jetson && jetsonError) void loadJetson();
+  }
   const dirty = useRef(false);
   const notify = useCallback((message: string, error = false) => setNotice({ message, error }), []);
   const onDirty = useCallback((value: boolean) => { dirty.current = value; }, []);
@@ -108,7 +132,7 @@ export function App() {
   const evaluation = EVALUATIONS.find(item => item.id === page);
   const current = PAGES.find(item => item.id === (evaluation ? 'closed-loop' : page))!;
   return <div className={'app-shell' + (page === 'live' && capture ? ' live-capture-shell' : '')}><aside className="app-sidebar"><a className="brand" href="#" onClick={e => { e.preventDefault(); navigate('map'); }} aria-label="ATD Studio ホーム"><span className="brand-mark">A<span/></span><span>ATD<small>STUDIO</small></span></a><div className="workspace-label">WORKSPACE</div><nav aria-label="メインメニュー">{PAGES.map(item => <button key={item.id} aria-label={item.title + ' ' + item.subtitle} title={item.title} className={current.id === item.id ? 'active' : ''} onClick={() => { if (item.id !== current.id) navigate(item.id); }}><Icon name={item.icon} size={20}/><span>{item.title}<small>{item.subtitle}</small></span>{current.id === item.id && <i/>}</button>)}</nav><div className="sidebar-bottom"><div className="host-card"><span className="host-icon"><Icon name="folder" size={18}/></span><div><strong>Notebook</strong><small>ローカルワークスペース</small></div><span className="status-dot"/></div><p>BUILD · OBSERVE · REFINE</p></div></aside>
-    <main className="main-shell"><header className="app-header"><div className="breadcrumb">ワークスペース<Icon name="chevron" size={14}/><strong>{current.title}</strong></div><div className="header-right"><span className={'connection-indicator ' + (connected ? 'online' : '')}><i/>{connected ? 'ローカル接続' : '接続を確認中'}</span><span className="header-separator"/><span className="local-label">ATD / DEVELOPMENT</span></div></header>
+    <main className="main-shell"><header className="app-header"><div className="breadcrumb">ワークスペース<Icon name="chevron" size={14}/><strong>{current.title}</strong></div><div className="header-right"><span className={'connection-indicator ' + (connected ? 'online' : '')}><i/>{connected ? 'ローカル接続' : '接続を確認中'}</span><span className="header-separator"/><button className="button small app-jetson-settings" onClick={openConnection}><Icon name="settings" size={15}/><span>Jetson 接続設定</span>{jetson?.host && <small title={jetson.host}>{jetson.host}</small>}</button></div></header>
       {evaluation && <nav className="evaluation-nav" aria-label="走行評価の画面">
         {EVALUATIONS.map(item => <a key={item.id} href={'#' + item.id} aria-current={page === item.id ? 'page' : undefined}>{item.title}</a>)}
       </nav>}
@@ -116,9 +140,9 @@ export function App() {
       <div className="page-container">
         <Suspense fallback={<p role="status">画面を読み込んでいます…</p>}>
           {page === 'map' && <MapWorkspace notify={notify} onDirty={onDirty} onJob={updateJobList} jobs={jobs} onTransfer={() => navigate('transfer')}/>}
-          {page === 'transfer' && <TransferWorkspace notify={notify} onJob={updateJobList} onLog={openJobLog} jobs={jobs} onCalibration={bag => navigate('calibration', bag)}/>}
+          {page === 'transfer' && <TransferWorkspace key={jetsonKey} connection={jetson} onConnection={openConnection} notify={notify} onJob={updateJobList} onLog={openJobLog} jobs={jobs} onCalibration={bag => navigate('calibration', bag)}/>}
           {page === 'localization' && <LocalizationWorkspace jobs={jobs} onLog={openJobLog}/>}
-          {page === 'live' && <LiveWorkspace notify={notify} capture={capture} onCapture={showCapture}/>}
+          {page === 'live' && <LiveWorkspace key={jetsonKey} notify={notify} capture={capture} onCapture={showCapture}/>}
           {page === 'input' && <InputWorkspace notify={notify} onDirty={onDirty} jobs={jobs} onLog={openJobLog}/>}
           {page === 'calibration' && <CalibrationWorkspace jobs={jobs} onLog={openJobLog} onTransfer={() => navigate('transfer')} onOpenMap={id => navigate('map', id)}/>}
           {page === 'esc' && <EscTrialWorkspace/>}
@@ -139,6 +163,10 @@ export function App() {
           catch (e) { notify((e as Error).message, true); }
         }}>{selectedJob.cancel_requested ? '停止要求中' : '停止を要求'}</button>}
       </JobLog></div></section>}
+    {connectionOpen && <JetsonConnectionDialog connection={jetson} loadError={jetsonError} retry={() => void loadJetson()}
+      onClose={() => setConnectionOpen(false)} onSave={value => {
+        setJetson(value); setConnectionOpen(false); notify('Jetson 接続設定を保存しました');
+      }}/>}
     {manageHistory && <Suspense fallback={<p className="toast" role="status">ジョブ履歴を読み込んでいます…</p>}><JobHistory onClose={() => setManageHistory(false)} onDeleted={(ids, count) => {
       const removed = new Set(ids);
       setJobs(current => current.filter(job => !removed.has(job.id)));

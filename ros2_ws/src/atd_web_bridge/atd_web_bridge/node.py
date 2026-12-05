@@ -31,7 +31,9 @@ from .planning import live_plan, observation as planning_observation
 from .control import live_control, observation as control_observation
 from .speed_control import SpeedWindow
 from .rpm_calibration import RpmCalibration
-from .drive_monitor import drive_monitor, joy_sample, publisher_gid, receive_feedback
+from .realsense import ingress_sample
+from .jetson_overview import current_load, load_sample, recent_joy, recent_recording
+from .drive_monitor import CDC0_TIMEOUT_S, CDC1_DEFAULT_TIMEOUT_S, drive_monitor, joy_sample, publisher_gid, receive_feedback
 from .gazebo import GazeboDriveWindow, ground_truth_sample, live_gazebo_sample, vehicle_hold_sample
 from .core import Cache, ProfileStore, TeleopProfileStore, PropoProfileStore, VehicleProfileStore, prepare_parameter_value
 
@@ -112,6 +114,8 @@ class BridgeNode(ObservationNode):
             'vehicle_status_topic': '/vehicle/layout/status',
             'vehicle_profile_path': '/data/results/runs/vehicle/layout.yaml',
             'recording_status_topic': '/recording/status',
+            'realsense_diagnostics_topic': '/diagnostics',
+            'jetson_diagnostics_topic': '/system/jetson/diagnostics',
             'parameter_node_prefix': '/atd_', 'parameter_allowlist_json': '{}', 'drive_tuning': False}
         self.settings = {key: self.declare_parameter(key, value, ParameterDescriptor(read_only=True)).value
                          for key, value in defaults.items()}
@@ -168,7 +172,11 @@ class BridgeNode(ObservationNode):
         self.subscribe(Joy, 'joy_raw_topic', lambda m: self.joy('raw', m))
         self.subscribe(String, 'joy_status_topic', self.status)
         self.subscribe(String, 'teleop_status_topic', self.teleop_status)
+        from diagnostic_msgs.msg import DiagnosticArray
         latest = QoSProfile(depth=1, reliability=ReliabilityPolicy.BEST_EFFORT)
+        self.subscribe(DiagnosticArray, 'realsense_diagnostics_topic', self.receive_realsense, latest)
+        if self.identity['environment'] == 'jetson':
+            self.subscribe(DiagnosticArray, 'jetson_diagnostics_topic', self.receive_jetson_load, latest)
         self.subscribe(DriveCommand, 'teleop_command_topic',
                        lambda m, info: self.cache.put('manual_joy', joy_sample(m, info)), latest)
         self.subscribe(JoyDriveStatus, 'joy_drive_status_topic',
@@ -206,11 +214,11 @@ class BridgeNode(ObservationNode):
                 value['generation'] = None
         self.cache.put(key, value)
 
-    def status(self, message):
+    def status(self, message, info):
         try:
             value = yaml.safe_load(message.data)
             if isinstance(value, dict) and type(value.get('configuring')) is bool:
-                self.cache.put('status', value)
+                self.cache.put('status', dict(value, publisher_gid=publisher_gid(info)))
         except (ValueError, yaml.YAMLError):
             self.get_logger().warning('Invalid joy/status YAML')
 
@@ -415,6 +423,54 @@ class BridgeNode(ObservationNode):
     def observation_gid(self, topic_key, node):
         return self.observation_source(topic_key, node)[1]
 
+    def realsense_gid(self):
+        endpoints = self.get_publishers_info_by_topic(self.settings['realsense_diagnostics_topic'])
+        cameras = [endpoint for endpoint in endpoints if endpoint.node_namespace == '/camera'
+                   and endpoint.node_name == 'camera' and any(endpoint.endpoint_gid)]
+        return bytes(cameras[0].endpoint_gid).hex() if len(cameras) == 1 else None
+
+    def receive_realsense(self, message, info):
+        gid = publisher_gid(info)
+        if gid and gid == self.realsense_gid():
+            sample = ingress_sample(message, gid, self.cache.get('realsense'))
+            if sample:
+                self.cache.put('realsense', sample)
+
+    def realsense_status(self):
+        sample = self.cache.get('realsense')
+        if not sample:
+            return None
+        current = not sample['stale'] and sample['gid'] == self.realsense_gid()
+        return dict(streams=sample['streams'],
+                    remaining_s=max(0., self.cache.fresh_s - sample['age_s']) if current else 0.)
+
+    def receive_jetson_load(self, message, info):
+        gid = publisher_gid(info)
+        if gid:
+            sample = load_sample(message, gid)
+            if sample is None:
+                self.cache.invalidate('jetson_load')
+            else:
+                self.cache.put('jetson_load', sample)
+
+    def jetson_overview(self, now, auto):
+        freshness = self.cache.fresh_s
+        load = current_load(self.cache.get('jetson_load'), self.observation_gid('jetson_diagnostics_topic', '/jtop'),
+                            now, freshness)
+        joy = recent_joy(self.cache.get('status'),
+                         self.observation_gid('joy_status_topic', self.settings['joy_node']), freshness)
+        # An autonomous drive sample already identifies the HOST source. Use the
+        # manual monitor for profiles that do not publish autonomous feedback.
+        manual = None
+        if not auto.get('current') or not auto['current'].get('board'):
+            board = drive_monitor(self.cache, None,
+                self.observation_gid('joy_drive_status_topic', '/atd_joy_drive'),
+                self.observation_gid('pico_status_topic', '/atd_vehicle_interface'), now)['board']
+            if board:
+                limit = CDC0_TIMEOUT_S if board['source'] == 'cdc0' else CDC1_DEFAULT_TIMEOUT_S
+                manual = dict(source=board['control_source'], remaining_s=max(0., limit - board['age_s']))
+        return dict(joy=joy, recording=recent_recording(self.cache.recording_status()), drive=manual, load=load)
+
     def observation_source(self, topic_key, node):
         endpoints = self.get_publishers_info_by_topic(self.settings[topic_key])
         if len(endpoints) == 1:
@@ -496,8 +552,10 @@ class BridgeNode(ObservationNode):
                             'parameter_nodes': self.nodes(), 'topics': [self.settings[k] for k in
                             ('localization_topic', 'planning_topic', 'gazebo_control_topic', 'control_topic')]}
                 count, gid = self.observation_source('auto_drive_topic', '/atd_auto_drive')
+                auto = self.auto_drive.current(gid, time.time_ns(), time.monotonic_ns(), count)
                 return {**live, 'planning': plan,
-                        'auto_drive': self.auto_drive.current(gid, time.time_ns(), time.monotonic_ns(), count),
+                        'realsense': self.realsense_status(), 'auto_drive': auto,
+                        'jetson_overview': self.jetson_overview(now, auto),
                         'control': live_control(self.cache, self.count_publishers(self.settings['control_topic']), plan, now),
                         'speed_control': self.speed_window.current(self.count_publishers(self.settings['speed_control_topic']), plan, now),
                         'parameter_nodes': self.nodes(), 'topics': [self.settings[k] for k in

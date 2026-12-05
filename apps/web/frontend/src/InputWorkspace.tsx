@@ -101,7 +101,7 @@ function LiveInput({notify, onDirty}: InputProps) {
     ? axisCapabilities.map(({ code, name }) => ({ code, name, value: raw.axes[code] })).filter(axis => Number.isFinite(axis.value))
     : raw.axes.flatMap((value, code) => Math.abs(value) > .04 ? [{ code, name: '', value }] : []));
   const connectionIssue = error || (!status?.connected
-    ? availabilityText(status?.availability) || '観測bridgeへの接続を待っています。接続先は「データ転送」で設定します。'
+    ? availabilityText(status?.availability) || '観測bridgeへの接続を待っています。接続先は右上の「Jetson 接続設定」で設定します。'
     : '');
   const edit = <K extends 'axes' | 'buttons'>(kind: K, name: string, patch: Partial<Profile[K][string]>) => {
     setProfile(current => current && { ...current, [kind]: { ...current[kind], [name]: { ...current[kind][name], ...patch } } });
@@ -238,7 +238,7 @@ function LiveInput({notify, onDirty}: InputProps) {
     >{capture?.kind === 'buttons' && capture.name === name ? '入力待ち…' : '押して登録'}</button></td><td><NumberInput aria-label={`${name} 入力コード`} min="-1" value={button.code} onValueChange={value => edit('buttons', name, { code: value })}/></td><td><select aria-label={`${name} 入力種別`} value={button.source} onChange={e => edit('buttons', name, { source: e.target.value as ButtonBinding['source'] })}><option value="button">ボタン</option><option value="axis">軸</option></select></td><td><div className="calibration-inputs"><label><small>方向</small><NumberInput aria-label={`${name} 方向`} min="-1" max="1" step="2" value={button.direction} onValueChange={value => edit('buttons', name, { direction: value })}/></label><label><small>閾値</small><NumberInput aria-label={`${name} 閾値`} min="0" max="1" step="0.01" value={button.threshold} onValueChange={value => edit('buttons', name, { threshold: value })}/></label></div></td><td>{raw && button.code >= 0 ? (button.source === 'axis' ? raw.axes[button.code]?.toFixed(2) : raw.buttons[button.code]) ?? '—' : '—'}</td></tr>)}</tbody></table></div><details><summary>コントローラの識別情報</summary><div className="field-grid">{(['vendor', 'product', 'name', 'unique'] as const).map(key => <Field key={key} label={key}>{key === 'vendor' || key === 'product'
       ? <NumberInput value={profile.device[key]} onValueChange={value => editDevice(key, value)}/>
       : <input type="text" value={profile.device[key]} onChange={e => editDevice(key, e.target.value)}/>}</Field>)}</div></details></>}
-    {!profile && <p className="small-note">配置設定を読み込めません。「データ転送」の接続設定とJetsonのbridgeを確認してください。</p>}<p className="small-note">ここでは物理入力から標準軸・ボタンへの配置を編集します。走行モード等の車両動作の割当とは別です。</p></div></section></div>
+    {!profile && <p className="small-note">配置設定を読み込めません。右上の「Jetson 接続設定」とJetsonのbridgeを確認してください。</p>}<p className="small-note">ここでは物理入力から標準軸・ボタンへの配置を編集します。走行モード等の車両動作の割当とは別です。</p></div></section></div>
     <TeleopSettingsPanel normalized={normalized ?? null} inputReady={fresh && !!status?.ready} inputReceivedAt={inputReceivedAt} notify={notify} onDirty={setTeleopDirty}/>
     </div>
     <div role="tabpanel" id="input-panel-propo" aria-labelledby="input-tab-propo" style={{ display: device === 'propo' ? undefined : 'none' }}><PropoSettingsPanel notify={notify} onDirty={setPropoDirty}/></div>

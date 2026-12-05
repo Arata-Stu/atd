@@ -145,9 +145,9 @@ Raceline の色は、保存された目標速度の最小値が青、中間値�
 
 ## Transfer
 
-「データ転送」で USB（`192.168.55.1`）または Hotspot（`10.42.0.1`）を選ぶ。普段使う Wi-Fi の IP も名前を付けて登録できる。追加したプリセットは Notebook の同じブラウザで次回も選べる。「接続設定を保存」で選んだ宛先を転送とライブ監視に適用する。
+全画面の右上にある「Jetson 接続設定」で USB（`192.168.55.1`）または Hotspot（`10.42.0.1`）を選ぶ。普段使う Wi-Fi の IP も名前を付けて登録できる。追加したプリセットは Notebook の同じブラウザで次回も選べる。「接続設定を保存」で選んだ宛先をライブ・コントローラ・データ転送に適用する。
 
-SSH ユーザーの初期値は `atd`。Jetson ホスト上の bag ディレクトリは `/home/atd/workspaces/atd/data/record/rosbags`、地図ディレクトリは `/home/atd/workspaces/atd/data/results/maps` が初期値で、実際の配置に合わせて変更できる。
+SSH ユーザーの初期値は `atd`。「SCP転送先のディレクトリ」で変更できる Jetson ホスト上の bag ディレクトリは `/home/atd/workspaces/atd/data/record/rosbags`、地図ディレクトリは `/home/atd/workspaces/atd/data/results/maps` が初期値で、実際の配置に合わせて変更できる。
 
 Jetson からは一覧で選んだ停止済み bag を受信し、Notebook からは保存済みの地図を送信する。USB 用 IP 以外の宛先では、いずれも開始前に接続先を確認する。判定には転送先のホスト名・IP を使う。Notebook のネットワークインターフェースや実際の経路は検出していない。
 
@@ -173,7 +173,9 @@ Jetson で `./scripts/bringup.sh joy-drive` を起動し、Notebook の [コン�
 
 ### 自動走行の指令と基板出力を比較する
 
-Jetson で `./scripts/bringup.sh autonomous`、Notebook の Docker 内で `atd-web` を起動する。「データ転送」に Jetson の SSH 接続先を設定し、[ライブ画面](http://127.0.0.1:8766/#live)を開く。「プロポの操作権」には Pico が受信したスイッチの位置、操作元「自動」は Pico が HOST 経路を報告し、自動走行ノードの状態と新しい USB 送信指令が一致したときに表示する。発進待ち・制動・停止要求・情報不足は区別して表示する。
+Jetson で `./scripts/bringup.sh autonomous`、Notebook の Docker 内で `atd-web` を起動する。右上の「Jetson 接続設定」で SSH 接続先を設定し、[ライブ画面](http://127.0.0.1:8766/#live)を開く。「走行モード」の「自動」は、Pico が HOST 経路を報告し、自動走行ノードの状態と新しい USB 送信指令が一致したときに表示する。発進待ち・制動・停止要求・情報不足は区別して表示する。
+
+「走行モニター」の上段には、走行モード、Bluetooth コントローラ、rosbag 記録、Jetson の CPU／GPU 使用率が並ぶ。地図と走行グラフの表示領域はウィンドウに合わせて調整する。CPU は jtop が報告する稼働コアの平均、複数 GPU の場合は最大使用率を表示する。D455 のストリーム別診断は「詳細・設定」で確認できる。
 
 「ライブ」の観測先を選び「走行設定」を開く。速度付きで保存済みの Centerline・Raceline・Customline から参照ラインを選び、速度上限 [m/s]、先読みの最小・最大距離 [m] と時間 [s]、速度 PID の Kp・Ki・Kd を調整できる。「変更を適用」で編集項目を一括送信し、接続先から値を読み戻す。「計画中のライン」には planner で観測したラインが表示される。再起動後は起動設定から始まる。
 
@@ -218,7 +220,7 @@ parameter の閲覧は node prefix、変更は node と parameter 名の allowli
 Input は Jetson に Bluetooth 接続した DualSense の生入力・正規化入力・接続状態と、物理配置・操作の役割を同じ画面で扱う。Bluetooth のペアリングは Jetson ホスト側で行う。ブラウザの Gamepad API や Notebook 接続のコントローラは使わない。
 
 1. Jetson のホストでコントローラを Bluetooth 接続し、Docker 起動後に上記の build と `scripts/bringup.sh input` を実行する。
-2. Notebook の Docker で `atd-web` を実行し、Notebook ホストの Chrome で `http://127.0.0.1:8766` を開く。「データ転送」で Jetson の SSH 接続先を設定する。
+2. Notebook の Docker で `atd-web` を実行し、Notebook ホストの Chrome で `http://127.0.0.1:8766` を開く。右上の「Jetson 接続設定」で SSH 接続先を設定する。
 3. 「コントローラ」のモニターで Jetson が受け取った信号を確認する。「軸・ボタンの配置」は evdev 入力から標準軸・ボタンへの物理配置を設定する。設定開始 → 保存 → 再読込 → 全入力を離して Joy 出力を再開する。
    「ボタンの配置」では、設定モードに入り、登録したい行の「押して登録」を選んでから、実機のボタンを1つ押す。十字キーも同じ手順で方向を登録できる。割り当てを確認してから保存する。
    「軸の校正」中は、生入力と編集中の校正値からスティック・トリガーを画面にプレビューする。生入力には Linux の軸コード・名前・現在値を表示する。
@@ -229,6 +231,8 @@ Input は Jetson に Bluetooth 接続した DualSense の生入力・正規化�
 `atd_teleop` は正規化した運転要求と操作イベントを配信する。DualSense 走行時は `atd_joy_drive` が CH3、Joy の入力状態、Pico の操作経路を確認して CDC0 に運転指令を送る。記録ボタンのイベントは `atd_recording` が rosbag の開始・停止へ接続する。記録ボタンだけを割り当てた場合も記録操作は利用でき、運転用軸が未設定の間は運転要求が無効になる。詳細は [atd_joy](../../ros2_ws/src/atd_joy/README.md)、[atd_teleop](../../ros2_ws/src/atd_teleop/README.md)、[atd_interfaces](../../ros2_ws/src/atd_interfaces/README.md)を参照する。
 
 「コントローラ」→「プロポ・Pico」では、受信機 → S.BUS → Pico → USB → Jetson で受け取った入力の PWM 相当値（µs）と raw 値（0〜2047）、USB・S.BUS・操作経路・電源・異常・受信カウンタを監視する。CH1〜CH6を既定表示し、表示数を6／10／16chに切り替えられる。表示数は Notebook のブラウザに保持し、高いCHに役割があれば表示を自動で広げる。受信・ROS・APIでは常に全16chを保持するため、10chプロポへの変更で通信の型を作り直す必要はない。現在のUSB監視データから使用中のch数は判別できないため、表示数を送受信機の自動検出結果とは扱わない。Pico の CH1＝操舵・CH2＝スロットル・CH3＝操作権は固定で、この画面では変更しない。
+
+「Pico USB 通信品質」では、CDC1 の受信レート・連番欠落率と、Pico 報告／Jetson 受信間隔の P95・最大を最大直近 5 秒分表示する。「累積カウンタ」には再接続・基板再起動の検出・Pico 送信破棄・Jetson の受信エラーを表示する。Jetson の受信間隔には USB 読み出し周期が含まれる。これらはテレメトリの観測値で、ケーブルの電気的な品質測定には USB 計測器を使う。
 
 µs は参照 Rev6 firmware の既定換算に合わせた参考値で、raw 172／992／1811 を1000／1500／2000 µsに対応させ、区間ごとに補間・整数丸めし端点で制限する。受信入力を見やすくする換算表示であり、ESC・サーボへの実出力や実測波形ではない。役割の判定閾値は引き続き raw 単位を使う。未受信・期限切れの値を1500 µs等で補完しない。
 

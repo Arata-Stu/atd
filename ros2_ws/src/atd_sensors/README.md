@@ -59,6 +59,8 @@ ros2 topic echo /diagnostics
 
 有効な左右 IR、RGB、加速度、ジャイロ、Depth の各ストリームに `SDK ingress` の項目が出る。SDK が ROS driver にフレームを引き渡した時点で集計し、画像の加工や ROS メッセージの発行はその後に行う。カウンタは stream を再起動すると初期化される。
 
+Notebook の Web UI で「ライブ観測」→「Jetson（SSH）」を選ぶと、同じ診断からストリームごとの受信 Hz、欠番、時刻の間隔異常を確認できる。Jetson 側で Web bridge を起動する。`manual` には bridge が含まれ、`d455` 単独の場合は別の端末で `./scripts/bringup.sh bridge` を起動する。Web bridge が購読するカメラ由来のデータは `/diagnostics` の集計値のみで、観測による画像・IMU 本体の購読や GPU からの読み戻しは発生しない。
+
 | 主な値 | 見方 |
 | --- | --- |
 | `callback_frames` | SDK から受け取ったフレーム数。購読者の有無によらず計測する |

@@ -1,4 +1,5 @@
 #include "atd_vehicle_interface/protocol.hpp"
+#include "../src/telemetry_quality.hpp"
 
 #include <cmath>
 #include <cstdlib>
@@ -33,8 +34,36 @@ std::string frame(const std::vector<std::string> & values)
   return result.str();
 }
 
+void check_telemetry_quality()
+{
+  TelemetryQuality quality;
+  check(!quality.summarize(1.).received_hz, "no duration without frames");
+  quality.observe(UINT32_MAX, 1'000'000, 1.);
+  quality.observe(0, 1'020'000, 1.02);
+  quality.observe(2, 1'060'000, 1.02);  // Jetson accepted both frames in one read.
+  for (uint32_t seq = 3; seq <= 22; ++seq) {
+    quality.observe(seq, 1'060'000 + (seq - 2) * 20'000, 1.06 + (seq - 2) * .02);
+  }
+  const auto measured = quality.summarize(1.46);
+  check(measured.intervals == 22 && measured.missing == 1 && measured.missing_total == 1,
+    "only actual sequence gaps are counted, including correct handling of wrap");
+  check(measured.received_hz && std::abs(*measured.received_hz - 22. / .46) < 1e-9, "receive rate");
+  check(measured.board_ms[0] == 20. && measured.board_ms[1] == 40., "Pico reported P95 and max");
+  check(std::abs(measured.host_ms[0] - 20.) < 1e-9 && std::abs(measured.host_ms[1] - 60.) < 1e-9,
+    "batching appears in host timing, not board timing");
+  const auto expired = quality.summarize(7.);
+  check(!expired.intervals && !expired.received_hz && expired.missing_total == 1,
+    "old data leaves the rolling window");
+  quality.reset();
+  quality.observe(800, 100, 7.1);
+  const auto reconnected = quality.summarize(7.1);
+  check(!reconnected.intervals && !reconnected.missing && reconnected.missing_total == 1,
+    "new stream starts without inheriting old sequence or time");
+}
+
 int main()
 {
+  check_telemetry_quality();
   check(supported_telemetry_info("JPBB Rev6 Pico v0.1; PWM=100Hz; CDC0=JPB1; CDC1=JPX1; SBUS=100000/8E2;"),
     "original firmware INFO accepted");
   check(supported_telemetry_info("JPBB Rev6 Pico v0.2.0-led; PWM=100Hz; CDC0=JPB1; CDC1=JPX1; SBUS=100000/8E2;"),

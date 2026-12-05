@@ -35,6 +35,8 @@ CSV の40フィールド（CRCを除く）、CRC16/CCITT-FALSE、数値範囲・
 
 node / executable は `atd_vehicle_interface` / `atd_vehicle_interface_node`、component は `atd_vehicle_interface::PicoNode`。topic は namespace 相対。QoS は ROS コード側で reliable / volatile / keep-last depth1。service・制御topic購読は持たない。
 
+`/vehicle/pico/status` の `usb_quality` は、Jetson の受信ノードが受理した CDC1 フレームを最大直近 5 秒分集計する。受信レート、連番欠落・欠落率、Pico の `board_us` と Jetson の単調時計で測った受信間隔の P95・最大を配信する。欠落率の分母は、その窓の連番が示すフレーム数。切断や基板再起動をまたいで連番差を数えない。連番欠落累積と再接続回数は受信ノード起動からの値で、再接続はテレメトリ受信が再開した時点で数える。Jetson の間隔には USB 読み出しと受信処理が含まれる。
+
 `instance_id` は node 起動と接続 epoch の識別子。接続・基板再起動で変わる。`header.stamp` は受理した新しいフレームのホスト受信時刻で、状態再配信では更新しない。status.telemetry は `stamp`、`age_s`、`stale`、`rc_valid`、`rc_age_s` と元の全フィールドを持つ。status が更新されていても telemetry が新しくなったとは扱わない。
 
 `rc_valid` は受信時点の観測条件であり、走行許可ではない。JPX1の受信期限に加え、`sbus_fresh`、`sbus_age_ms<=50`、frame_lost / failsafe のないこと、ホストで確認したS.BUSカウンタの進行を要求する。telemetryだけ再配信されてもRCの期限を更新しない。下流も受信期限・元stamp・sessionを確認し、再接続で保持ボタンを新しい押下として扱わない。`sbus_age_ms` は最後の構造正常フレームからの時間で、最後の正常制御値の年齢とは異なる。

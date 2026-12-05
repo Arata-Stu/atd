@@ -1,3 +1,4 @@
+import type { JetsonOverviewSample } from './JetsonOverview';
 import type { AutoObservation } from './auto_drive_view';
 import type { LiveControl } from './control_view';
 import type { LivePlan } from './planning_view';
@@ -10,12 +11,24 @@ export interface LiveStatus {
   velocity?: { linear_mps: number; angular_rps: number; frame: string; stamp: unknown; age_s?: number; stale: boolean } | null;
   localization?: Localization | null; planning?: LivePlan | null; control?: LiveControl | null; speed_control?: LiveSpeed | null;
   auto_drive?: AutoObservation | null;
+  realsense?: RealSenseStatus | null;
+  jetson_overview?: JetsonOverviewSample | null;
   gazebo?: {
     now_s: number; current: GazeboDriveSample | null; history: GazeboDriveSample[];
     ground_truth?: GazeboGroundTruth | null; pause_supported?: boolean;
     vehicle_hold?: {held: boolean; speed_mps: number; stamp_s: number; remaining_s: number} | null;
   };
   topics?: unknown[]; parameter_nodes?: string[]; availability?: unknown;
+}
+
+export interface RealSenseStatus {
+  remaining_s: number;
+  streams: {
+    stream: string; level: number; expected_hz: number; received_hz: number | null;
+    device_counter_frames: number; missing_counter_slots: number;
+    device_timestamp_frames: number; device_timestamp_gaps: number;
+    gpu_pointer_checks: number | null; gpu_mapped_frames: number | null;
+  }[];
 }
 
 export interface GazeboGroundTruth {

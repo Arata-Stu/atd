@@ -142,6 +142,10 @@
 .candidate-table-wrap table { width: 100%; border-collapse: collapse; font-size: 12px; font-variant-numeric: tabular-nums; }
 .candidate-table-wrap th, .candidate-table-wrap td { padding: 6px 9px; border-bottom: 1px solid var(--line); text-align: right; white-space: nowrap; }
 .candidate-table-wrap th { position: sticky; top: 0; background: #f3f7f1; color: #354f3e; font-weight: 600; }
+.realsense-monitor { margin-bottom: 16px; }
+.realsense-monitor .small-note { padding: 8px 16px; }
+.realsense-monitor th:first-child { text-align: left; }
+.realsense-monitor tbody th { position: static; background: transparent; }
 @media (max-width: 900px) { .candidate-limits { grid-template-columns: minmax(0, 1fr); } }
 .adopted-limits { margin: 12px 0; padding: 10px; border: 1px solid var(--line); border-radius: 5px; background: #f5f8f4; overflow-wrap: anywhere; }
 .adopted-limits h4 { margin: 0; font-size: 12px; }
@@ -298,3 +302,10 @@
 .validation-ekf-toggle i { width: 16px; border-top: 2px dashed #7553a1; }
 .validation-ekf-toggle.corrected input { accent-color: #ac541c; }
 .validation-ekf-toggle.corrected i { border-color: #ac541c; }
+
+.app-jetson-settings small { max-width: 11em; overflow: hidden; text-overflow: ellipsis; color: var(--muted); }
+.jetson-connection-dialog { width: min(680px, 94vw); }
+.jetson-connection-dialog::backdrop { background: #0e241b68; }
+.jetson-connection-dialog .transfer-settings { padding-inline: 0; }
+.jetson-preset-editor { margin-top: 14px; border-top: 1px solid var(--line); padding-top: 12px; }
+@media (max-width: 680px) { .app-jetson-settings small { display: none; } }

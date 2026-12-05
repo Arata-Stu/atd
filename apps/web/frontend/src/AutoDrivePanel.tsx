@@ -66,9 +66,9 @@ export function LiveTrace({name, unit, labels, lines, end, low, high, last, stop
   </figure>;
 }
 
-export function AutoDrivePanel({data, enabled, connected, requestStartedAt, capture, receivedAtMs, roundTripMs, captureMap, fallbackPlot}: {
+export function AutoDrivePanel({data, enabled, connected, requestStartedAt, capture, receivedAtMs, roundTripMs, captureMap, fallbackPlot, compact}: {
   data?: AutoObservation | null; enabled: boolean; connected: boolean; requestStartedAt: number;
-  capture: boolean; receivedAtMs?: number; roundTripMs?: number; captureMap: ReactNode; fallbackPlot: ReactNode;
+  capture: boolean; compact?: boolean; receivedAtMs?: number; roundTripMs?: number; captureMap: ReactNode; fallbackPlot: ReactNode;
 }) {
   const [, refresh] = useState(0);
   // Jetson と Notebook の時計を比較せず、通信時間を含む経過の上限で現在値を判定する。
@@ -109,11 +109,11 @@ export function AutoDrivePanel({data, enabled, connected, requestStartedAt, capt
     {stopMessage}
     <div className="auto-body">
       {(history || state) && <div className="auto-details">
-      <dl className="auto-authority">
+      {!compact && <dl className="auto-authority">
         <div><dt>プロポの操作権</dt><dd>{board ? (live.board ? '' : '前回 ') + switchPositions[board.ch3] : '未確認'} <small>{board?.rx_mode_us != null && board.rx_mode_us + ' µs'}</small></dd></div>
         <div><dt>現在の操作元</dt><dd>{board && !live.board && '前回 '}{controlSources[live.board ? live.source : source]}</dd></div>
         <div><dt>自動走行ノード</dt><dd>{state ? (live.state ? '' : '前回 ') + autoStates[state.state] : '未確認'}</dd></div>
-      </dl>
+      </dl>}
       <div className="auto-readings">
         <dl className="auto-speed-current">
           <div><dt>目標速度</dt><dd>{value(speed?.target_mps,2)} <small>m/s</small></dd></div>

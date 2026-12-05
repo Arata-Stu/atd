@@ -48,6 +48,20 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.pico-usb-monitor { border: 1px solid var(--line); border-radius: 8px; padding: 15px 17px; }
+.pico-usb-monitor h4 { margin: 0 0 12px; }
+.pico-usb-monitor h4 small { margin-left: 8px; font-size: 10px; font-weight: 400; color: #65776d; }
+.pico-usb-metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 155px), 1fr));
+  gap: 12px 16px;
+  margin: 0;
+}
+.pico-usb-metrics dt { color: #65776d; font-size: 11px; }
+.pico-usb-metrics dd { margin: 3px 0 0; font-size: 14px; font-variant-numeric: tabular-nums; }
+.pico-usb-metrics dd[data-loss="true"] { color: #ad4e24; font-weight: 600; }
+.pico-usb-monitor details { margin-top: 0; }
+.pico-usb-monitor .small-note { margin-bottom: 0; }
 .propo-panel :is(.propo-channel-table, .propo-board-table, .propo-role-table) { table-layout: fixed; }
 .propo-panel .propo-channel-table { min-width: 550px; }
 .propo-panel .propo-channel-table th:nth-child(1) { width: 64px; }

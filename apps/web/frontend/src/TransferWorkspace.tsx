@@ -1,17 +1,15 @@
 import { useEffect, useState } from 'react';
 import { api } from './api';
 import { receivedBag } from './calibration';
-import { NumberInput } from './NumberInput';
 import { RemoteBagTree } from './RemoteBagTree';
 import { TransferProgress } from './TransferProgress';
-import { addTransferPreset, BUILTIN_TRANSFER_PRESETS, loadTransferPresets, saveTransferPresets, transferNetwork } from './transferPresets';
+import { loadTransferPresets, transferNetwork } from './transferPresets';
 import type { Job, MapDocument, RemoteEntry } from './types';
-import { Field, Icon, Modal } from './ui';
+import { Field, Icon } from './ui';
+import type { JetsonConnection } from './JetsonConnectionDialog';
 
-interface Connection { host: string; user: string; port: number; record_root: string; map_root: string; bridge_port: number }
-const connectionLabels = { host: 'ホスト名 / IP', user: 'SSHユーザー', port: 'SSHポート', bridge_port: '観測ポート' };
-
-export function TransferWorkspace({ notify, onJob, onLog, jobs, onCalibration }: {
+export function TransferWorkspace({ connection, onConnection, notify, onJob, onLog, jobs, onCalibration }: {
+  connection: JetsonConnection | null; onConnection: () => void;
   notify: (message: string, error?: boolean) => void; onJob: (id?: string) => void; onLog: (id: string) => void;
   jobs: Job[]; onCalibration: (bag: string) => void;
 }) {
@@ -20,20 +18,11 @@ export function TransferWorkspace({ notify, onJob, onLog, jobs, onCalibration }:
   const transferring = [pullJob, pushJob].some(job => job?.status === 'starting' || job?.status === 'running');
   const lastReceived = receivedBag(pullJob);
   const [selectedBags, setSelectedBags] = useState<string[]>([]);
-  const [connection, setConnection] = useState<Connection | null>(null);
-  const [loadError, setLoadError] = useState('');
-  const [saved, setSaved] = useState(false), [busy, setBusy] = useState(false);
-  const [customPresets, setCustomPresets] = useState(() => loadTransferPresets());
-  const [presetDraft, setPresetDraft] = useState<{ name: string; host: string } | null>(null);
-  const [presetError, setPresetError] = useState('');
+  const [busy, setBusy] = useState(false);
   const [maps, setMaps] = useState<MapDocument[]>([]);
   const [map, setMap] = useState('');
   useEffect(() => {
     const abort = new AbortController();
-    api<Connection>('connection', undefined, undefined, abort.signal).then(config => {
-      setConnection(config.host ? config : { ...config, host: BUILTIN_TRANSFER_PRESETS[0].host });
-      setSaved(Boolean(config.host));
-    }).catch(e => { if (!abort.signal.aborted) setLoadError(e.message); });
     api<{ items: MapDocument[] }>('maps', undefined, undefined, abort.signal)
       .then(result => setMaps(result.items)).catch(e => { if (!abort.signal.aborted) notify(e.message, true); });
     return () => abort.abort();
@@ -44,21 +33,10 @@ export function TransferWorkspace({ notify, onJob, onLog, jobs, onCalibration }:
     try { await action(); } catch (e) { notify((e as Error).message, true); } finally { setBusy(false); }
   }
 
-  if (!connection) return <div className="content-page">{loadError
-    ? <p role="alert">接続設定を読み込めませんでした。{loadError} <button className="button" onClick={() => window.location.reload()}>再読み込み</button></p>
-    : '接続設定を読み込み中…'}</div>;
-  const configured = [connection.host, connection.user, connection.record_root, connection.map_root].every(value => value.trim())
-    && [connection.port, connection.bridge_port].every(port => Number.isInteger(port) && port >= 1 && port <= 65535);
-  const canTransfer = saved && configured && !busy;
-  const presets = [...BUILTIN_TRANSFER_PRESETS, ...customPresets];
+  const canTransfer = !!connection?.host && !busy;
   const selectedMap = maps.find(item => item.id === map);
   const source = selectedMap?.source as Record<string, unknown> | undefined;
 
-  function changeConnection(next: Connection) {
-    setConnection(next);
-    setSaved(false);
-    setSelectedBags([]);
-  }
   async function browse(relative: string, signal: AbortSignal) {
     const { items } = await api<{ items: RemoteEntry[] }>(
       'transfer/browse', { relative, expected_connection: connection }, undefined, signal);
@@ -67,7 +45,7 @@ export function TransferWorkspace({ notify, onJob, onLog, jobs, onCalibration }:
   function transfer(direction: 'pull' | 'push', target: string | string[]) {
     if (!connection || !canTransfer || transferring) return;
     const multiple = Array.isArray(target);
-    const network = transferNetwork(connection.host, customPresets);
+    const network = transferNetwork(connection.host, loadTransferPresets());
     const action = multiple ? `rosbag ${target.length} 件を受信` : direction === 'pull'
       ? `rosbag「${target}」を受信` : `地図「${target}」を送信`;
     if (!network.isUsb && !window.confirm(
@@ -82,54 +60,10 @@ export function TransferWorkspace({ notify, onJob, onLog, jobs, onCalibration }:
     });
   }
   return <div className="content-page transfer-page">
-    <section className="connection-card">
-      <div className="connection-heading"><span className="card-symbol"><Icon name="settings"/></span><div><h3>Jetson の接続先</h3><p>SSH 鍵と known_hosts を使用します。</p></div><span className={'save-state ' + (saved && configured ? 'ok' : '')}>{!configured ? '未設定' : saved ? '保存済み' : '未保存'}</span></div>
-      <form onSubmit={e => {
-        e.preventDefault();
-        if (!configured) return;
-        void run(async () => {
-          const result = await api<Connection>('connection', connection, 'PUT');
-          setConnection(result); setSaved(true); notify('接続設定を保存しました');
-        });
-      }}><fieldset className="transfer-settings" disabled={busy}>
-        <div className="transfer-presets" role="group" aria-label="IP プリセット">
-          {presets.map(preset => <button key={preset.host} type="button" className="transfer-preset"
-            aria-pressed={connection.host === preset.host}
-            onClick={() => { if (connection.host !== preset.host) changeConnection({ ...connection, host: preset.host }); }}>
-            <strong>{preset.name}</strong><span>{preset.host}</span>
-          </button>)}
-          <button type="button" className="button small" onClick={() => { setPresetError(''); setPresetDraft({ name: '', host: connection.host }); }}><Icon name="plus" size={15}/>プリセットを追加</button>
-        </div>
-        <div className="connection-fields">{(['host', 'user', 'port', 'bridge_port'] as const).map(key =>
-          <Field key={key} label={connectionLabels[key]}>{key === 'port' || key === 'bridge_port'
-            ? <NumberInput required value={connection[key]} min={1} max={65535} onValueChange={port => changeConnection({ ...connection, [key]: port })}/>
-            : <input required value={connection[key]} onChange={e => changeConnection({ ...connection, [key]: e.target.value })}/>}</Field>
-        )}</div>
-        <div className="field-grid">{(['record_root', 'map_root'] as const).map(key =>
-          <Field key={key} label={key === 'record_root' ? 'Jetsonホストの記録ディレクトリ' : 'Jetsonホストの地図ディレクトリ'}>
-            <input required value={connection[key]} onChange={e => changeConnection({ ...connection, [key]: e.target.value })}/>
-          </Field>
-        )}</div>
-        <div className="connection-bottom"><span>ホスト上の絶対パスを指定してください。</span><button className="button" disabled={!configured}><Icon name="save" size={16}/>接続設定を保存</button></div>
-      </fieldset></form>
-    </section>
-    {presetDraft && <Modal title="IP プリセットを追加" onClose={() => setPresetDraft(null)}>
-      <form onSubmit={e => {
-        e.preventDefault();
-        try {
-          const next = addTransferPreset(loadTransferPresets(), presetDraft.name, presetDraft.host);
-          saveTransferPresets(next); setCustomPresets(next);
-          const host = presetDraft.host.trim();
-          if (connection.host !== host) changeConnection({ ...connection, host });
-          setPresetDraft(null);
-        } catch (error) { setPresetError((error as Error).message); }
-      }}>
-        <Field label="プリセット名"><input autoFocus required placeholder="研究室 Wi-Fi" value={presetDraft.name} onChange={e => setPresetDraft({ ...presetDraft, name: e.target.value })}/></Field>
-        <Field label="ホスト名 / IP"><input required value={presetDraft.host} onChange={e => setPresetDraft({ ...presetDraft, host: e.target.value })}/></Field>
-        {presetError && <p role="alert" className="transfer-error">{presetError}</p>}
-        <div className="modal-actions"><button type="button" className="button" onClick={() => setPresetDraft(null)}>キャンセル</button><button className="button primary">追加して選択</button></div>
-      </form>
-    </Modal>}
+    <div className="page-intro"><div><h2>データ転送</h2>
+      <p>{connection?.host ? `転送先 · ${connection.user}@${connection.host}` : 'Jetson の接続先が未設定です。'}</p></div>
+      <button className="button" onClick={onConnection}><Icon name="settings" size={16}/>接続設定</button>
+    </div>
     <div className="transfer-columns">
       <section className="content-card">
         <div className="card-heading"><div className="transfer-direction"><span className="direction-icon"><Icon name="download"/></span><div><span className="eyebrow">JETSON → NOTEBOOK</span><h3>rosbag を受信</h3></div></div></div>
@@ -150,7 +84,7 @@ export function TransferWorkspace({ notify, onJob, onLog, jobs, onCalibration }:
       <section className="content-card">
         <div className="card-heading"><div className="transfer-direction"><span className="direction-icon upload"><Icon name="upload"/></span><div><span className="eyebrow">NOTEBOOK → JETSON</span><h3>地図を送信</h3></div></div></div>
         <div className="send-content"><Field label="送信する地図"><select value={map} onChange={e => setMap(e.target.value)}><option value="">保存済みの地図を選択</option>{maps.map(item => <option key={item.id} value={item.id}>{item.title || item.id} · rev {item.revision}</option>)}</select></Field>
-          <div className="transfer-route"><span>このPC<strong>地図・HDMap・ライン</strong></span><Icon name="arrow"/><span>Jetson<strong>{connection.host || '未設定'}</strong></span></div>
+          <div className="transfer-route"><span>このPC<strong>地図・HDMap・ライン</strong></span><Icon name="arrow"/><span>Jetson<strong>{connection?.host || '未設定'}</strong></span></div>
           <p className="small-note">{map && !source?.cuvslam_ready && source?.kind !== 'nvidia_offline' && <strong>この地図はHDMapのみです。自己位置推定用のNVIDIA地図は含みません。<br/></strong>}地図を検証してから新しいディレクトリに配置します。転送した地図の走行への適用は別の操作です。</p>
           <button className="button primary full" disabled={!canTransfer || transferring || !map} onClick={() => transfer('push', map)}><Icon name="upload" size={17}/>地図を送信する</button>
         </div>

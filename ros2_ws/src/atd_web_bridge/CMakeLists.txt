@@ -13,6 +13,8 @@ if(BUILD_TESTING)
     APPEND_ENV PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}:${CMAKE_CURRENT_SOURCE_DIR}/../atd_vehicle_calibration)
   ament_add_pytest_test(stereo_bag_diagnostics test/test_stereo_bag_diagnostics.py
     APPEND_ENV PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}:${CMAKE_CURRENT_SOURCE_DIR}/../atd_vehicle_calibration)
+  ament_add_pytest_test(realsense_monitor test/test_realsense.py
+    APPEND_ENV PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR})
   ament_add_pytest_test(recording_launch test/test_recording_launch.py)
   ament_add_pytest_test(auto_drive_monitor test/test_auto_drive_window.py
     APPEND_ENV PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR})

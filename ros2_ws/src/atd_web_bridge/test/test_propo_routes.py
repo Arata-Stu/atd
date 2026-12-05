@@ -77,6 +77,18 @@ class PropoCacheTests(unittest.TestCase):
         self.assertTrue(stale['board']['telemetry']['stale'])
         self.assertFalse(stale['board']['streaming'])
 
+    def test_usb_quality_is_forwarded_independently_of_sbus(self):
+        cache = Cache()
+        quality = dict(window_s=5., received_hz=49.8, board_p95_ms=20., host_max_ms=24.,
+                       missing_frames=1, missing_total=4, reconnections=1)
+        value = board_sample(usb_quality=quality)
+        value['telemetry']['rc_valid'] = False
+        cache.put('pico_status', value)
+        result = cache.propo_status()
+        self.assertTrue(result['board']['streaming'])
+        self.assertFalse(result['rc_valid'])
+        self.assertEqual(result['board']['usb_quality'], quality)
+
     def test_periodic_status_cannot_refresh_old_source_sample(self):
         cache = Cache()
         value = board_sample()

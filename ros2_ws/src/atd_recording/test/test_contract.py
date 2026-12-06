@@ -66,6 +66,24 @@ class RecordingContractTest(unittest.TestCase):
                 self.assertIn(topic, config['best_effort_topics'])
         self.assertEqual(len(required), 5)
 
+    def test_experiment_profiles_keep_diagnostics_and_isolate_extra_streams(self):
+        limited = self.config('experiment_limited')
+        full = self.config('experiment_full')
+        self.assertEqual(limited['required_topics'], self.config('mapping')['required_topics'])
+        self.assertEqual(set(limited['topics']) - set(limited['required_topics']),
+                         {'/tf', '/diagnostics', '/system/jetson/diagnostics'})
+        extra = ('color/image_raw', 'color/camera_info', 'accel/sample', 'gyro/sample', 'imu',
+                 'depth/image_rect_raw', 'depth/camera_info')
+        self.assertEqual(set(full['topics']) - set(limited['topics']),
+                         {'/camera/camera/' + topic for topic in extra})
+        for config in (limited, full):
+            self.assertEqual(config['profile_name'], 'mapping')
+            required = dict(zip(config['required_topics'], config['required_types'], strict=True))
+            self.assertTrue(set(required) <= set(config['topics']))
+            self.assertEqual(set(config['best_effort_topics']),
+                             {topic for topic in config['topics'] if topic.startswith('/camera/')})
+        self.assertEqual(required['/camera/camera/depth/image_rect_raw'], 'sensor_msgs/msg/Image')
+
     def test_calibration_adds_imu_and_raw_board_telemetry(self):
         config = self.config('calibration')
         required = dict(zip(config['required_topics'], config['required_types']))
@@ -118,8 +136,9 @@ class RecordingContractTest(unittest.TestCase):
         self.assertEqual(declarations['profile']['default_value'], 'mapping')
         self.assertEqual(set(declarations['profile']['choices']), {'mapping', 'calibration', 'inputs'})
         self.assertEqual(declarations['config']['default_value'], '')
+        self.assertEqual(declarations['max_cache_bytes']['default_value'], '')
         for profile in declarations['profile']['choices']:
-            node = module.start({'profile': profile, 'config': ''})[0]
+            node = module.start({'profile': profile, 'config': '', 'max_cache_bytes': ''})[0]
             self.assertEqual(node.kwargs['package'], 'atd_recording')
             self.assertEqual(node.kwargs['executable'], 'atd_recording_node')
             self.assertEqual(node.kwargs['parameters'], [str(PACKAGE / 'config' / f'{profile}.yaml')])
@@ -133,7 +152,16 @@ class RecordingContractTest(unittest.TestCase):
             with self.assertRaises(FileNotFoundError):
                 module.start({'profile': 'mapping', 'config': str(path)})
             path.write_text('/atd_recording_node:\n  ros__parameters:\n    profile_name: inputs\n')
-            self.assertEqual(module.start({'profile': 'mapping', 'config': str(path)})[0].kwargs['parameters'], [str(path)])
+            context = {'profile': 'mapping', 'config': str(path), 'max_cache_bytes': ''}
+            self.assertEqual(module.start(context)[0].kwargs['parameters'], [str(path)])
+            path.write_text('/atd_recording_node:\n  ros__parameters:\n    max_cache_bytes: 67108864\n')
+            for value in (1, 268435456, 536870912, 1073741824):
+                with self.subTest(value=value):
+                    node = module.start(dict(context, max_cache_bytes=str(value)))[0]
+                    self.assertEqual(node.kwargs['parameters'], [str(path), {'max_cache_bytes': value}])
+            for value in ('0', '-1', '1073741825', '256MiB', '1.5'):
+                with self.subTest(value=value), self.assertRaisesRegex(ValueError, 'max_cache_bytes'):
+                    module.start(dict(context, max_cache_bytes=value))
 
 
 if __name__ == '__main__':

@@ -56,6 +56,7 @@ Rev6 が 1 台であればポートは自動選択します。複数台の場合
 制御ポートを明示するには手動走行で joy_drive_port、自動走行で auto_drive_port に CDC0 の by-id パスを指定します。
 録画はJoy・プロポの割当操作で開始します。
 記録設定: recording_profile:=mapping|calibration|inputs、recording_config:=絶対YAMLパス。
+録画キャッシュ上限は recording_max_cache_bytes:=268435456 のようにバイトで指定できます（256 MiBの例）。
 calibration は車両モデル用の左右IR・CameraInfo・静的TF・加速度・角速度・Pico入力を必須にします。
 manualの既定はmapping（左右IR必須）、joy-drive/inputはinputs（カメラ不要）。
 

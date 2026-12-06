@@ -20,5 +20,17 @@ def test_gap_and_stereo_pair_estimates():
     assert summary['duplicates'] == summary['backwards'] == 1
     assert summary['gaps'] == [dict(after_s=.02, interval_ms=20, estimated_missing=1)]
     assert summarize([], [], 0, 10 * ms)['estimated_missing'] is None
-    assert pair_stamps(ordered, [11 * ms, 20 * ms, 40 * ms, 50 * ms], 2.5 * ms) == dict(
+    pairs = pair_stamps(ordered, [11 * ms, 20 * ms, 40 * ms, 50 * ms], 2.5 * ms)
+    assert {key: pairs[key] for key in ('paired', 'left_only', 'right_only', 'tolerance_ms')} == dict(
         paired=3, left_only=1, right_only=1, tolerance_ms=2.5)
+    assert pairs['estimated_missing_pairs'] == 2
+    assert [(part['paired'], part['left_only'], part['right_only'], part['estimated_missing_pairs'])
+            for part in pairs['windows']] == [(2, 0, 0, 2), (0, 1, 0, 0), (1, 0, 1, 0)]
+
+
+def test_pair_windows_keep_unmatched_frames_at_both_ends():
+    period = 10_000_000
+    pairs = pair_stamps([period, 3 * period, 4 * period], [2 * period, 3 * period], period / 4)
+    assert pairs['estimated_missing_pairs'] is None
+    assert [(part['paired'], part['left_only'], part['right_only'])
+            for part in pairs['windows']] == [(0, 1, 0), (0, 0, 1), (1, 1, 0)]

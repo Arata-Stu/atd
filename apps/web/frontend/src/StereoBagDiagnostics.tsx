@@ -9,9 +9,16 @@ interface Stream {
   valid: number; invalid: number; estimated_missing: number | null; gap_count: number;
   duplicates: number; backwards: number; longest_ms: number | null; gaps: Gap[];
 }
+interface PairWindow {
+  start_s: number; end_s: number; paired: number; left_only: number; right_only: number;
+  estimated_missing_pairs: number;
+}
 interface Report {
   fps: number; streams: Stream[];
-  pairs: { paired: number; left_only: number; right_only: number; tolerance_ms: number } | null;
+  pairs: {
+    paired: number; left_only: number; right_only: number; tolerance_ms: number;
+    estimated_missing_pairs?: number | null; windows?: PairWindow[];
+  } | null;
 }
 
 export function StereoBagDiagnostics({bag, jobs, onLog}: {bag: string; jobs: Job[]; onLog: (id: string) => void}) {
@@ -65,8 +72,23 @@ export function StereoBagDiagnostics({bag, jobs, onLog}: {bag: string; jobs: Job
             </>}
         </div>)}
       </div>
-      {report.pairs ? <p>ステレオペア {report.pairs.paired.toLocaleString()} 組 · 左のみ {report.pairs.left_only} 件
-        {' · '}右のみ {report.pairs.right_only} 件（時刻差 ±{report.pairs.tolerance_ms.toFixed(2)} ms、録画端を含む）</p> :
+      {report.pairs ? <>
+        <p>ステレオペア {report.pairs.paired.toLocaleString()} 組 · 左のみ {report.pairs.left_only} 件
+          {' · '}右のみ {report.pairs.right_only} 件（時刻差 ±{report.pairs.tolerance_ms.toFixed(2)} ms、録画端を含む）</p>
+        {report.pairs.windows && <>
+          <table aria-label="ステレオペアの時間分布">
+            <thead><tr><th>最初のIR画像から</th><th>ペア成立</th><th>左のみ</th><th>右のみ</th><th>推定ペア欠落</th></tr></thead>
+            <tbody>{report.pairs.windows.map((part, index) => <tr key={index}>
+              <td>{['序盤', '中盤', '終盤'][index]}（{part.start_s.toFixed(1)}〜{part.end_s.toFixed(1)} s）</td>
+              <td>{part.paired.toLocaleString()}</td>
+              <td>{part.left_only.toLocaleString()}</td>
+              <td>{part.right_only.toLocaleString()}</td>
+              <td>{report.pairs?.estimated_missing_pairs == null ? '—' : part.estimated_missing_pairs.toLocaleString()}</td>
+            </tr>)}</tbody>
+          </table>
+          <p className="small-note">推定ペア欠落は連続する成立ペアの時刻差から求め、ギャップが始まった区間に集計します。左右片側のみの件数と重複します。</p>
+        </>}
+      </> :
         <p>左右どちらかに有効な時刻がなく、ペアを照合できません。</p>}
     </>}
   </section>;

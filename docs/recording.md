@@ -30,6 +30,7 @@ Jetson ホストのプロジェクト直下で実行する。
 ./scripts/bringup.sh manual recording_profile:=inputs
 ./scripts/bringup.sh manual recording:=false
 ./scripts/bringup.sh manual recording_config:=/absolute/path/recording.yaml
+./scripts/bringup.sh manual recording_max_cache_bytes:=268435456
 ./scripts/bringup.sh --dry-run manual recording_profile:=mapping
 ```
 
@@ -38,6 +39,8 @@ Jetson ホストのプロジェクト直下で実行する。
 標準の `inputs`、`mapping`、`calibration` は、配信中の `/localization/rpm_imu/odom`（`nav_msgs/msg/Odometry`）を任意 topic として記録する。地図なしの `manual` でも、RPM 校正済みでジャイロと回転パルスがそろえば収録できる。記録後は `ros2 bag info <bagディレクトリ>` で件数を確認する。
 
 `recording:=false` は manager の起動を除外する。`recording_config` はコンテナ内の独自 ROS parameter YAML の絶対パス。設定ファイルは [atd_recording/config](../ros2_ws/src/atd_recording/config/) を基に作り、対象topic・保存先・空き容量等を起動時に指定する。記録は明示したtopicを対象にする。
+
+`recording_max_cache_bytes` は rosbag2 キャッシュの起動時上限をバイト単位で指定する。許容範囲は 1〜1,073,741,824 バイト。指定すると YAML の `max_cache_bytes` より優先される。省略時は YAML の値を使い、未設定なら 64 MiB。256 MiB は `268435456`、512 MiB は `536870912`。適用値は Jetson のコンテナ内で `ros2 param get /atd_recording_node max_cache_bytes` により確認できる。
 
 `inputs`、`mapping`、`calibration` は `/system/jetson/diagnostics`（`diagnostic_msgs/msg/DiagnosticArray`）を配信中なら既定で記録する。診断は任意 topic なので、`jtop:=false` や診断ノードの停止中も、通常の記録条件を満たせば保存できる。記録後は `ros2 bag info <bagディレクトリ>` で診断 topic の件数を確認できる。
 
@@ -115,3 +118,83 @@ ros2 bag info /data/record/rosbags/MM-DD/HH-mm/<bag名>
 最初は短い記録で、Joy開始→プロポ停止、その逆、同じボタンの再押下、必須ストリーム不足、通常終了を確認する。地図用bagでは左右画像の件数・stampの対応・欠落、CameraInfoと `/tf_static` の内容を別に検査する。「保存確定」はカメラの実効FPSや地図作成の成功を保証しない。
 
 ホスト上の状態機械・設定・API・UIの検証と、ROS build/install・実デバイスからのイベント・MCAP書込み・実カメラの欠落検証は分けて扱う。
+
+## D455 の録画トピックとキャッシュ容量の比較
+
+Jetson で停止状態の車両を使い、トピック構成 2 種類とキャッシュ 64・256・512 MiB の全 6 条件を比較する。録画時間は各回 3 分を目安に揃え、同じ保存先、USB 接続、電力モード、D455 のストリーム設定で実施する。まず 64 MiB で左右差を再現できるか確認し、差が出た条件は順番を変えて再試行する。
+
+変更を反映したら、Jetson で `atd build --packages-up-to atd_bringup`、Notebook で `atd build --packages-up-to atd_web_bridge` と `atd web prepare` を行う。稼働中の Notebook Web を再起動して、新しいステレオ診断を使う。
+
+| `mode` | bag の記録対象 |
+| --- | --- |
+| `limited` | 左右 IR と CameraInfo、`/tf`・`/tf_static`、D455・Jetson の診断 |
+| `full` | limited の全対象に RGB、Depth と各 CameraInfo、加速度、ジャイロを追加。結合 IMU は配信時に記録 |
+
+両条件で RGB・Depth・IMU の配信を有効にする。これで録画対象を絞る効果を比較できる。D455 が全ストリーム同時構成を受け付けない場合は、対応するモードを選んで両条件に適用し、IR の実設定 FPS を控える。カメラ側も OFF にした場合の効果は別の試行として測る。Jetson 負荷解析に必要な jtop は既定の有効状態で使う。
+
+### 6 条件を連続実行
+
+既存の bringup を終了し、停車状態で Jetson ホストから実行する。試験中は Jetson の走行指令と Joy・プロポの操作イベント生成を無効にする。スクリプトが録画開始・停止を要求し、各条件でストリーム準備、キャッシュ適用値、保存結果を確認してから次へ進む。
+
+```bash
+atd python ros run -- python /workspaces/atd/scripts/tools/recording_cache_experiment.py
+```
+
+実行順は limited 64 → full 64 → limited 256 → full 256 → limited 512 → full 512。録画は既定で各 180 秒、ストリーム準備後の待機は各 10 秒。短い動作確認には末尾に `--seconds 15`、起動コマンドの確認には `--dry-run` を付ける。エラー時は以降の試行を止める。ログは `logs/recording-ab/<実行ID>/` に保存し、`results.jsonl` で成功済み bag のパス・件数・メモリ集計を確認できる。左右 IR の時系列は別途 Notebook のステレオ欠落診断で確認する。
+
+### 手動で 1 条件ずつ実行
+
+Jetson ホストで `mode` と `mib` を切り替えて実行し、各試行の bag 保存先を控える。停止操作と保存確定の後で bringup を終了する。
+
+```bash
+mode=limited                        # limited または full
+mib=64                              # 64 / 256 / 512
+mkdir -p logs/recording-ab
+run="logs/recording-ab/${mode}-${mib}-$(date +%Y%m%d-%H%M%S)"
+set -o pipefail
+atd bringup manual \
+  enable_infra1:=true enable_infra2:=true enable_color:=true enable_depth:=true \
+  enable_accel:=true enable_gyro:=true \
+  recording_config:="/workspaces/atd/ros2_ws/src/atd_recording/config/experiment_${mode}.yaml" \
+  recording_max_cache_bytes:="$((mib * 1024 * 1024))" 2>&1 | tee "${run}.log"
+```
+
+別の Jetson ホスト端末で、録画前から保存確定後まで 0.5 秒周期でメモリを採る。各試行で対応するログ名を使い、保存確定後に Ctrl-C で止める。このログは bag の外に残るため、保存処理中や bag が保存できなかった試行も確認できる。
+
+```bash
+mkdir -p logs/recording-ab
+memory_log="logs/recording-ab/limited-64-$(date +%Y%m%d-%H%M%S)-memory.tsv"
+(
+  printf 'unix_s\ttotal_kib\tavailable_kib\tswap_used_kib\n'
+  while :; do
+    awk -v now="$(date +%s.%N)" '
+      $1 == "MemTotal:" { total = $2 }
+      $1 == "MemAvailable:" { available = $2 }
+      $1 == "SwapTotal:" { swap = $2 }
+      $1 == "SwapFree:" { free = $2 }
+      END { printf "%s\t%d\t%d\t%d\n", now, total, available, swap - free }
+    ' /proc/meminfo
+    sleep 0.5
+  done
+) | tee "$memory_log"
+```
+
+収録後は同じ端末で実測した最小空き容量とスワップの増加を集計できる。
+
+```bash
+awk 'NR == 2 { min = $3; initial_swap = $4 }
+     NR > 1 {
+       if ($3 < min) min = $3
+       if ($2 - $3 > peak) peak = $2 - $3
+       if ($4 - initial_swap > swap_growth) swap_growth = $4 - initial_swap
+     }
+     END {
+       if (NR < 2) exit 1
+       printf "min_available=%.2f GiB  peak_used=%.2f GiB  peak_swap_growth=%.2f MiB\n",
+              min / 1048576, peak / 1048576, swap_growth / 1024
+     }' "$memory_log"
+```
+
+- **RAM** は `MemAvailable` の最小値、`MemTotal - MemAvailable` の最大値、スワップ増加、保存確定の成否を比較する。実機の `MemTotal` に対して余裕があるかを判定する。Notebook の「Jetson 負荷解析」でも録画中の RAM 使用率の推移を見られる。
+- **左右 IR** は Notebook の「ステレオ欠落診断」で実設定 FPS を入力する。全体のペア成立数、左のみ（右が未対応）、右のみ（左が未対応）に加え、同じ長さの序盤・中盤・終盤で比較する。推定ペア欠落は成立ペア間の時刻差による推定で、片側のみの件数と重複する。前後の録画端は片側のみの件数に含まれる。
+- **キャッシュの効果** は、同じトピック構成で容量を変えたときのステレオ診断と、bringup 終了ログの `Cache buffers lost messages per topic` を照合する。トピックを絞る効果は同じ容量同士で比較する。`ros2 bag info` で全試行の診断 topic と full の追加ストリームに実際の記録があることも確認する。

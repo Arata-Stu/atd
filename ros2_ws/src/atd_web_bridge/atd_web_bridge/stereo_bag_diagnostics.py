@@ -42,19 +42,40 @@ def summarize(stamps, ordered, origin, period):
 
 
 def pair_stamps(left, right, tolerance):
-    i = j = paired = 0
-    while i < len(left) and j < len(right):
-        delta = left[i] - right[j]
-        if abs(delta) <= tolerance:
-            paired += 1
+    origin = min((stamps[0] for stamps in (left, right) if stamps), default=0)
+    duration = max((stamps[-1] for stamps in (left, right) if stamps), default=origin) - origin
+    windows = [dict(start_s=duration * index / 3e9, end_s=duration * (index + 1) / 3e9,
+                    paired=0, left_only=0, right_only=0, estimated_missing_pairs=0)
+               for index in range(3)]
+
+    def window(stamp):
+        return windows[min(2, (stamp - origin) * 3 // max(1, duration))]
+
+    i = j = 0
+    previous_pair = None
+    period = 4 * tolerance
+    while i < len(left) or j < len(right):
+        if i < len(left) and j < len(right) and abs(left[i] - right[j]) <= tolerance:
+            stamp = (left[i] + right[j]) // 2
+            window(stamp)['paired'] += 1
+            if previous_pair is not None:
+                missing = int((stamp - previous_pair) / period + 0.5) - 1
+                if missing > 0:
+                    window(previous_pair)['estimated_missing_pairs'] += missing
+            previous_pair = stamp
             i += 1
             j += 1
-        elif delta < 0:
+        elif i < len(left) and (j == len(right) or left[i] < right[j]):
+            window(left[i])['left_only'] += 1
             i += 1
         else:
+            window(right[j])['right_only'] += 1
             j += 1
+    paired = sum(part['paired'] for part in windows)
     return dict(paired=paired, left_only=len(left) - paired, right_only=len(right) - paired,
-                tolerance_ms=tolerance / 1e6)
+                tolerance_ms=tolerance / 1e6, windows=windows,
+                estimated_missing_pairs=sum(part['estimated_missing_pairs'] for part in windows)
+                if paired >= 2 else None)
 
 
 def analyze(bag, fps):

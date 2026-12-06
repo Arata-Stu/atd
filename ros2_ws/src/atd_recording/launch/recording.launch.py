@@ -40,6 +40,11 @@ def start(context):
         if ir_reliability not in ('best_effort', 'reliable'):
             raise ValueError('stereo_ir_reliability は best_effort または reliable を指定してください')
         overrides['stereo_ir_reliability'] = ir_reliability
+    default_reliability = LaunchConfiguration('default_stereo_ir_reliability').perform(context)
+    if default_reliability:
+        if default_reliability not in ('best_effort', 'reliable'):
+            raise ValueError('default_stereo_ir_reliability は best_effort または reliable を指定してください')
+        overrides['default_stereo_ir_reliability'] = default_reliability
     parameters = [str(path)]
     if overrides:
         parameters.append(overrides)
@@ -65,5 +70,6 @@ def generate_launch_description():
                               description='左右 IR 画像の購読深さ（10 または 50）。省略時は録画設定を使用。'),
         DeclareLaunchArgument('stereo_ir_reliability', default_value='',
                               description='左右 IR 画像の購読信頼性（best_effort または reliable）。'),
+        DeclareLaunchArgument('default_stereo_ir_reliability', default_value=''),
         OpaqueFunction(function=start),
     ])

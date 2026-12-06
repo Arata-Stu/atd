@@ -32,7 +32,7 @@ def input_launch():
         'launch.launch_description_sources': module('launch.launch_description_sources', PythonLaunchDescriptionSource=Action),
         'launch.substitutions': module('launch.substitutions', LaunchConfiguration=Action),
         'launch_ros': module('launch_ros'),
-        'launch_ros.actions': module('launch_ros.actions', Node=Action),
+        'launch_ros.actions': module('launch_ros.actions', ComposableNodeContainer=Action, Node=Action),
         'launch_ros.parameter_descriptions': module('launch_ros.parameter_descriptions', ParameterValue=Action),
     }
     path = Path(__file__).resolve().parents[1] / 'launch/input.launch.py'
@@ -53,6 +53,7 @@ class RecordingLaunchTests(unittest.TestCase):
             self.assertEqual(declarations['recording_max_cache_bytes'].default_value, '')
             self.assertEqual(declarations['recording_stereo_ir_queue_depth'].default_value, '')
             self.assertEqual(declarations['recording_stereo_ir_reliability'].default_value, '')
+            self.assertEqual(declarations['recording_default_stereo_ir_reliability'].default_value, '')
             groups = [item for item in actions if hasattr(item, 'actions')]
             recording = [item for item in groups if item.actions[0].args[0].args[0]
                          == '/share/atd_recording/launch/recording.launch.py']
@@ -66,6 +67,8 @@ class RecordingLaunchTests(unittest.TestCase):
             self.assertEqual(arguments['max_cache_bytes'].args[0], 'recording_max_cache_bytes')
             self.assertEqual(arguments['stereo_ir_queue_depth'].args[0], 'recording_stereo_ir_queue_depth')
             self.assertEqual(arguments['stereo_ir_reliability'].args[0], 'recording_stereo_ir_reliability')
+            self.assertEqual(arguments['default_stereo_ir_reliability'].args[0],
+                             'recording_default_stereo_ir_reliability')
             self.assertEqual(arguments['target_container'].args[0], 'recording_target_container')
             self.assertFalse(any(hasattr(item, 'package') and item.package == 'atd_recording'
                                  for item in actions))
@@ -80,6 +83,22 @@ class RecordingLaunchTests(unittest.TestCase):
             self.assertEqual(bridge.parameters[1]['drive_tuning'].value_type, bool)
             self.assertEqual(next(x.default_value for x in actions if getattr(x, 'args', ()) == ('drive_tuning',)),
                              'false')
+
+    def test_operator_components_share_a_process_with_independent_executors(self):
+        with input_launch() as actions:
+            container, = [item for item in actions if getattr(item, 'executable', None) == 'component_container']
+            self.assertEqual((container.name, container.arguments), ('atd_input_container', ['--isolated']))
+            groups = {Path(item.actions[0].args[0].args[0]).name: item.actions[0]
+                      for item in actions if hasattr(item, 'actions')}
+            for child in ('joy.launch.py', 'teleop.launch.py'):
+                self.assertEqual(dict(groups[child].launch_arguments)['target_container'], '/atd_input_container')
+            for child in ('pico.launch.py', 'rc.launch.py'):
+                self.assertEqual(dict(groups[child].launch_arguments)['target_container'].args[0],
+                                 'pico_target_container')
+                self.assertEqual(groups[child].condition.args[0].args[0], 'propo')
+            declarations = {item.args[0]: item.default_value for item in actions if hasattr(item, 'default_value')}
+            self.assertNotIn('joy_drive', declarations)
+            self.assertEqual(declarations['pico_target_container'], '/atd_input_container')
 
 
 if __name__ == '__main__':

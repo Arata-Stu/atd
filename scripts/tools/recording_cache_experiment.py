@@ -118,7 +118,8 @@ def run_trial(node, spin_once, event_type, publisher, status, read_parameters, r
 
         try:
             wait_until(lambda: status.get('state') == 'idle' and publisher.get_subscription_count() == 1
-                       and all(node.count_publishers(topic) for topic in CAMERA_TOPICS),
+                       and all(node.count_publishers(topic) for topic in CAMERA_TOPICS)
+                       and node.count_publishers('/vehicle/layout/status'),
                        60, 'ready')
             expected = {'max_cache_bytes': mib * 1024 ** 2, 'stereo_ir_queue_depth': ir_depth,
                         'stereo_ir_reliability': reliability}
@@ -175,8 +176,8 @@ def main():
                         help='比較する左右 IR の購読深さ（既定 10）')
     parser.add_argument('--ir-reliability', choices=IR_RELIABILITY, nargs='+', default=['best_effort'],
                         help='比較する左右 IR の購読信頼性（既定 best_effort）')
-    parser.add_argument('--recorder-placement', choices=RECORDER_PLACEMENTS, nargs='+', default=['default'],
-                        help='recorder の配置。separate/shared では D455 を同じ構成の component container で起動')
+    parser.add_argument('--recorder-placement', choices=RECORDER_PLACEMENTS, nargs='+', default=['separate'],
+                        help='recorder の配置（既定 separate）。default は旧比較用の D455 単独起動')
     parser.add_argument('--dry-run', action='store_true', help='選んだ条件の起動コマンドを表示する')
     args = parser.parse_args()
     if args.seconds < 1 or args.warmup < 0:
@@ -229,7 +230,7 @@ def main():
             return None
         reply = request(wait_until, component_client, ListNodes.Request(), 'component-list')
         names = sorted(reply.full_node_names)
-        expected = ['/camera/camera']
+        expected = ['/camera/camera', '/atd_vehicle_description_node']
         if placement == 'shared':
             expected.append('/atd_recording_node')
         if names != sorted(expected):

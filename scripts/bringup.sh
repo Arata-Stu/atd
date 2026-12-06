@@ -59,7 +59,8 @@ Rev6 が 1 台であればポートは自動選択します。複数台の場合
 録画キャッシュ上限は recording_max_cache_bytes:=268435456 のようにバイトで指定できます（256 MiBの例）。
 左右 IR 画像の録画購読深さは recording_stereo_ir_queue_depth:=10 または 50 で指定できます。
 左右 IR 画像の録画購読信頼性は recording_stereo_ir_reliability:=best_effort または reliable で指定できます。
-manual の録画比較は recording_placement:=separate または shared で recorder の配置を指定できます。
+manual の既定は recording_placement:=separate、左右 IR の録画購読は reliable・深さ10です。
+録画比較では recording_placement:=shared で D455 と recorder を同じプロセスに配置できます。
 calibration は車両モデル用の左右IR・CameraInfo・静的TF・加速度・角速度・Pico入力を必須にします。
 manualの既定はmapping（左右IR必須）、joy-drive/inputはinputs（カメラ不要）。
 

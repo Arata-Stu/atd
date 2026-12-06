@@ -334,14 +334,19 @@ class CompositionTests(unittest.TestCase):
         self.assertIsInstance(monitor.on_exit[0], Shutdown)
         self.assertIsInstance(container.on_exit[0], Shutdown)
 
-    def test_d455_has_only_camera_and_vehicle_scoped_groups(self):
-        groups = self.groups(False)
+    def test_d455_composes_camera_and_vehicle_without_starting_the_recorder(self):
+        entities = self.generate(False)
+        container, = [action for action in entities if getattr(action, 'executable', None) == 'component_container']
+        self.assertEqual(container.arguments, ['--executor-type', 'multi-threaded'])
+        groups = [action for action in entities if hasattr(action, 'actions')]
         self.assertEqual(len(groups), 2)
         self.assertTrue(all(group.scoped for group in groups))
         files = [group.actions[0].args[0].args[0] for group in groups]
         self.assertEqual(files, ['/share/atd_sensors/launch/d455.launch.py',
                                  '/share/atd_vehicle_description/launch/vehicle.launch.py'])
-        self.assertFalse(any('bridge' in path for path in files))
+        for group in groups:
+            self.assertEqual(dict(group.actions[0].launch_arguments)['target_container'], '/' + container.name)
+        self.assertFalse(any(getattr(action, 'package', None) == 'atd_recording' for action in entities))
 
     def test_manual_adds_one_input_include_and_does_not_start_a_second_bridge(self):
         groups = self.groups(True)
@@ -362,13 +367,15 @@ class CompositionTests(unittest.TestCase):
             setup, = [e.function for e in entities if hasattr(e, 'function')]
             path = str(Path(directory) / 'rpm.json')
             context = dict(defaults, rpm_calibration_path=path)
-            camera, = setup(context)
-            self.assertNotIn('target_container', dict(camera.actions[0].launch_arguments))
+            fallback, sensor_target, camera = setup(context)
+            self.assertEqual(dict(camera.actions[0].launch_arguments)['target_container'], '/' + fallback.name)
+            self.assertEqual(sensor_target.args, ('sensor_target_container', '/' + fallback.name))
 
             save_calibration(path, '001', 42, 1.)
-            container, camera = setup(context)
+            container, sensor_target, camera = setup(context)
             self.assertEqual(dict(camera.actions[0].launch_arguments)['target_container'],
                              '/' + container.name)
+            self.assertEqual(sensor_target.args, ('sensor_target_container', '/' + container.name))
             rpm, = container.composable_node_descriptions
             self.assertEqual(rpm.plugin, 'atd_localization::RpmImuOdometry')
             params, = rpm.parameters
@@ -376,22 +383,22 @@ class CompositionTests(unittest.TestCase):
             self.assertEqual((params['pico_serial'].args[0], params['pico_serial'].value_type), ('001', str))
             self.assertEqual(rpm.extra_arguments, [{'use_intra_process_comms': True}])
 
-            camera, = setup(dict(context, propo='false'))
-            self.assertNotIn('target_container', dict(camera.actions[0].launch_arguments))
-            message, camera = setup(dict(context, pico_serial='002'))
+            fallback, _, camera = setup(dict(context, propo='false'))
+            self.assertEqual(dict(camera.actions[0].launch_arguments)['target_container'], '/' + fallback.name)
+            message, fallback, _, camera = setup(dict(context, pico_serial='002'))
             self.assertIn('シリアルが一致しません', message.msg)
-            self.assertNotIn('target_container', dict(camera.actions[0].launch_arguments))
+            self.assertEqual(dict(camera.actions[0].launch_arguments)['target_container'], '/' + fallback.name)
 
             Path(path).write_text('invalid JSON', encoding='utf-8')
-            message, camera = setup(context)
+            message, fallback, _, camera = setup(context)
             self.assertIn('校正を確認してください', message.msg)
-            self.assertNotIn('target_container', dict(camera.actions[0].launch_arguments))
+            self.assertEqual(dict(camera.actions[0].launch_arguments)['target_container'], '/' + fallback.name)
 
     def test_config_and_profile_values_are_deliberately_mapped_to_each_child(self):
         camera, vehicle, inputs = [dict(group.actions[0].launch_arguments) for group in self.groups(True)]
         self.assertEqual(camera['config'].name, 'camera_config')
         self.assertEqual(camera['serial'].name, 'camera_serial')
-        self.assertNotIn('target_container', camera)
+        self.assertEqual(camera['target_container'], '/atd_recording_camera_container')
         self.assertNotIn('profile', camera)
         self.assertEqual(vehicle['config'].name, 'vehicle_config')
         self.assertEqual(vehicle['profile'].name, 'vehicle_profile')
@@ -406,6 +413,7 @@ class CompositionTests(unittest.TestCase):
         self.assertEqual(inputs['recording_max_cache_bytes'].name, 'recording_max_cache_bytes')
         self.assertEqual(inputs['recording_stereo_ir_queue_depth'].name, 'recording_stereo_ir_queue_depth')
         self.assertEqual(inputs['recording_stereo_ir_reliability'].name, 'recording_stereo_ir_reliability')
+        self.assertEqual(inputs['recording_default_stereo_ir_reliability'], 'reliable')
         self.assertNotIn('recording_config', camera)
         self.assertNotIn('recording_config', vehicle)
 
@@ -415,14 +423,18 @@ class CompositionTests(unittest.TestCase):
         with fake_launch():
             entities = description(manual=True).entities
             defaults = {e.args[0]: e.default_value for e in entities if hasattr(e, 'default_value')}
-            self.assertEqual(defaults['recording_placement'], 'default')
+            self.assertEqual(defaults['recording_placement'], 'separate')
             setup, = [e.function for e in entities if hasattr(e, 'function')]
             context = dict(defaults, propo='false')
-            separate, camera = setup(dict(context, recording_placement='separate'))
-            shared, recorder_target, other_camera = setup(dict(context, recording_placement='shared'))
+            legacy_camera, = setup(dict(context, recording_placement='default', rpm_calibration_path=''))
+            self.assertNotIn('target_container', dict(legacy_camera.actions[0].launch_arguments))
+            separate, separate_target, camera = setup(dict(context, recording_placement='separate'))
+            shared, shared_target, recorder_target, other_camera = setup(dict(context, recording_placement='shared'))
             self.assertEqual(separate.arguments, shared.arguments)
             target = '/' + separate.name
             self.assertEqual('/' + shared.name, target)
+            self.assertEqual(separate_target.args, ('sensor_target_container', target))
+            self.assertEqual(shared_target.args, separate_target.args)
             self.assertEqual(recorder_target.args, ('recording_target_container', target))
             for group in (camera, other_camera):
                 self.assertEqual(dict(group.actions[0].launch_arguments)['target_container'], target)
@@ -431,6 +443,30 @@ class CompositionTests(unittest.TestCase):
             forward = dict(inputs.actions[0].launch_arguments)['recording_target_container']
             self.assertEqual(forward.perform(context), '')
             self.assertEqual(forward.perform(dict(context, recording_target_container=target)), target)
+            pico = dict(inputs.actions[0].launch_arguments)['pico_target_container']
+            self.assertEqual(pico.perform(context), '/atd_input_container')
+            self.assertEqual(pico.perform(dict(context, sensor_target_container=target)), target)
+            vehicle = next(e for e in entities if hasattr(e, 'actions') and
+                           e.actions[0].args[0].args[0].endswith('/vehicle.launch.py'))
+            self.assertEqual(dict(vehicle.actions[0].launch_arguments)['target_container'].perform(
+                dict(context, sensor_target_container=target)), target)
+
+    def test_shared_inputs_load_their_existing_components(self):
+        source = Path(__file__).resolve().parents[2]
+        for package, launch_file, plugin in (
+                ('atd_joy', 'joy', 'JoyNode'), ('atd_teleop', 'teleop', 'TeleopNode'),
+                ('atd_vehicle_interface', 'pico', 'PicoNode'), ('atd_rc_input', 'rc', 'RcInputNode'),
+                ('atd_vehicle_description', 'vehicle', 'VehicleDescriptionNode')):
+            with self.subTest(package=package), fake_launch():
+                launch = runpy.run_path(str(source / package / 'launch' / f'{launch_file}.launch.py'))
+                entities = launch['generate_launch_description']().entities
+                defaults = {e.args[0]: e.default_value for e in entities if hasattr(e, 'default_value')}
+                target = '/atd_test_container'
+                load, = launch['start'](dict(defaults, target_container=target))
+                self.assertEqual(load.target_container, target)
+                component, = load.composable_node_descriptions
+                self.assertEqual((component.package, component.plugin), (package, f'{package}::{plugin}'))
+                self.assertEqual(component.extra_arguments, [{'use_intra_process_comms': True}])
 
     def test_persistent_camera_defaults_and_stream_contract_are_declared(self):
         from atd_bringup.launching import CAMERA_ARGUMENTS
@@ -483,10 +519,13 @@ class CompositionTests(unittest.TestCase):
                 self.assertEqual(arguments['joy_drive_port'].default_value, '')
                 self.assertEqual(arguments['pico_serial'].default_value, '')
                 self.assertEqual(arguments['recording_profile'].default_value, recording_default)
-                writer, = [e for e in entities if getattr(e, 'executable', None) == 'joy_drive']
-                self.assertEqual((writer.package, writer.name), ('atd_vehicle_interface', 'atd_joy_drive'))
+                self.assertFalse(any(getattr(e, 'executable', None) == 'joy_drive' for e in entities))
+                writer, = [e for e in entities if getattr(e, 'target_container', None) == '/atd_input_container']
                 self.assertEqual([v.name for v in writer.condition.args[0].args], ['teleop', 'joy_drive'])
-                params, = writer.parameters
+                component, = writer.composable_node_descriptions
+                self.assertEqual((component.plugin, component.name), ('atd_vehicle_interface::JoyDriveNode', 'atd_joy_drive'))
+                self.assertEqual(component.extra_arguments, [{'use_intra_process_comms': True}])
+                params, = component.parameters
                 expected = {'port': ('joy_drive_port', str), 'serial': ('pico_serial', str)}
                 if profile == 'joy_drive':
                     self.assertEqual(arguments['receiverless'].default_value, 'false')
@@ -497,7 +536,7 @@ class CompositionTests(unittest.TestCase):
                 self.assertEqual({k: (v.args[0].name, v.value_type) for k, v in params.items()}, expected)
                 if profile == 'manual':
                     setup, = [e.function for e in entities if hasattr(e, 'function')]
-                    entities = [*entities, *setup(dict(rpm_calibration_path='', recording_placement='default'))]
+                    entities = [*entities, *setup(dict(rpm_calibration_path='', recording_placement='separate'))]
                 included = [e.actions[0].args[0].args[0] for e in entities if hasattr(e, 'actions')]
                 self.assertEqual(included.count('/share/atd_web_bridge/launch/input.launch.py'), 1)
                 self.assertEqual('/share/atd_sensors/launch/d455.launch.py' in included, camera)

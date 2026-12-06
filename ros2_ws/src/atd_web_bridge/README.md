@@ -18,6 +18,8 @@ node は `/atd_web_bridge`、入口は `web_bridge`。CMake / ament_cmake_auto /
 
 両 launch は config（share/config/bridge.yaml）を受ける。input.launch.py は profile（`/data/results/runs/input/dualsense.yaml`）、teleop_profile（`/data/results/runs/input/teleop.yaml`）、rc_profile（`/data/results/runs/input/propo.yaml`）を各 node と bridge に渡す。Joy・teleop と Pico 受信・プロポ役割処理を起動し、`teleop:=false` / `propo:=false` で各経路を除外できる。Pico の選択は `pico_serial` / `pico_sensor_path`、各 node の設定は `joy_config` / `teleop_config` / `pico_config` / `rc_config` で指定する。子launchの引数はスコープを分け、bridge の config・profile と混在させない。基板への走行指令やbag記録は自動開始しない。inputは `recording:=true`（既定）で共通managerを起動し、割当済みJoy・プロポのイベントで記録する。`recording_profile:=inputs`（既定）、`mapping` または `calibration`、`recording_config:=絶対パス` を指定できる。Docker の host network を使い、HTTP もDDSも Jetson 内 loopback に限定する。
 
+`input.launch.py` は Joy・Teleop を `atd_input_container` にロードする。DualSense 駆動を使う場合は `atd_bringup` が同じコンテナに駆動 component を追加する。Pico とプロポ役割処理の配置先は `pico_target_container` で指定し、単独起動では操作入力コンテナを使う。車載センサーと組み合わせる profile はセンサー側の配置先を渡す。
+
 ## 入力と通信
 
 購読の既定 QoS は best effort / volatile / keep-last depth 5（sensor_data）。自動走行状態は停止遷移も受け取るため、配信側に合わせて reliable / volatile / keep-last depth 10 を使う。parameter で topic を実際の bringup に合わせる。既定名は配信済みを意味しない。欠落・古いデータは null / stale として返し、模擬データで補わない。ROS 標準 `/rosout`・`/parameter_events` は省略する。

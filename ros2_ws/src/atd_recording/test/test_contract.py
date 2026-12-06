@@ -146,7 +146,7 @@ class RecordingContractTest(unittest.TestCase):
         for profile in declarations['profile']['choices']:
             node = module.start({'profile': profile, 'config': '', 'max_cache_bytes': '',
                                  'stereo_ir_queue_depth': '', 'stereo_ir_reliability': '',
-                                 'target_container': ''})[0]
+                                 'target_container': '', 'default_stereo_ir_reliability': ''})[0]
             self.assertEqual(node.kwargs['package'], 'atd_recording')
             self.assertEqual(node.kwargs['executable'], 'atd_recording_node')
             self.assertEqual(node.kwargs['parameters'], [str(PACKAGE / 'config' / f'{profile}.yaml')])
@@ -155,7 +155,7 @@ class RecordingContractTest(unittest.TestCase):
         module = self.launch_module()
         context = dict(profile='mapping', config='', max_cache_bytes='67108864',
                        stereo_ir_queue_depth='10', stereo_ir_reliability='reliable',
-                       target_container='/atd_recording_camera_container')
+                       target_container='/atd_recording_camera_container', default_stereo_ir_reliability='')
         loader, = module.start(context)
         self.assertEqual(loader.kwargs['target_container'], context['target_container'])
         component, = loader.kwargs['composable_node_descriptions']
@@ -175,7 +175,8 @@ class RecordingContractTest(unittest.TestCase):
                 module.start({'profile': 'mapping', 'config': str(path)})
             path.write_text('/atd_recording_node:\n  ros__parameters:\n    profile_name: inputs\n')
             context = {'profile': 'mapping', 'config': str(path), 'max_cache_bytes': '',
-                       'stereo_ir_queue_depth': '', 'stereo_ir_reliability': '', 'target_container': ''}
+                       'stereo_ir_queue_depth': '', 'stereo_ir_reliability': '', 'target_container': '',
+                       'default_stereo_ir_reliability': ''}
             self.assertEqual(module.start(context)[0].kwargs['parameters'], [str(path)])
             path.write_text('/atd_recording_node:\n  ros__parameters:\n    max_cache_bytes: 67108864\n')
             for value in (1, 268435456, 536870912, 1073741824):
@@ -199,6 +200,9 @@ class RecordingContractTest(unittest.TestCase):
                     self.assertEqual(node.kwargs['parameters'], [str(path), {'stereo_ir_reliability': reliability}])
             with self.assertRaisesRegex(ValueError, 'stereo_ir_reliability'):
                 module.start(dict(context, stereo_ir_reliability='system_default'))
+            path.write_text('/atd_recording_node:\n  ros__parameters:\n    stereo_ir_reliability: best_effort\n')
+            manual = module.start(dict(context, default_stereo_ir_reliability='reliable'))[0]
+            self.assertEqual(manual.kwargs['parameters'], [str(path), {'default_stereo_ir_reliability': 'reliable'}])
 
 
 if __name__ == '__main__':

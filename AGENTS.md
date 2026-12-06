@@ -73,6 +73,7 @@
 - C++ を基本とし、計算量、メモリ使用量、コピー、遅延を意識して効率よく実装する。
 - `CMakeLists.txt` と `ament_cmake_auto` を原則として用いる。
 - 実機・Gazebo・bag replay のいずれでも、センサー取得から処理結果までのメモリコピーを最小限にする。画像・深度・IMU の ROS 側の配信元と処理ノードを同じ component container 等のプロセスに置き、型付きの ROS 2 intra-process 通信で渡す。
+- composable node を組み合わせる起動構成では、型付きの配信・購読と QoS が対応する経路を同じプロセスに配置し、`use_intra_process_comms=true` を基本とする。車載 bringup はセンサーとその処理側、操作入力とその処理側をそれぞれ同じ component container にまとめる。recorder は既定で別プロセスを使い、指令元を DDS の publisher GID で検証する購読はその経路を維持する。
 - Gazebo と ROS のプロセス境界ではセンサー用共有メモリを使う。GPU 処理が続く区間は、入出力が対応する CUDA バッファを共有し、途中の CPU への読み戻しや GPU への再転送を避ける。
 - センサー経路の変更・比較では、実際の受信経路と件数を確認する。ゼロコピーと報告する場合は、対象区間を明示し、デシリアライズ、形式変換、CPU・GPU 間転送まで含めて根拠を示す。
 - Python node も CMake と `ament_cmake_auto` を基本とし、必要に応じて `ament_cmake_python` を併用する。

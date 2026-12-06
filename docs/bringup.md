@@ -105,9 +105,24 @@ TTY で D455 profile を選び、launch引数を付けなかった場合に設�
 
 `d455` はbridgeを含まないため、UIから車体配置を編集する場合は別ターミナルで `bridge` を起動するか、`manual` を使う。`manual` はbridgeを1つだけ起動する。`input` / `bridge` と重複して起動しない。
 
+`atd bringup d455` は `manual` と同じ component 起動経路を使い、D455 を `use_intra_process_comms=true` で車体 static TF と同じコンテナにロードする。カメラと車体TFのみを起動する。
+
+### ROS component container の構成
+
+センサーを使う通常の車載 bringup は、センサー処理用と操作入力用の2つの ROS component container を使う。各 component は型付きの対応経路で intra-process を有効にする。
+
+| コンテナ | 主な component |
+| --- | --- |
+| センサー処理用 | D455、車体 static TF、Pico テレメトリ受信とプロポ役割処理、有効な RPM＋IMU EKF、プロファイルに応じて cuVSLAM・VGL または FTG |
+| `atd_input_container` | Joy、Teleop、プロファイルで許可された DualSense の USB 駆動ノード。カメラを使わない `joy-drive` と `input` では Pico とプロポ役割処理もここに入る |
+
+Pico と RPM＋IMU EKF のテレメトリ経路はセンサー側で完結する。操作入力側は各 component の executor を分け、DualSense 駆動ノードの指令購読は DDS の publisher GID を検査する。recorder、Web bridge、jtop、自動走行用の USB 出力ノードは独立したプロセスで起動する。
+
 ## rosbagの記録
 
 `manual` は `recording_profile:=mapping`、`input` は `recording_profile:=inputs` が既定。車両モデル用のプロポ手動走行には `./scripts/bringup.sh manual recording_profile:=calibration` を使う。`recording:=false` でmanagerを除外し、`recording_config:=絶対パス` で独自YAMLを使える。保存先は `/data/record/rosbags/<bag_id>/`、形式はMCAP。開始処理・記録中・終了処理・保存確定をNotebook UIのコントローラ画面で観測できる。[ボタン割当と記録手順](recording.md)
+
+`manual` の D455 は `use_intra_process_comms=true` で ROS component container にロードする。RPM＋IMU EKF を起動する場合は既存の車載 container を共有する。recorder は別プロセスで、左右 IR 画像の購読は `reliable`・深さ10、録画キャッシュは64 MiB が既定。録画 YAML と明示した起動引数で上書きできる。
 
 Jetson の記録対応 profile（`manual`、`joy-drive`、`localization`、`autonomous`、`input`）は Isaac ROS の `/jtop` を既定で1つ起動する。CPU・GPU・温度・電力などを `/system/jetson/diagnostics` に配信し、全標準記録設定でこの topic を収録する。既定の設定周期は0.5秒で、`jtop_config:=絶対パス` で設定を切り替え、`jtop:=false` で配信を止められる。[jtop 設定](../ros2_ws/src/atd_bringup/config/jetson_stats.yaml)
 

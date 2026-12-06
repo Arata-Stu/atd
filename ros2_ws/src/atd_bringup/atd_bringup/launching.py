@@ -26,7 +26,8 @@ def description(manual=False, localization=False, camera=True, autonomous=False,
     from launch.conditions import IfCondition
     from launch.launch_description_sources import PythonLaunchDescriptionSource
     from launch.substitutions import AndSubstitution, LaunchConfiguration
-    from launch_ros.actions import ComposableNodeContainer, Node
+    from launch_ros.actions import ComposableNodeContainer, LoadComposableNodes, Node
+    from launch_ros.descriptions import ComposableNode
     from launch_ros.parameter_descriptions import ParameterValue
 
     def share(package):
@@ -36,6 +37,14 @@ def description(manual=False, localization=False, camera=True, autonomous=False,
         return GroupAction(scoped=True, actions=[IncludeLaunchDescription(
             PythonLaunchDescriptionSource(str(share(package) / 'launch' / launch)),
             launch_arguments=arguments.items())])
+
+    def d455_container():
+        name = 'atd_recording_camera_container'
+        container = ComposableNodeContainer(
+            name=name, namespace='', package='rclcpp_components',
+            executable='component_container', arguments=['--executor-type', 'multi-threaded'],
+            output='screen', on_exit=[Shutdown(reason='D455 のセンサー container が終了しました')])
+        return container, '/' + name
 
     defaults = {'vehicle_profile': '/data/results/runs/vehicle/layout.yaml'}
     if camera:
@@ -69,7 +78,7 @@ def description(manual=False, localization=False, camera=True, autonomous=False,
         from atd_localization.rpm_calibration import RPM_CALIBRATION_PATH
         defaults['rpm_calibration_path'] = RPM_CALIBRATION_PATH
     if manual_camera:
-        defaults['recording_placement'] = 'default'
+        defaults['recording_placement'] = 'separate'
     if localization:
         from atd_control.core import LookaheadConfig
         from atd_control.speed import DEFAULT_FEEDFORWARD_PATH, PIDConfig
@@ -101,29 +110,28 @@ def description(manual=False, localization=False, camera=True, autonomous=False,
     if ftg:
         from atd_bringup.ftg import setup_ftg
         actions.append(OpaqueFunction(function=setup_ftg))
+    sensor_target = ''
     if camera:
         camera_args = {'config': arguments['camera_config'], 'serial': arguments['camera_serial'],
                        'diagnostics_period': arguments['diagnostics_period'],
                        **{key: arguments[key] for key in CAMERA_ARGUMENTS}}
         if localization:
-            camera_args['target_container'] = '/atd_localization_container'
+            sensor_target = camera_args['target_container'] = '/atd_localization_container'
         if ftg:
-            camera_args['target_container'] = '/atd_ftg_container'
+            sensor_target = camera_args['target_container'] = '/atd_ftg_container'
             camera_args.update({key: 'true' for key in ftg_streams})
         if manual_camera:
             from atd_bringup.rpm_odometry import manual_rpm_actions
+            sensor_target = LaunchConfiguration('sensor_target_container', default='')
 
             def start_manual_camera(context):
                 rpm_actions, target = manual_rpm_actions(context)
                 placement = arguments['recording_placement'].perform(context)
                 if placement != 'default' and not target:
-                    name = 'atd_recording_camera_container'
-                    target = '/' + name
-                    rpm_actions.append(ComposableNodeContainer(
-                        name=name, namespace='', package='rclcpp_components',
-                        executable='component_container', arguments=['--executor-type', 'multi-threaded'],
-                        output='screen',
-                        on_exit=[Shutdown(reason='録画比較用 D455 container が終了しました')]))
+                    container, target = d455_container()
+                    rpm_actions.append(container)
+                if target:
+                    rpm_actions.append(SetLaunchConfiguration('sensor_target_container', target))
                 if placement == 'shared':
                     rpm_actions.append(SetLaunchConfiguration('recording_target_container', target))
                 selected_camera_args = {**camera_args, 'target_container': target} if target else camera_args
@@ -131,14 +139,24 @@ def description(manual=False, localization=False, camera=True, autonomous=False,
 
             actions.append(OpaqueFunction(function=start_manual_camera))
         else:
+            if not manual:
+                container, sensor_target = d455_container()
+                actions.append(container)
+                camera_args['target_container'] = sensor_target
             actions.append(include('atd_sensors', 'd455.launch.py', camera_args))
         actions.append(include('atd_vehicle_description', 'vehicle.launch.py', {
-            'config': arguments['vehicle_config'], 'profile': arguments['vehicle_profile']}))
+            'config': arguments['vehicle_config'], 'profile': arguments['vehicle_profile'],
+            'target_container': sensor_target}))
     if manual:
         # input.launch.py already owns the only web_bridge instance.
         inputs = {key: arguments[key] for key in INPUT_ARGUMENTS}
         if manual_camera:
             inputs['recording_target_container'] = LaunchConfiguration('recording_target_container', default='')
+            inputs['recording_default_stereo_ir_reliability'] = 'reliable'
+            inputs['pico_target_container'] = LaunchConfiguration(
+                'sensor_target_container', default='/atd_input_container')
+        elif sensor_target:
+            inputs['pico_target_container'] = sensor_target
         if autonomous:
             inputs['drive_tuning'] = 'true'
         actions.append(include('atd_web_bridge', 'input.launch.py', inputs))
@@ -148,9 +166,13 @@ def description(manual=False, localization=False, camera=True, autonomous=False,
                             'serial': ParameterValue(arguments['pico_serial'], value_type=str)}
         if 'receiverless' in arguments:
             joy_drive_params['receiverless'] = ParameterValue(arguments['receiverless'], value_type=bool)
-        actions.append(Node(package='atd_vehicle_interface', executable='joy_drive', name='atd_joy_drive',
-                            output='screen', condition=IfCondition(AndSubstitution(arguments['teleop'], arguments['joy_drive'])),
-                            parameters=[joy_drive_params]))
+        actions.append(LoadComposableNodes(
+            target_container='/atd_input_container',
+            condition=IfCondition(AndSubstitution(arguments['teleop'], arguments['joy_drive'])),
+            composable_node_descriptions=[ComposableNode(
+                package='atd_vehicle_interface', plugin='atd_vehicle_interface::JoyDriveNode',
+                name='atd_joy_drive', namespace='/', parameters=[joy_drive_params],
+                extra_arguments=[{'use_intra_process_comms': True}])]))
     if localization:
         actions.append(include('atd_localization', 'localization.launch.py',
                                {key: arguments[key] for key in ('map_id', 'results_root', 'engine_dir', 'map_correction_source', 'vgl_frequency',

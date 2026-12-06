@@ -7,8 +7,11 @@ from launch.actions import DeclareLaunchArgument, GroupAction, IncludeLaunchDesc
 from launch.conditions import IfCondition
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration
-from launch_ros.actions import Node
+from launch_ros.actions import ComposableNodeContainer, Node
 from launch_ros.parameter_descriptions import ParameterValue
+
+
+INPUT_CONTAINER = 'atd_input_container'
 
 
 def include(path, arguments, condition=None):
@@ -25,6 +28,8 @@ def generate_launch_description():
     pico = Path(get_package_share_directory('atd_vehicle_interface'))
     rc = Path(get_package_share_directory('atd_rc_input'))
     recording = Path(get_package_share_directory('atd_recording'))
+    input_target = '/' + INPUT_CONTAINER
+    pico_target = LaunchConfiguration('pico_target_container')
     return LaunchDescription([
         DeclareLaunchArgument('config', default_value=str(share / 'config/bridge.yaml')),
         DeclareLaunchArgument('profile', default_value='/data/results/runs/input/dualsense.yaml'),
@@ -36,6 +41,7 @@ def generate_launch_description():
         DeclareLaunchArgument('pico_config', default_value=str(pico / 'config/pico.yaml')),
         DeclareLaunchArgument('pico_serial', default_value=''),
         DeclareLaunchArgument('pico_sensor_path', default_value=''),
+        DeclareLaunchArgument('pico_target_container', default_value=input_target),
         DeclareLaunchArgument('rc_config', default_value=str(rc / 'config/rc.yaml')),
         DeclareLaunchArgument('rc_profile', default_value='/data/results/runs/input/propo.yaml'),
         DeclareLaunchArgument('vehicle_profile', default_value='/data/results/runs/vehicle/layout.yaml'),
@@ -45,18 +51,26 @@ def generate_launch_description():
         DeclareLaunchArgument('recording_max_cache_bytes', default_value=''),
         DeclareLaunchArgument('recording_stereo_ir_queue_depth', default_value=''),
         DeclareLaunchArgument('recording_stereo_ir_reliability', default_value=''),
+        DeclareLaunchArgument('recording_default_stereo_ir_reliability', default_value=''),
         DeclareLaunchArgument('recording_target_container', default_value=''),
         DeclareLaunchArgument('drive_tuning', default_value='false', choices=['true', 'false']),
+        ComposableNodeContainer(
+            name=INPUT_CONTAINER, namespace='', package='rclcpp_components', executable='component_container',
+            arguments=['--isolated'], output='screen'),
         include(joy / 'launch/joy.launch.py',
-                {'profile': LaunchConfiguration('profile'), 'config': LaunchConfiguration('joy_config')}),
+                {'profile': LaunchConfiguration('profile'), 'config': LaunchConfiguration('joy_config'),
+                 'target_container': input_target}),
         include(teleop / 'launch/teleop.launch.py',
-                {'profile': LaunchConfiguration('teleop_profile'), 'config': LaunchConfiguration('teleop_config')},
+                {'profile': LaunchConfiguration('teleop_profile'), 'config': LaunchConfiguration('teleop_config'),
+                 'target_container': input_target},
                 IfCondition(LaunchConfiguration('teleop'))),
         include(pico / 'launch/pico.launch.py',
                 {'config': LaunchConfiguration('pico_config'), 'serial': LaunchConfiguration('pico_serial'),
-                 'sensor_path': LaunchConfiguration('pico_sensor_path')}, IfCondition(LaunchConfiguration('propo'))),
+                 'sensor_path': LaunchConfiguration('pico_sensor_path'), 'target_container': pico_target},
+                IfCondition(LaunchConfiguration('propo'))),
         include(rc / 'launch/rc.launch.py',
-                {'profile': LaunchConfiguration('rc_profile'), 'config': LaunchConfiguration('rc_config')},
+                {'profile': LaunchConfiguration('rc_profile'), 'config': LaunchConfiguration('rc_config'),
+                 'target_container': pico_target},
                 IfCondition(LaunchConfiguration('propo'))),
         include(recording / 'launch/recording.launch.py',
                 {'profile': LaunchConfiguration('recording_profile'),
@@ -64,6 +78,7 @@ def generate_launch_description():
                  'max_cache_bytes': LaunchConfiguration('recording_max_cache_bytes'),
                  'stereo_ir_queue_depth': LaunchConfiguration('recording_stereo_ir_queue_depth'),
                  'stereo_ir_reliability': LaunchConfiguration('recording_stereo_ir_reliability'),
+                 'default_stereo_ir_reliability': LaunchConfiguration('recording_default_stereo_ir_reliability'),
                  'target_container': LaunchConfiguration('recording_target_container')},
                 IfCondition(LaunchConfiguration('recording'))),
         Node(package='atd_web_bridge', executable='web_bridge', output='screen',

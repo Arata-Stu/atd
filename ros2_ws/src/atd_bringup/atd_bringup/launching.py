@@ -19,11 +19,14 @@ def description(manual=False, localization=False, camera=True, autonomous=False,
     manual_camera = manual and camera and not (localization or ftg)
     from ament_index_python.packages import get_package_share_directory
     from launch import LaunchDescription
-    from launch.actions import DeclareLaunchArgument, GroupAction, IncludeLaunchDescription, OpaqueFunction, Shutdown
+    from launch.actions import (
+        DeclareLaunchArgument, GroupAction, IncludeLaunchDescription, OpaqueFunction,
+        SetLaunchConfiguration, Shutdown,
+    )
     from launch.conditions import IfCondition
     from launch.launch_description_sources import PythonLaunchDescriptionSource
     from launch.substitutions import AndSubstitution, LaunchConfiguration
-    from launch_ros.actions import Node
+    from launch_ros.actions import ComposableNodeContainer, Node
     from launch_ros.parameter_descriptions import ParameterValue
 
     def share(package):
@@ -65,6 +68,8 @@ def description(manual=False, localization=False, camera=True, autonomous=False,
     if manual_camera or localization or ftg:
         from atd_localization.rpm_calibration import RPM_CALIBRATION_PATH
         defaults['rpm_calibration_path'] = RPM_CALIBRATION_PATH
+    if manual_camera:
+        defaults['recording_placement'] = 'default'
     if localization:
         from atd_control.core import LookaheadConfig
         from atd_control.speed import DEFAULT_FEEDFORWARD_PATH, PIDConfig
@@ -90,6 +95,7 @@ def description(manual=False, localization=False, camera=True, autonomous=False,
     arguments = {key: LaunchConfiguration(key) for key in defaults}
     actions = [DeclareLaunchArgument(key, default_value=value,
                                      choices=(['true'] if key in ftg_streams else
+                                              ['default', 'separate', 'shared'] if key == 'recording_placement' else
                                               ['true', 'false'] if key in ('joy_drive', 'joy_modes', 'receiverless') else None))
                for key, value in defaults.items()]
     if ftg:
@@ -109,6 +115,17 @@ def description(manual=False, localization=False, camera=True, autonomous=False,
 
             def start_manual_camera(context):
                 rpm_actions, target = manual_rpm_actions(context)
+                placement = arguments['recording_placement'].perform(context)
+                if placement != 'default' and not target:
+                    name = 'atd_recording_camera_container'
+                    target = '/' + name
+                    rpm_actions.append(ComposableNodeContainer(
+                        name=name, namespace='', package='rclcpp_components',
+                        executable='component_container', arguments=['--executor-type', 'multi-threaded'],
+                        output='screen',
+                        on_exit=[Shutdown(reason='録画比較用 D455 container が終了しました')]))
+                if placement == 'shared':
+                    rpm_actions.append(SetLaunchConfiguration('recording_target_container', target))
                 selected_camera_args = {**camera_args, 'target_container': target} if target else camera_args
                 return [*rpm_actions, include('atd_sensors', 'd455.launch.py', selected_camera_args)]
 
@@ -120,6 +137,8 @@ def description(manual=False, localization=False, camera=True, autonomous=False,
     if manual:
         # input.launch.py already owns the only web_bridge instance.
         inputs = {key: arguments[key] for key in INPUT_ARGUMENTS}
+        if manual_camera:
+            inputs['recording_target_container'] = LaunchConfiguration('recording_target_container', default='')
         if autonomous:
             inputs['drive_tuning'] = 'true'
         actions.append(include('atd_web_bridge', 'input.launch.py', inputs))

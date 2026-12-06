@@ -26,11 +26,12 @@ class Shutdown(Action):
 
 
 class Configuration:
-    def __init__(self, name):
+    def __init__(self, name, default=None):
         self.name = name
+        self.default = default
 
     def perform(self, context):
-        return context[self.name]
+        return context[self.name] if self.default is None else context.get(self.name, self.default)
 
 
 @contextmanager
@@ -46,7 +47,7 @@ def fake_launch():
         'launch': module('launch', LaunchDescription=Description),
         'launch.actions': module('launch.actions', DeclareLaunchArgument=Action,
                                  GroupAction=Action, IncludeLaunchDescription=Action, LogInfo=Action,
-                                 OpaqueFunction=Action, Shutdown=Shutdown),
+                                 OpaqueFunction=Action, SetLaunchConfiguration=Action, Shutdown=Shutdown),
         'launch.conditions': module('launch.conditions', IfCondition=Action),
         'launch.launch_description_sources': module('launch.launch_description_sources',
                                                     PythonLaunchDescriptionSource=Action),
@@ -408,6 +409,29 @@ class CompositionTests(unittest.TestCase):
         self.assertNotIn('recording_config', camera)
         self.assertNotIn('recording_config', vehicle)
 
+    def test_recording_placement_composes_camera_in_both_comparison_modes(self):
+        from atd_bringup.launching import description
+
+        with fake_launch():
+            entities = description(manual=True).entities
+            defaults = {e.args[0]: e.default_value for e in entities if hasattr(e, 'default_value')}
+            self.assertEqual(defaults['recording_placement'], 'default')
+            setup, = [e.function for e in entities if hasattr(e, 'function')]
+            context = dict(defaults, propo='false')
+            separate, camera = setup(dict(context, recording_placement='separate'))
+            shared, recorder_target, other_camera = setup(dict(context, recording_placement='shared'))
+            self.assertEqual(separate.arguments, shared.arguments)
+            target = '/' + separate.name
+            self.assertEqual('/' + shared.name, target)
+            self.assertEqual(recorder_target.args, ('recording_target_container', target))
+            for group in (camera, other_camera):
+                self.assertEqual(dict(group.actions[0].launch_arguments)['target_container'], target)
+            inputs = next(e for e in entities if hasattr(e, 'actions') and
+                          e.actions[0].args[0].args[0].endswith('/input.launch.py'))
+            forward = dict(inputs.actions[0].launch_arguments)['recording_target_container']
+            self.assertEqual(forward.perform(context), '')
+            self.assertEqual(forward.perform(dict(context, recording_target_container=target)), target)
+
     def test_persistent_camera_defaults_and_stream_contract_are_declared(self):
         from atd_bringup.launching import CAMERA_ARGUMENTS
         declarations = {value.args[0]: value.default_value for value in self.generate(True)
@@ -473,7 +497,7 @@ class CompositionTests(unittest.TestCase):
                 self.assertEqual({k: (v.args[0].name, v.value_type) for k, v in params.items()}, expected)
                 if profile == 'manual':
                     setup, = [e.function for e in entities if hasattr(e, 'function')]
-                    entities = [*entities, *setup(dict(rpm_calibration_path=''))]
+                    entities = [*entities, *setup(dict(rpm_calibration_path='', recording_placement='default'))]
                 included = [e.actions[0].args[0].args[0] for e in entities if hasattr(e, 'actions')]
                 self.assertEqual(included.count('/share/atd_web_bridge/launch/input.launch.py'), 1)
                 self.assertEqual('/share/atd_sensors/launch/d455.launch.py' in included, camera)

@@ -18,10 +18,10 @@ class StereoRecordingComparisonTest(unittest.TestCase):
         report = summarize(samples, received, saved)
         self.assertEqual(report['infra1'], dict(
             sdk_callbacks=4, ros_published=4, recorder_received=4, mcap_saved=4,
-            sdk_to_publish=0, publish_to_recorder=0, recorder_to_mcap=0))
+            sdk_to_publish=0, publish_to_recorder=0, publish_to_recorder_loss_pct=0.0, recorder_to_mcap=0))
         self.assertEqual(report['infra2'], dict(
             sdk_callbacks=4, ros_published=3, recorder_received=2, mcap_saved=1,
-            sdk_to_publish=1, publish_to_recorder=1, recorder_to_mcap=1))
+            sdk_to_publish=1, publish_to_recorder=1, publish_to_recorder_loss_pct=33.333, recorder_to_mcap=1))
 
     def test_rejects_reset_even_if_final_count_has_recovered(self):
         samples = [

@@ -66,6 +66,7 @@ class RecordingLaunchTests(unittest.TestCase):
             self.assertEqual(arguments['max_cache_bytes'].args[0], 'recording_max_cache_bytes')
             self.assertEqual(arguments['stereo_ir_queue_depth'].args[0], 'recording_stereo_ir_queue_depth')
             self.assertEqual(arguments['stereo_ir_reliability'].args[0], 'recording_stereo_ir_reliability')
+            self.assertEqual(arguments['target_container'].args[0], 'recording_target_container')
             self.assertFalse(any(hasattr(item, 'package') and item.package == 'atd_recording'
                                  for item in actions))
 

@@ -5,7 +5,8 @@ from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, OpaqueFunction
 from launch.substitutions import LaunchConfiguration
-from launch_ros.actions import Node
+from launch_ros.actions import LoadComposableNodes, Node
+from launch_ros.descriptions import ComposableNode
 
 
 def start(context):
@@ -42,6 +43,12 @@ def start(context):
     parameters = [str(path)]
     if overrides:
         parameters.append(overrides)
+    target = LaunchConfiguration('target_container').perform(context)
+    if target:
+        return [LoadComposableNodes(target_container=target, composable_node_descriptions=[
+            ComposableNode(package='atd_recording', plugin='atd_recording::RecordingManager',
+                           name='atd_recording_node', namespace='/', parameters=parameters,
+                           extra_arguments=[{'use_intra_process_comms': False}])])]
     return [Node(package='atd_recording', executable='atd_recording_node',
                  name='atd_recording_node', parameters=parameters, output='screen')]
 
@@ -51,6 +58,7 @@ def generate_launch_description():
         DeclareLaunchArgument('profile', default_value='mapping',
                               choices=['mapping', 'calibration', 'inputs']),
         DeclareLaunchArgument('config', default_value=''),
+        DeclareLaunchArgument('target_container', default_value=''),
         DeclareLaunchArgument('max_cache_bytes', default_value='',
                               description='録画キャッシュ上限（バイト）。省略時は録画設定を使用。'),
         DeclareLaunchArgument('stereo_ir_queue_depth', default_value='',

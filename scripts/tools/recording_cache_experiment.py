@@ -18,6 +18,7 @@ MODES = ('limited', 'full')
 CACHE_MIB = (64, 256, 512)
 IR_QUEUE_DEPTHS = (10, 50)
 IR_RELIABILITY = ('best_effort', 'reliable')
+RECORDER_PLACEMENTS = ('default', 'separate', 'shared')
 CAMERA_ARGUMENTS = [
     f'enable_{stream}:=true' for stream in ('infra1', 'infra2', 'color', 'depth', 'accel', 'gyro')
 ]
@@ -28,7 +29,12 @@ CAMERA_TOPICS = IR_IMAGE_TOPICS + tuple(
 STATUS_TOPIC = '/recording/status'
 
 
-def launch_command(mode, mib, ir_depth, reliability):
+def trial_name(mode, mib, ir_depth, reliability, placement):
+    name = f'{mode}-{mib}-depth{ir_depth}-{reliability}'
+    return name if placement == 'default' else f'{name}-{placement}'
+
+
+def launch_command(mode, mib, ir_depth, reliability, placement):
     config = ROOT / 'ros2_ws/src/atd_recording/config' / f'experiment_{mode}.yaml'
     return [
         'ros2', 'launch', 'atd_bringup', 'manual.launch.py',
@@ -36,6 +42,7 @@ def launch_command(mode, mib, ir_depth, reliability):
         f'recording_config:={config}', f'recording_max_cache_bytes:={mib * 1024 ** 2}',
         f'recording_stereo_ir_queue_depth:={ir_depth}',
         f'recording_stereo_ir_reliability:={reliability}',
+        f'recording_placement:={placement}',
     ]
 
 
@@ -62,9 +69,9 @@ def ir_publisher_qos(node, require_reliable):
     return offers
 
 
-def run_trial(node, spin_once, event_type, publisher, status, read_parameters, load_yaml,
-              directory, mode, mib, ir_depth, reliability, require_reliable, seconds, warmup):
-    name = f'{mode}-{mib}-depth{ir_depth}-{reliability}'
+def run_trial(node, spin_once, event_type, publisher, status, read_parameters, read_components, load_yaml,
+              directory, mode, mib, ir_depth, reliability, placement, require_reliable, seconds, warmup):
+    name = trial_name(mode, mib, ir_depth, reliability, placement)
     print(f'{name}: 起動中', flush=True)
     status.clear()
     with (directory / f'{name}.log').open('x') as log, \
@@ -74,7 +81,7 @@ def run_trial(node, spin_once, event_type, publisher, status, read_parameters, l
         next_sample = 0.0
         peak_used = peak_swap = 0
         min_available = initial_swap = None
-        process = subprocess.Popen(launch_command(mode, mib, ir_depth, reliability),
+        process = subprocess.Popen(launch_command(mode, mib, ir_depth, reliability, placement),
                                    stdout=log, stderr=subprocess.STDOUT,
                                    start_new_session=True)
 
@@ -118,6 +125,7 @@ def run_trial(node, spin_once, event_type, publisher, status, read_parameters, l
             actual = read_parameters(wait_until, expected)
             if actual != expected:
                 raise RuntimeError(f'録画パラメータの適用値が異なります: 実際 {actual} / 要求 {expected}')
+            components = read_components(wait_until, placement)
             ready_at = time.monotonic()
             wait_until(lambda: time.monotonic() - ready_at >= warmup, warmup + 2, 'warmup')
             offers = ir_publisher_qos(node, require_reliable)
@@ -152,6 +160,7 @@ def run_trial(node, spin_once, event_type, publisher, status, read_parameters, l
                 except TimeoutError:
                     raise RuntimeError(f'bringup の終了を確認できません (pid={process.pid})') from None
     return dict(mode=mode, cache_mib=mib, stereo_ir_queue_depth=ir_depth, stereo_ir_reliability=reliability,
+                recorder_placement=placement, recording_camera_components=components,
                 stereo_ir_publisher_reliability=offers, **result, topic_counts=topics,
                 min_available_kib=min_available, peak_used_kib=peak_used, peak_swap_growth_kib=peak_swap)
 
@@ -166,13 +175,16 @@ def main():
                         help='比較する左右 IR の購読深さ（既定 10）')
     parser.add_argument('--ir-reliability', choices=IR_RELIABILITY, nargs='+', default=['best_effort'],
                         help='比較する左右 IR の購読信頼性（既定 best_effort）')
+    parser.add_argument('--recorder-placement', choices=RECORDER_PLACEMENTS, nargs='+', default=['default'],
+                        help='recorder の配置。separate/shared では D455 を同じ構成の component container で起動')
     parser.add_argument('--dry-run', action='store_true', help='選んだ条件の起動コマンドを表示する')
     args = parser.parse_args()
     if args.seconds < 1 or args.warmup < 0:
         parser.error('--seconds は正、--warmup は 0 以上の整数を指定してください')
-    trials = [(mode, mib, depth, reliability) for mib in dict.fromkeys(args.cache_mib)
+    trials = [(mode, mib, depth, reliability, placement) for mib in dict.fromkeys(args.cache_mib)
               for depth in dict.fromkeys(args.ir_queue_depth)
-              for reliability in dict.fromkeys(args.ir_reliability) for mode in MODES]
+              for reliability in dict.fromkeys(args.ir_reliability)
+              for placement in dict.fromkeys(args.recorder_placement) for mode in MODES]
     if args.dry_run:
         for trial in trials:
             print(shlex.join(launch_command(*trial)))
@@ -183,6 +195,7 @@ def main():
     import rclpy
     import yaml
     from atd_interfaces.msg import OperatorEvent
+    from composition_interfaces.srv import ListNodes
     from rcl_interfaces.srv import GetParameters
     from rclpy.signals import SignalHandlerOptions
     from std_msgs.msg import String
@@ -197,32 +210,50 @@ def main():
     node.create_subscription(String, STATUS_TOPIC, receive, 1)
     publisher = node.create_publisher(OperatorEvent, '/teleop/events', 10)
     param_client = node.create_client(GetParameters, '/atd_recording_node/get_parameters')
+    component_client = node.create_client(
+        ListNodes, '/atd_recording_camera_container/_container/list_nodes')
+
+    def request(wait_until, client, message, label):
+        wait_until(client.service_is_ready, 5, f'{label}-service')
+        future = client.call_async(message)
+        wait_until(future.done, 5, label)
+        return future.result()
 
     def read_parameters(wait_until, expected):
-        wait_until(param_client.service_is_ready, 5, 'parameter-service')
-        future = param_client.call_async(GetParameters.Request(names=list(expected)))
-        wait_until(future.done, 5, 'parameter-value')
+        reply = request(wait_until, param_client, GetParameters.Request(names=list(expected)), 'parameter-value')
         return {name: value.string_value if isinstance(expected[name], str) else value.integer_value
-                for name, value in zip(expected, future.result().values)}
+                for name, value in zip(expected, reply.values)}
+
+    def read_components(wait_until, placement):
+        if placement == 'default':
+            return None
+        reply = request(wait_until, component_client, ListNodes.Request(), 'component-list')
+        names = sorted(reply.full_node_names)
+        expected = ['/camera/camera']
+        if placement == 'shared':
+            expected.append('/atd_recording_node')
+        if names != sorted(expected):
+            raise RuntimeError(f'{placement} の component 配置が異なります: 実際 {names} / 要求 {expected}')
+        return names
 
     directory = ROOT / 'logs/recording-ab' / datetime.now().strftime('%Y%m%d-%H%M%S-%f')
     try:
-        for mode, mib, ir_depth, reliability in trials:
+        for trial in trials:
             deadline = time.monotonic() + 3
             while time.monotonic() < deadline:
                 rclpy.spin_once(node, timeout_sec=0.1)
                 if node.count_publishers(STATUS_TOPIC) or any(node.count_publishers(t) for t in CAMERA_TOPICS):
                     raise RuntimeError('既存の録画 manager または D455 が稼働中です。終了してから実行してください')
-            if (mode, mib, ir_depth, reliability) == trials[0]:
+            if trial == trials[0]:
                 directory = ROOT / 'logs/recording-ab' / datetime.now().strftime('%Y%m%d-%H%M%S-%f')
                 directory.mkdir(parents=True)
                 print(f'実験ログ: {directory}', flush=True)
             result = run_trial(node, rclpy.spin_once, OperatorEvent, publisher, status, read_parameters,
-                               yaml.safe_load, directory, mode, mib, ir_depth, reliability,
+                               read_components, yaml.safe_load, directory, *trial,
                                'reliable' in args.ir_reliability, args.seconds, args.warmup)
             with (directory / 'results.jsonl').open('a') as index:
                 print(json.dumps(result, ensure_ascii=False), file=index)
-            print(f'{mode}-{mib}-depth{ir_depth}-{reliability}: 保存確定', flush=True)
+            print(f'{trial_name(*trial)}: 保存確定', flush=True)
     finally:
         node.destroy_node()
         rclpy.shutdown()

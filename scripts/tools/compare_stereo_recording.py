@@ -41,8 +41,25 @@ def summarize(snapshots, received, saved):
         output[stream] = dict(sdk_callbacks=sdk, ros_published=published,
                               recorder_received=recorder, mcap_saved=mcap,
                               sdk_to_publish=sdk - published, publish_to_recorder=published - recorder,
+                              publish_to_recorder_loss_pct=round(100 * (published - recorder) / published, 3)
+                              if published else None,
                               recorder_to_mcap=recorder - mcap)
-    return dict(seconds=round((end - start) / 1e9, 3), diagnostic_samples=len(snapshots), **output)
+    return dict(seconds=round((end - start) / 1e9, 3), diagnostic_samples=len(snapshots),
+                start_recv_ns=start, end_recv_ns=end, **output)
+
+
+def pair_summary(images, start, end, fps):
+    from atd_web_bridge.stereo_bag_diagnostics import pair_stamps
+
+    window = {stream: [stamp for receipt, stamp in frames if start < receipt <= end]
+              for stream, frames in images.items()}
+    invalid = {stream: stamps.count(None) for stream, stamps in window.items()}
+    if any(invalid.values()):
+        raise ValueError(f'比較区間に無効な左右 IR の header.stamp があります: {invalid}')
+    left, right = (sorted(set(window[stream])) for stream in IR)
+    pairs = pair_stamps(left, right, 1e9 / (4 * fps))
+    return dict(paired=pairs['paired'], left_only=pairs['left_only'], right_only=pairs['right_only'],
+                tolerance_ms=pairs['tolerance_ms'], pairs_per_second=round(pairs['paired'] * 1e9 / (end - start), 3))
 
 
 def read_bag(bag):
@@ -50,6 +67,7 @@ def read_bag(bag):
     from diagnostic_msgs.msg import DiagnosticArray
     from rclpy.serialization import deserialize_message
     from atd_web_bridge.realsense import ingress_sample
+    from atd_web_bridge.stereo_bag_diagnostics import image_stamp
 
     received = {stream: [] for stream in IR}
     with (bag / TRACE).open(newline='') as handle:
@@ -63,6 +81,7 @@ def read_bag(bag):
             received[stream].append(int(row['recv_ns']))
     saved = {stream: [] for stream in IR}
     snapshots = []
+    rates = set()
     reader = rosbag.SequentialReader()
     reader.open(rosbag.StorageOptions(uri=str(bag), storage_id='mcap'), rosbag.ConverterOptions('', ''))
     reader.set_filter(rosbag.StorageFilter(topics=[DIAGNOSTICS, *IMAGE_TOPICS]))
@@ -70,7 +89,7 @@ def read_bag(bag):
         while reader.has_next():
             topic, data, receipt, _ = reader.read_next_ext()
             if topic in IMAGE_TOPICS:
-                saved[IMAGE_TOPICS[topic]].append(receipt)
+                saved[IMAGE_TOPICS[topic]].append((receipt, image_stamp(data)))
                 continue
             message = deserialize_message(data, DiagnosticArray)
             sample = ingress_sample(message, None, None)
@@ -87,10 +106,18 @@ def read_bag(bag):
                         stream: (status.hardware_id, ingress[stream]['callback_frames'],
                                  int(values[f'{stream}_published'])) for stream in IR
                     }))
+                    rates.update(ingress[stream]['expected_hz'] for stream in IR)
                     break
     finally:
         reader.close()
-    return summarize(snapshots, received, saved)
+    report = summarize(snapshots, received, {
+        stream: [receipt for receipt, _ in frames] for stream, frames in saved.items()
+    })
+    if len(rates) != 1:
+        raise ValueError(f'左右 IR の診断で同じ固定 FPS を確認できません: {sorted(rates)}')
+    fps = rates.pop()
+    return dict(report, ir_fps=fps,
+                stereo=pair_summary(saved, report['start_recv_ns'], report['end_recv_ns'], fps))
 
 
 def main():
@@ -104,12 +131,13 @@ def main():
         if trial['cache_mib'] == args.cache_mib and trial['success']:
             depth = trial.get('stereo_ir_queue_depth', 10)
             reliability = trial.get('stereo_ir_reliability', 'best_effort')
-            trials.setdefault((depth, reliability), {})[trial['mode']] = trial
+            placement = trial.get('recorder_placement', 'default')
+            trials.setdefault((depth, reliability, placement), {})[trial['mode']] = trial
     if not trials:
         parser.error(f'{args.cache_mib} MiB の保存済み bag が必要です')
-    for (depth, reliability), modes in sorted(trials.items()):
+    for (depth, reliability, placement), modes in sorted(trials.items()):
         if not {'limited', 'full'} <= modes.keys():
-            parser.error(f'{args.cache_mib} MiB・depth {depth}・{reliability} の limited と full の bag が必要です')
+            parser.error(f'{args.cache_mib} MiB・depth {depth}・{reliability}・{placement} の limited と full の bag が必要です')
         for mode in ('limited', 'full'):
             trial = modes[mode]
             condition = f'{mode}-{args.cache_mib}'
@@ -117,12 +145,15 @@ def main():
                 condition += f'-depth{depth}'
             if 'stereo_ir_reliability' in trial:
                 condition += f'-{reliability}'
+            if placement != 'default':
+                condition += f'-{placement}'
             try:
                 summary = read_bag(Path(trial['bag_path']))
             except (OSError, ValueError, RuntimeError) as error:
                 parser.exit(1, f'{condition}: {error}\n')
             print(json.dumps(dict(
                 condition=condition, stereo_ir_queue_depth=depth, stereo_ir_reliability=reliability,
+                recorder_placement=placement, recording_camera_components=trial.get('recording_camera_components'),
                 stereo_ir_publisher_reliability=trial.get('stereo_ir_publisher_reliability'), **summary)),
                 flush=True)
 

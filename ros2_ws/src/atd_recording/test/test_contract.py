@@ -125,7 +125,8 @@ class RecordingContractTest(unittest.TestCase):
             'launch.actions': types.SimpleNamespace(DeclareLaunchArgument=Argument, OpaqueFunction=Action),
             'launch.substitutions': types.SimpleNamespace(LaunchConfiguration=Configuration),
             'launch_ros': types.ModuleType('launch_ros'),
-            'launch_ros.actions': types.SimpleNamespace(Node=Action),
+            'launch_ros.actions': types.SimpleNamespace(LoadComposableNodes=Action, Node=Action),
+            'launch_ros.descriptions': types.SimpleNamespace(ComposableNode=Action),
         }
         with patch.dict(sys.modules, modules):
             spec = importlib.util.spec_from_file_location('recording_launch_test', PACKAGE / 'launch' / 'recording.launch.py')
@@ -144,10 +145,25 @@ class RecordingContractTest(unittest.TestCase):
         self.assertEqual(declarations['stereo_ir_reliability']['default_value'], '')
         for profile in declarations['profile']['choices']:
             node = module.start({'profile': profile, 'config': '', 'max_cache_bytes': '',
-                                 'stereo_ir_queue_depth': '', 'stereo_ir_reliability': ''})[0]
+                                 'stereo_ir_queue_depth': '', 'stereo_ir_reliability': '',
+                                 'target_container': ''})[0]
             self.assertEqual(node.kwargs['package'], 'atd_recording')
             self.assertEqual(node.kwargs['executable'], 'atd_recording_node')
             self.assertEqual(node.kwargs['parameters'], [str(PACKAGE / 'config' / f'{profile}.yaml')])
+
+    def test_launch_loads_the_registered_manager_in_the_selected_container(self):
+        module = self.launch_module()
+        context = dict(profile='mapping', config='', max_cache_bytes='67108864',
+                       stereo_ir_queue_depth='10', stereo_ir_reliability='reliable',
+                       target_container='/atd_recording_camera_container')
+        loader, = module.start(context)
+        self.assertEqual(loader.kwargs['target_container'], context['target_container'])
+        component, = loader.kwargs['composable_node_descriptions']
+        self.assertEqual(component.kwargs['plugin'], 'atd_recording::RecordingManager')
+        self.assertEqual(component.kwargs['name'], 'atd_recording_node')
+        self.assertEqual(component.kwargs['namespace'], '/')
+        self.assertEqual(component.kwargs['parameters'], [str(PACKAGE / 'config/mapping.yaml'), {
+            'max_cache_bytes': 67108864, 'stereo_ir_queue_depth': 10, 'stereo_ir_reliability': 'reliable'}])
 
     def test_explicit_config_absolute_existing_only(self):
         module = self.launch_module()
@@ -159,7 +175,7 @@ class RecordingContractTest(unittest.TestCase):
                 module.start({'profile': 'mapping', 'config': str(path)})
             path.write_text('/atd_recording_node:\n  ros__parameters:\n    profile_name: inputs\n')
             context = {'profile': 'mapping', 'config': str(path), 'max_cache_bytes': '',
-                       'stereo_ir_queue_depth': '', 'stereo_ir_reliability': ''}
+                       'stereo_ir_queue_depth': '', 'stereo_ir_reliability': '', 'target_container': ''}
             self.assertEqual(module.start(context)[0].kwargs['parameters'], [str(path)])
             path.write_text('/atd_recording_node:\n  ros__parameters:\n    max_cache_bytes: 67108864\n')
             for value in (1, 268435456, 536870912, 1073741824):

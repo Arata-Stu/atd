@@ -22,6 +22,9 @@ namespace atd_recording
 {
 namespace
 {
+constexpr char kInfra1ImageTopic[] = "/camera/camera/infra1/image_rect_raw";
+constexpr char kInfra2ImageTopic[] = "/camera/camera/infra2/image_rect_raw";
+
 class Recorder : public rosbag2_transport::Recorder
 {
 public:
@@ -35,9 +38,9 @@ public:
   void write(std::shared_ptr<const rosbag2_storage::SerializedBagMessage> message) override
   {
     // The existing recorder subscription reaches this before SequentialWriter queues the message.
-    if (message && message->topic_name == "/camera/camera/infra1/image_rect_raw") {
+    if (message && message->topic_name == kInfra1ImageTopic) {
       infra1_.push_back(message->recv_timestamp);
-    } else if (message && message->topic_name == "/camera/camera/infra2/image_rect_raw") {
+    } else if (message && message->topic_name == kInfra2ImageTopic) {
       infra2_.push_back(message->recv_timestamp);
     }
     SequentialWriter::write(std::move(message));
@@ -81,7 +84,10 @@ public:
     record.use_sim_time = false;
     record.disable_keyboard_controls = true;
     for (const auto & topic : options.best_effort) {
-      record.topic_qos_profile_overrides.emplace(topic, rclcpp::QoS(10).best_effort().durability_volatile());
+      const bool stereo_ir = topic == kInfra1ImageTopic || topic == kInfra2ImageTopic;
+      const auto depth = stereo_ir ? options.stereo_ir_queue_depth : 10;
+      record.topic_qos_profile_overrides.emplace(
+        topic, rclcpp::QoS(depth).best_effort().durability_volatile());
     }
     for (const auto & topic : options.transient_local) {
       record.topic_qos_profile_overrides.insert_or_assign(topic,

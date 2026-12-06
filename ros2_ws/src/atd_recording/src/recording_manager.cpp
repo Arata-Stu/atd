@@ -114,6 +114,11 @@ public:
     options_.best_effort = checked_topics(declare_parameter<std::vector<std::string>>("best_effort_topics", {}, fixed));
     options_.transient_local = checked_topics(declare_parameter<std::vector<std::string>>("transient_local_topics", {}, fixed));
     const auto cache = declare_parameter<int64_t>("max_cache_bytes", 64 * 1024 * 1024, fixed);
+    const auto ir_depth = declare_parameter<int64_t>("stereo_ir_queue_depth", 10, fixed);
+    if (ir_depth != 10 && ir_depth != 50) {
+      throw std::invalid_argument("stereo_ir_queue_depth must be 10 or 50");
+    }
+    options_.stereo_ir_queue_depth = static_cast<std::size_t>(ir_depth);
     options_.trace_stereo_receives = declare_parameter<bool>("trace_stereo_receives", false, fixed);
     const auto free = declare_parameter<int64_t>("min_free_bytes", 1024LL * 1024 * 1024, fixed);
     options_.start_timeout_s = declare_parameter<double>("start_timeout_s", 10.0, fixed);

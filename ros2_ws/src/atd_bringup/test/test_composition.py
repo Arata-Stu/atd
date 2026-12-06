@@ -403,6 +403,7 @@ class CompositionTests(unittest.TestCase):
         self.assertEqual(inputs['recording_profile'].name, 'recording_profile')
         self.assertEqual(inputs['recording_config'].name, 'recording_config')
         self.assertEqual(inputs['recording_max_cache_bytes'].name, 'recording_max_cache_bytes')
+        self.assertEqual(inputs['recording_stereo_ir_queue_depth'].name, 'recording_stereo_ir_queue_depth')
         self.assertNotIn('recording_config', camera)
         self.assertNotIn('recording_config', vehicle)
 
@@ -418,6 +419,7 @@ class CompositionTests(unittest.TestCase):
         self.assertEqual(declarations['recording_profile'], 'mapping')
         self.assertEqual(declarations['recording_config'], '')
         self.assertEqual(declarations['recording_max_cache_bytes'], '')
+        self.assertEqual(declarations['recording_stereo_ir_queue_depth'], '')
 
     def test_jetson_recording_profiles_start_one_configured_jtop(self):
         launch_dir = Path(__file__).resolve().parents[1] / 'launch'
@@ -507,7 +509,8 @@ class CompositionTests(unittest.TestCase):
         entities = self.generate(False)
         declarations = {value.args[0] for value in entities if hasattr(value, 'default_value')}
         self.assertTrue({'recording', 'recording_profile', 'recording_config',
-                         'recording_max_cache_bytes', 'joy_drive'}.isdisjoint(declarations))
+                         'recording_max_cache_bytes', 'recording_stereo_ir_queue_depth',
+                         'joy_drive'}.isdisjoint(declarations))
         self.assertFalse(any(getattr(e, 'executable', None) == 'joy_drive' for e in entities))
 
     def test_ftg_uses_live_depth_and_stereo_without_a_pico_writer(self):

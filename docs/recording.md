@@ -215,3 +215,21 @@ atd python ros run -- python /workspaces/atd/scripts/tools/compare_stereo_record
 D455 driver は生の左右 IR の `publish()` が戻った時点で加算し、既存の `/diagnostics` に出す。試験 YAML では、recorder の既存購読から writer に到達した左右 IR の受信時刻を、キャッシュへ投入する前に採る。録画停止後に bag 内の `stereo_recorder_receives.tsv` に保存する。画像購読の追加や収録中のトレース書き込みはない。
 
 比較結果は左右別の SDK 到達、ROS 配信、recorder 受信、MCAP 保存と、各段の差を出す。診断の最初と最後の受信時刻を区間境界とし、診断と画像の伝達時間差で境界付近の数枚はずれることがある。旧 bag には新しいカウンタと受信トレースがないため、計測変更後にこの2条件を再録画する。
+
+### 左右 IR の購読キュー深さを比較
+
+配信完了カウンタ付きの D455 イメージを使用中なら、Jetson の ATD コンテナ内で次の ROS パッケージを更新する。
+
+```bash
+atd build --packages-select atd_recording atd_web_bridge atd_bringup
+
+atd python ros run -- python /workspaces/atd/scripts/tools/recording_cache_experiment.py \
+  --cache-mib 64 --ir-queue-depth 10 50 --seconds 60
+
+atd python ros run -- python /workspaces/atd/scripts/tools/compare_stereo_recording.py \
+  "/workspaces/atd/logs/recording-ab/<実行ID>"
+```
+
+実行順は limited 深さ10、full 深さ10、limited 深さ50、full 深さ50。各試行のキャッシュ値と左右 IR の購読深さを recorder 起動後に照会し、結果に残す。比較では同じ記録構成で `publish_to_recorder / ros_published` を見る。受信から MCAP 保存までの差とメモリ使用量も併せて確認する。
+
+単独の bringup では `recording_stereo_ir_queue_depth:=10` または `50` を指定する。起動引数は録画 YAML の `stereo_ir_queue_depth` より優先し、双方を省略すると10。対象は `best_effort_topics` に含まれる左右の `image_rect_raw` 購読で、QoS は `keep_last`・`best_effort`・`volatile` を使う。

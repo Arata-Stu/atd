@@ -140,8 +140,10 @@ class RecordingContractTest(unittest.TestCase):
         self.assertEqual(set(declarations['profile']['choices']), {'mapping', 'calibration', 'inputs'})
         self.assertEqual(declarations['config']['default_value'], '')
         self.assertEqual(declarations['max_cache_bytes']['default_value'], '')
+        self.assertEqual(declarations['stereo_ir_queue_depth']['default_value'], '')
         for profile in declarations['profile']['choices']:
-            node = module.start({'profile': profile, 'config': '', 'max_cache_bytes': ''})[0]
+            node = module.start({'profile': profile, 'config': '', 'max_cache_bytes': '',
+                                 'stereo_ir_queue_depth': ''})[0]
             self.assertEqual(node.kwargs['package'], 'atd_recording')
             self.assertEqual(node.kwargs['executable'], 'atd_recording_node')
             self.assertEqual(node.kwargs['parameters'], [str(PACKAGE / 'config' / f'{profile}.yaml')])
@@ -155,7 +157,8 @@ class RecordingContractTest(unittest.TestCase):
             with self.assertRaises(FileNotFoundError):
                 module.start({'profile': 'mapping', 'config': str(path)})
             path.write_text('/atd_recording_node:\n  ros__parameters:\n    profile_name: inputs\n')
-            context = {'profile': 'mapping', 'config': str(path), 'max_cache_bytes': ''}
+            context = {'profile': 'mapping', 'config': str(path), 'max_cache_bytes': '',
+                       'stereo_ir_queue_depth': ''}
             self.assertEqual(module.start(context)[0].kwargs['parameters'], [str(path)])
             path.write_text('/atd_recording_node:\n  ros__parameters:\n    max_cache_bytes: 67108864\n')
             for value in (1, 268435456, 536870912, 1073741824):
@@ -165,6 +168,14 @@ class RecordingContractTest(unittest.TestCase):
             for value in ('0', '-1', '1073741825', '256MiB', '1.5'):
                 with self.subTest(value=value), self.assertRaisesRegex(ValueError, 'max_cache_bytes'):
                     module.start(dict(context, max_cache_bytes=value))
+            for depth in (10, 50):
+                with self.subTest(depth=depth):
+                    node = module.start(dict(context, max_cache_bytes='67108864',
+                                             stereo_ir_queue_depth=str(depth)))[0]
+                    self.assertEqual(node.kwargs['parameters'], [
+                        str(path), {'max_cache_bytes': 67108864, 'stereo_ir_queue_depth': depth}])
+            with self.assertRaisesRegex(ValueError, 'stereo_ir_queue_depth'):
+                module.start(dict(context, stereo_ir_queue_depth='20'))
 
 
 if __name__ == '__main__':

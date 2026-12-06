@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <map>
 #include <memory>
@@ -16,6 +17,7 @@ struct Options
   std::vector<std::string> topics, best_effort, transient_local;
   std::map<std::string, std::string> required;
   uint64_t cache_bytes{}, min_free_bytes{};
+  std::size_t stereo_ir_queue_depth{10};
   double start_timeout_s{}, storage_check_period_s{};
   bool trace_stereo_receives{};
 };

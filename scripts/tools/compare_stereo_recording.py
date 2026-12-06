@@ -102,15 +102,23 @@ def main():
     for line in (args.run_directory / 'results.jsonl').read_text().splitlines():
         trial = json.loads(line)
         if trial['cache_mib'] == args.cache_mib and trial['success']:
-            trials[trial['mode']] = trial
-    if not {'limited', 'full'} <= trials.keys():
-        parser.error(f'{args.cache_mib} MiB の limited と full の保存済み bag が必要です')
-    for mode in ('limited', 'full'):
-        try:
-            summary = read_bag(Path(trials[mode]['bag_path']))
-        except (OSError, ValueError, RuntimeError) as error:
-            parser.exit(1, f'{mode}: {error}\n')
-        print(json.dumps(dict(condition=f'{mode}-{args.cache_mib}', **summary)), flush=True)
+            depth = trial.get('stereo_ir_queue_depth', 10)
+            trials.setdefault(depth, {})[trial['mode']] = trial
+    if not trials:
+        parser.error(f'{args.cache_mib} MiB の保存済み bag が必要です')
+    for depth, modes in sorted(trials.items()):
+        if not {'limited', 'full'} <= modes.keys():
+            parser.error(f'{args.cache_mib} MiB・depth {depth} の limited と full の保存済み bag が必要です')
+        for mode in ('limited', 'full'):
+            trial = modes[mode]
+            condition = f'{mode}-{args.cache_mib}'
+            if 'stereo_ir_queue_depth' in trial:
+                condition += f'-depth{depth}'
+            try:
+                summary = read_bag(Path(trial['bag_path']))
+            except (OSError, ValueError, RuntimeError) as error:
+                parser.exit(1, f'{condition}: {error}\n')
+            print(json.dumps(dict(condition=condition, stereo_ir_queue_depth=depth, **summary)), flush=True)
 
 
 if __name__ == '__main__':

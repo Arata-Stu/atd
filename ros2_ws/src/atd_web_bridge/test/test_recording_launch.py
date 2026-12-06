@@ -51,6 +51,7 @@ class RecordingLaunchTests(unittest.TestCase):
             self.assertEqual(declarations['recording_profile'].default_value, 'inputs')
             self.assertIn('calibration', declarations['recording_profile'].choices)
             self.assertEqual(declarations['recording_max_cache_bytes'].default_value, '')
+            self.assertEqual(declarations['recording_stereo_ir_queue_depth'].default_value, '')
             groups = [item for item in actions if hasattr(item, 'actions')]
             recording = [item for item in groups if item.actions[0].args[0].args[0]
                          == '/share/atd_recording/launch/recording.launch.py']
@@ -62,6 +63,7 @@ class RecordingLaunchTests(unittest.TestCase):
             self.assertEqual(arguments['config'].args[0], 'recording_config')
             self.assertEqual(arguments['profile'].args[0], 'recording_profile')
             self.assertEqual(arguments['max_cache_bytes'].args[0], 'recording_max_cache_bytes')
+            self.assertEqual(arguments['stereo_ir_queue_depth'].args[0], 'recording_stereo_ir_queue_depth')
             self.assertFalse(any(hasattr(item, 'package') and item.package == 'atd_recording'
                                  for item in actions))
 

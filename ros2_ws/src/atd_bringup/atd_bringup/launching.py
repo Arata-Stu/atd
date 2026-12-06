@@ -9,7 +9,8 @@ CAMERA_ARGUMENTS = ('enable_infra1', 'enable_infra2', 'enable_color', 'enable_de
 INPUT_ARGUMENTS = ('config', 'profile', 'joy_config', 'teleop', 'teleop_profile', 'teleop_config',
                    'propo', 'pico_config', 'pico_serial', 'pico_sensor_path', 'rc_config', 'rc_profile',
                    'vehicle_profile', 'recording', 'recording_profile', 'recording_config',
-                   'recording_max_cache_bytes', 'recording_stereo_ir_queue_depth')
+                   'recording_max_cache_bytes', 'recording_stereo_ir_queue_depth',
+                   'recording_stereo_ir_reliability')
 
 
 def description(manual=False, localization=False, camera=True, autonomous=False, ftg=False):
@@ -55,6 +56,7 @@ def description(manual=False, localization=False, camera=True, autonomous=False,
             'recording': 'true', 'recording_profile': 'mapping' if camera else 'inputs', 'recording_config': '',
             'recording_max_cache_bytes': '',
             'recording_stereo_ir_queue_depth': '',
+            'recording_stereo_ir_reliability': '',
         })
         if not (autonomous or ftg):
             defaults.update(joy_drive='false' if localization else 'true', joy_drive_port='')

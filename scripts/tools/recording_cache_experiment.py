@@ -17,25 +17,25 @@ ROOT = Path(__file__).resolve().parents[2]
 MODES = ('limited', 'full')
 CACHE_MIB = (64, 256, 512)
 IR_QUEUE_DEPTHS = (10, 50)
+IR_RELIABILITY = ('best_effort', 'reliable')
 CAMERA_ARGUMENTS = [
     f'enable_{stream}:=true' for stream in ('infra1', 'infra2', 'color', 'depth', 'accel', 'gyro')
 ]
-CAMERA_TOPICS = [
-    '/camera/camera/' + topic for topic in (
-        'infra1/image_rect_raw', 'infra2/image_rect_raw', 'color/image_raw',
-        'depth/image_rect_raw', 'accel/sample', 'gyro/sample',
-    )
-]
+IR_IMAGE_TOPICS = tuple(f'/camera/camera/{stream}/image_rect_raw' for stream in ('infra1', 'infra2'))
+CAMERA_TOPICS = IR_IMAGE_TOPICS + tuple(
+    '/camera/camera/' + topic for topic in ('color/image_raw', 'depth/image_rect_raw',
+                                           'accel/sample', 'gyro/sample'))
 STATUS_TOPIC = '/recording/status'
 
 
-def launch_command(mode, mib, ir_depth):
+def launch_command(mode, mib, ir_depth, reliability):
     config = ROOT / 'ros2_ws/src/atd_recording/config' / f'experiment_{mode}.yaml'
     return [
         'ros2', 'launch', 'atd_bringup', 'manual.launch.py',
         'joy_drive:=false', 'teleop:=false', 'propo:=false', *CAMERA_ARGUMENTS,
         f'recording_config:={config}', f'recording_max_cache_bytes:={mib * 1024 ** 2}',
         f'recording_stereo_ir_queue_depth:={ir_depth}',
+        f'recording_stereo_ir_reliability:={reliability}',
     ]
 
 
@@ -50,9 +50,21 @@ def memory_kib():
     return values['MemTotal:'], values['MemAvailable:'], values['SwapTotal:'] - values['SwapFree:']
 
 
+def ir_publisher_qos(node, require_reliable):
+    offers = {}
+    for topic in IR_IMAGE_TOPICS:
+        endpoints = node.get_publishers_info_by_topic(topic)
+        if len(endpoints) != 1 or (endpoints[0].node_namespace, endpoints[0].node_name) != ('/camera', 'camera'):
+            raise RuntimeError(f'D455 の publisher を一意に特定できません: {topic}')
+        offers[topic] = endpoints[0].qos_profile.reliability.name.lower()
+    if require_reliable and any(value != 'reliable' for value in offers.values()):
+        raise RuntimeError(f'左右 IR が reliable を提供していません。録画開始前に中断します: {offers}')
+    return offers
+
+
 def run_trial(node, spin_once, event_type, publisher, status, read_parameters, load_yaml,
-              directory, mode, mib, ir_depth, seconds, warmup):
-    name = f'{mode}-{mib}-depth{ir_depth}'
+              directory, mode, mib, ir_depth, reliability, require_reliable, seconds, warmup):
+    name = f'{mode}-{mib}-depth{ir_depth}-{reliability}'
     print(f'{name}: 起動中', flush=True)
     status.clear()
     with (directory / f'{name}.log').open('x') as log, \
@@ -62,7 +74,8 @@ def run_trial(node, spin_once, event_type, publisher, status, read_parameters, l
         next_sample = 0.0
         peak_used = peak_swap = 0
         min_available = initial_swap = None
-        process = subprocess.Popen(launch_command(mode, mib, ir_depth), stdout=log, stderr=subprocess.STDOUT,
+        process = subprocess.Popen(launch_command(mode, mib, ir_depth, reliability),
+                                   stdout=log, stderr=subprocess.STDOUT,
                                    start_new_session=True)
 
         def wait_until(condition, timeout, stage, *, check_recorder=True):
@@ -100,12 +113,14 @@ def run_trial(node, spin_once, event_type, publisher, status, read_parameters, l
             wait_until(lambda: status.get('state') == 'idle' and publisher.get_subscription_count() == 1
                        and all(node.count_publishers(topic) for topic in CAMERA_TOPICS),
                        60, 'ready')
-            expected = {'max_cache_bytes': mib * 1024 ** 2, 'stereo_ir_queue_depth': ir_depth}
+            expected = {'max_cache_bytes': mib * 1024 ** 2, 'stereo_ir_queue_depth': ir_depth,
+                        'stereo_ir_reliability': reliability}
             actual = read_parameters(wait_until, expected)
             if actual != expected:
                 raise RuntimeError(f'録画パラメータの適用値が異なります: 実際 {actual} / 要求 {expected}')
             ready_at = time.monotonic()
             wait_until(lambda: time.monotonic() - ready_at >= warmup, warmup + 2, 'warmup')
+            offers = ir_publisher_qos(node, require_reliable)
             send(event_type.RECORD_START)
             wait_until(lambda: status.get('state') == 'recording', 30, 'start')
             bag_path = status['bag_path']
@@ -136,7 +151,8 @@ def run_trial(node, spin_once, event_type, publisher, status, read_parameters, l
                     wait_until(lambda: False, 45, 'shutdown', check_recorder=False)
                 except TimeoutError:
                     raise RuntimeError(f'bringup の終了を確認できません (pid={process.pid})') from None
-    return dict(mode=mode, cache_mib=mib, stereo_ir_queue_depth=ir_depth, **result, topic_counts=topics,
+    return dict(mode=mode, cache_mib=mib, stereo_ir_queue_depth=ir_depth, stereo_ir_reliability=reliability,
+                stereo_ir_publisher_reliability=offers, **result, topic_counts=topics,
                 min_available_kib=min_available, peak_used_kib=peak_used, peak_swap_growth_kib=peak_swap)
 
 
@@ -148,15 +164,18 @@ def main():
                         help='比較するキャッシュ容量（既定 64 256 512）')
     parser.add_argument('--ir-queue-depth', type=int, choices=IR_QUEUE_DEPTHS, nargs='+', default=[10],
                         help='比較する左右 IR の購読深さ（既定 10）')
+    parser.add_argument('--ir-reliability', choices=IR_RELIABILITY, nargs='+', default=['best_effort'],
+                        help='比較する左右 IR の購読信頼性（既定 best_effort）')
     parser.add_argument('--dry-run', action='store_true', help='選んだ条件の起動コマンドを表示する')
     args = parser.parse_args()
     if args.seconds < 1 or args.warmup < 0:
         parser.error('--seconds は正、--warmup は 0 以上の整数を指定してください')
-    trials = [(mode, mib, depth) for mib in dict.fromkeys(args.cache_mib)
-              for depth in dict.fromkeys(args.ir_queue_depth) for mode in MODES]
+    trials = [(mode, mib, depth, reliability) for mib in dict.fromkeys(args.cache_mib)
+              for depth in dict.fromkeys(args.ir_queue_depth)
+              for reliability in dict.fromkeys(args.ir_reliability) for mode in MODES]
     if args.dry_run:
-        for mode, mib, ir_depth in trials:
-            print(shlex.join(launch_command(mode, mib, ir_depth)))
+        for trial in trials:
+            print(shlex.join(launch_command(*trial)))
         return
     if os.environ.get('ATD_SERIAL_ACCESS') != '1':
         parser.error('Jetson の ATD コンテナ内で実行してください')
@@ -183,25 +202,27 @@ def main():
         wait_until(param_client.service_is_ready, 5, 'parameter-service')
         future = param_client.call_async(GetParameters.Request(names=list(expected)))
         wait_until(future.done, 5, 'parameter-value')
-        return {name: value.integer_value for name, value in zip(expected, future.result().values)}
+        return {name: value.string_value if isinstance(expected[name], str) else value.integer_value
+                for name, value in zip(expected, future.result().values)}
 
     directory = ROOT / 'logs/recording-ab' / datetime.now().strftime('%Y%m%d-%H%M%S-%f')
     try:
-        for mode, mib, ir_depth in trials:
+        for mode, mib, ir_depth, reliability in trials:
             deadline = time.monotonic() + 3
             while time.monotonic() < deadline:
                 rclpy.spin_once(node, timeout_sec=0.1)
                 if node.count_publishers(STATUS_TOPIC) or any(node.count_publishers(t) for t in CAMERA_TOPICS):
                     raise RuntimeError('既存の録画 manager または D455 が稼働中です。終了してから実行してください')
-            if (mode, mib, ir_depth) == trials[0]:
+            if (mode, mib, ir_depth, reliability) == trials[0]:
                 directory = ROOT / 'logs/recording-ab' / datetime.now().strftime('%Y%m%d-%H%M%S-%f')
                 directory.mkdir(parents=True)
                 print(f'実験ログ: {directory}', flush=True)
             result = run_trial(node, rclpy.spin_once, OperatorEvent, publisher, status, read_parameters,
-                               yaml.safe_load, directory, mode, mib, ir_depth, args.seconds, args.warmup)
+                               yaml.safe_load, directory, mode, mib, ir_depth, reliability,
+                               'reliable' in args.ir_reliability, args.seconds, args.warmup)
             with (directory / 'results.jsonl').open('a') as index:
                 print(json.dumps(result, ensure_ascii=False), file=index)
-            print(f'{mode}-{mib}-depth{ir_depth}: 保存確定', flush=True)
+            print(f'{mode}-{mib}-depth{ir_depth}-{reliability}: 保存確定', flush=True)
     finally:
         node.destroy_node()
         rclpy.shutdown()

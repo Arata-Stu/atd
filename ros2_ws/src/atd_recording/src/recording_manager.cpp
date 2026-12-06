@@ -119,6 +119,12 @@ public:
       throw std::invalid_argument("stereo_ir_queue_depth must be 10 or 50");
     }
     options_.stereo_ir_queue_depth = static_cast<std::size_t>(ir_depth);
+    const auto ir_reliability = declare_parameter<std::string>(
+      "stereo_ir_reliability", "best_effort", fixed);
+    if (ir_reliability != "best_effort" && ir_reliability != "reliable") {
+      throw std::invalid_argument("stereo_ir_reliability must be best_effort or reliable");
+    }
+    options_.stereo_ir_reliable = ir_reliability == "reliable";
     options_.trace_stereo_receives = declare_parameter<bool>("trace_stereo_receives", false, fixed);
     const auto free = declare_parameter<int64_t>("min_free_bytes", 1024LL * 1024 * 1024, fixed);
     options_.start_timeout_s = declare_parameter<double>("start_timeout_s", 10.0, fixed);

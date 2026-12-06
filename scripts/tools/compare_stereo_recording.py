@@ -103,22 +103,28 @@ def main():
         trial = json.loads(line)
         if trial['cache_mib'] == args.cache_mib and trial['success']:
             depth = trial.get('stereo_ir_queue_depth', 10)
-            trials.setdefault(depth, {})[trial['mode']] = trial
+            reliability = trial.get('stereo_ir_reliability', 'best_effort')
+            trials.setdefault((depth, reliability), {})[trial['mode']] = trial
     if not trials:
         parser.error(f'{args.cache_mib} MiB の保存済み bag が必要です')
-    for depth, modes in sorted(trials.items()):
+    for (depth, reliability), modes in sorted(trials.items()):
         if not {'limited', 'full'} <= modes.keys():
-            parser.error(f'{args.cache_mib} MiB・depth {depth} の limited と full の保存済み bag が必要です')
+            parser.error(f'{args.cache_mib} MiB・depth {depth}・{reliability} の limited と full の bag が必要です')
         for mode in ('limited', 'full'):
             trial = modes[mode]
             condition = f'{mode}-{args.cache_mib}'
             if 'stereo_ir_queue_depth' in trial:
                 condition += f'-depth{depth}'
+            if 'stereo_ir_reliability' in trial:
+                condition += f'-{reliability}'
             try:
                 summary = read_bag(Path(trial['bag_path']))
             except (OSError, ValueError, RuntimeError) as error:
                 parser.exit(1, f'{condition}: {error}\n')
-            print(json.dumps(dict(condition=condition, stereo_ir_queue_depth=depth, **summary)), flush=True)
+            print(json.dumps(dict(
+                condition=condition, stereo_ir_queue_depth=depth, stereo_ir_reliability=reliability,
+                stereo_ir_publisher_reliability=trial.get('stereo_ir_publisher_reliability'), **summary)),
+                flush=True)
 
 
 if __name__ == '__main__':

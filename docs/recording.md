@@ -232,4 +232,22 @@ atd python ros run -- python /workspaces/atd/scripts/tools/compare_stereo_record
 
 実行順は limited 深さ10、full 深さ10、limited 深さ50、full 深さ50。各試行のキャッシュ値と左右 IR の購読深さを recorder 起動後に照会し、結果に残す。比較では同じ記録構成で `publish_to_recorder / ros_published` を見る。受信から MCAP 保存までの差とメモリ使用量も併せて確認する。
 
-単独の bringup では `recording_stereo_ir_queue_depth:=10` または `50` を指定する。起動引数は録画 YAML の `stereo_ir_queue_depth` より優先し、双方を省略すると10。対象は `best_effort_topics` に含まれる左右の `image_rect_raw` 購読で、QoS は `keep_last`・`best_effort`・`volatile` を使う。
+単独の bringup では `recording_stereo_ir_queue_depth:=10` または `50` を指定する。起動引数は録画 YAML の `stereo_ir_queue_depth` より優先し、双方を省略すると10。対象は `best_effort_topics` に含まれる左右の `image_rect_raw` 購読で、既定の QoS は `keep_last`・`best_effort`・`volatile`。
+
+### 左右 IR の購読信頼性を比較
+
+配信完了カウンタ付きの D455 イメージを使う。Jetson の ATD コンテナ内で次を実行する。
+
+```bash
+atd build --packages-select atd_recording atd_web_bridge atd_bringup
+
+atd python ros run -- python /workspaces/atd/scripts/tools/recording_cache_experiment.py \
+  --cache-mib 64 --ir-queue-depth 10 --ir-reliability best_effort reliable --seconds 60
+
+atd python ros run -- python /workspaces/atd/scripts/tools/compare_stereo_recording.py \
+  "/workspaces/atd/logs/recording-ab/<実行ID>"
+```
+
+実行順は limited・best_effort、full・best_effort、limited・reliable、full・reliable。全条件で D455 の左右 IR publisher が `reliable` を提供していることを録画開始前に確認する。実験中に publisher の設定は変更せず、対象 recorder の購読信頼性を切り替える。片方でも `reliable` が確認できなければ、その試行の録画を開始せず終了する。
+
+単独起動では `recording_stereo_ir_reliability:=best_effort` または `reliable` を指定できる。起動引数は YAML の `stereo_ir_reliability` より優先し、双方を省略すると `best_effort`。対象は `best_effort_topics` のうち左右 IR 画像のみ。比較では右 IR の `publish_to_recorder / ros_published` と併せて、SDK 到達・ROS 配信の件数や記録区間を確認する。

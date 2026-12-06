@@ -141,9 +141,10 @@ class RecordingContractTest(unittest.TestCase):
         self.assertEqual(declarations['config']['default_value'], '')
         self.assertEqual(declarations['max_cache_bytes']['default_value'], '')
         self.assertEqual(declarations['stereo_ir_queue_depth']['default_value'], '')
+        self.assertEqual(declarations['stereo_ir_reliability']['default_value'], '')
         for profile in declarations['profile']['choices']:
             node = module.start({'profile': profile, 'config': '', 'max_cache_bytes': '',
-                                 'stereo_ir_queue_depth': ''})[0]
+                                 'stereo_ir_queue_depth': '', 'stereo_ir_reliability': ''})[0]
             self.assertEqual(node.kwargs['package'], 'atd_recording')
             self.assertEqual(node.kwargs['executable'], 'atd_recording_node')
             self.assertEqual(node.kwargs['parameters'], [str(PACKAGE / 'config' / f'{profile}.yaml')])
@@ -158,7 +159,7 @@ class RecordingContractTest(unittest.TestCase):
                 module.start({'profile': 'mapping', 'config': str(path)})
             path.write_text('/atd_recording_node:\n  ros__parameters:\n    profile_name: inputs\n')
             context = {'profile': 'mapping', 'config': str(path), 'max_cache_bytes': '',
-                       'stereo_ir_queue_depth': ''}
+                       'stereo_ir_queue_depth': '', 'stereo_ir_reliability': ''}
             self.assertEqual(module.start(context)[0].kwargs['parameters'], [str(path)])
             path.write_text('/atd_recording_node:\n  ros__parameters:\n    max_cache_bytes: 67108864\n')
             for value in (1, 268435456, 536870912, 1073741824):
@@ -176,6 +177,12 @@ class RecordingContractTest(unittest.TestCase):
                         str(path), {'max_cache_bytes': 67108864, 'stereo_ir_queue_depth': depth}])
             with self.assertRaisesRegex(ValueError, 'stereo_ir_queue_depth'):
                 module.start(dict(context, stereo_ir_queue_depth='20'))
+            for reliability in ('best_effort', 'reliable'):
+                with self.subTest(reliability=reliability):
+                    node = module.start(dict(context, stereo_ir_reliability=reliability))[0]
+                    self.assertEqual(node.kwargs['parameters'], [str(path), {'stereo_ir_reliability': reliability}])
+            with self.assertRaisesRegex(ValueError, 'stereo_ir_reliability'):
+                module.start(dict(context, stereo_ir_reliability='system_default'))
 
 
 if __name__ == '__main__':

@@ -86,8 +86,13 @@ public:
     for (const auto & topic : options.best_effort) {
       const bool stereo_ir = topic == kInfra1ImageTopic || topic == kInfra2ImageTopic;
       const auto depth = stereo_ir ? options.stereo_ir_queue_depth : 10;
-      record.topic_qos_profile_overrides.emplace(
-        topic, rclcpp::QoS(depth).best_effort().durability_volatile());
+      auto qos = rclcpp::QoS(depth).durability_volatile();
+      if (stereo_ir && options.stereo_ir_reliable) {
+        qos.reliable();
+      } else {
+        qos.best_effort();
+      }
+      record.topic_qos_profile_overrides.emplace(topic, qos);
     }
     for (const auto & topic : options.transient_local) {
       record.topic_qos_profile_overrides.insert_or_assign(topic,

@@ -1,4 +1,5 @@
 """Read RealSense SDK-ingress diagnostic summaries without subscribing to frames."""
+from .diagnostics import diagnostic_level
 
 STREAMS = ('infra1', 'infra2', 'color', 'accel', 'gyro', 'depth')
 COUNTERS = ('callback_frames', 'device_counter_frames', 'missing_counter_slots',
@@ -33,8 +34,11 @@ def ingress_sample(message, gid, previous):
         counters = {key: _counter(values, key) for key in COUNTERS}
         if not target or any(value is None for value in counters.values()):
             continue
+        level = diagnostic_level(status.level)
+        if level is None:
+            continue
         row = dict(stream=stream, hardware_id=status.hardware_id, expected_hz=target,
-                   level=int(status.level), received_hz=None, **counters)
+                   level=level, received_hz=None, **counters)
         for key in ('gpu_pointer_checks', 'gpu_mapped_frames'):
             row[key] = _counter(values, key)
         before = previous_rows.get(stream)

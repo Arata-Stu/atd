@@ -46,3 +46,14 @@ def test_startup_and_unrelated_diagnostics_are_ignored():
     other = NS(name='camera: temperature', values=[])
     message = NS(header=NS(stamp=NS(sec=10, nanosec=0)), status=[unrelated, other])
     assert ingress_sample(message, 'publisher', None) is None
+
+
+def test_binary_diagnostic_levels_decode_as_octets():
+    message = report(10, 90, 400)
+    message.status[1].level = b'\x01'
+    message.status[2].level = b'\x00'
+    sample = ingress_sample(message, 'publisher', None)
+    assert [(row['stream'], row['level']) for row in sample['streams']] == [('infra1', 0), ('gyro', 1)]
+
+    message.status[2].level = b''
+    assert [row['stream'] for row in ingress_sample(message, 'publisher', None)['streams']] == ['gyro']

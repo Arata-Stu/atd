@@ -5,6 +5,8 @@ import re
 from statistics import fmean
 from threading import Lock
 
+from .diagnostics import diagnostic_level
+
 
 WINDOW_S = 60.
 _RAM = re.compile(r'(\d+(?:\.\d+)?)\s*([kMGT])(?:i?B)?')
@@ -49,7 +51,7 @@ def load_values(message, *, include_memory_details=False):
     ram_used = ram_total = None
     cached = swap_used = None
     for status in message.status:
-        if status.level == 3:  # diagnostic_msgs/DiagnosticStatus.STALE
+        if diagnostic_level(status.level) in (None, 3):  # diagnostic_msgs/DiagnosticStatus.STALE
             continue
         values = {entry.key: entry.value for entry in status.values}
         name = status.name

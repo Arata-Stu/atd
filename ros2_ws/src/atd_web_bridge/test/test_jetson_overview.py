@@ -21,7 +21,9 @@ def test_jtop_reads_binary_ram_units_online_temperatures_and_total_power():
         diagnostic('gpu/ga10b', Used=' 0.00%'), diagnostic('gpu/other', Used='invalid%'),
         diagnostic('mem/ram', Use='768M', Total='7.4G'),
         diagnostic('temp/CPU', message=' 58.25C'), diagnostic('temp/GPU', message='87.25C more than 84.00C', level=1),
-        diagnostic('temp/ignored', message='120.0C', level=3), diagnostic('temp/offline', message='Offline'),
+        diagnostic('temp/stale-int', message='120.0C', level=3),
+        diagnostic('temp/stale-byte', message='121.0C', level=b'\x03'),
+        diagnostic('temp/offline', message='Offline'),
         diagnostic('power/VDD_IN', Power='825mW', Average='500mW'),
         diagnostic('power/VDD_CPU', Power='5.4W')))
     assert sample == dict(stamp_s=100., cpu_percent=30., gpu_percent=0., ram_used_gib=.75,

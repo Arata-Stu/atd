@@ -11,6 +11,7 @@ export interface LiveStatus {
   velocity?: { linear_mps: number; angular_rps: number; frame: string; stamp: unknown; age_s?: number; stale: boolean } | null;
   localization?: Localization | null; planning?: LivePlan | null; control?: LiveControl | null; speed_control?: LiveSpeed | null;
   auto_drive?: AutoObservation | null;
+  ftg?: {available: boolean; current: FtgSample | null} | null;
   realsense?: RealSenseStatus | null;
   jetson_overview?: JetsonOverviewSample | null;
   gazebo?: {
@@ -19,6 +20,14 @@ export interface LiveStatus {
     vehicle_hold?: {held: boolean; speed_mps: number; stamp_s: number; remaining_s: number} | null;
   };
   topics?: unknown[]; parameter_nodes?: string[]; availability?: unknown;
+}
+
+interface FtgSample {
+  frame: string; stamp_s: number; remaining_s: number;
+  state: 'waiting_input' | 'blocked' | 'tracking_gap';
+  input_speed_mps: number; target_speed_mps: number; steering_rad: number; clearance_m: number;
+  grid: {rows: number; columns: number; cell_m: number; x_min_m: number; y_min_m: number};
+  occupied: number[]; trajectory: [number, number][]; center_target: [number, number] | null;
 }
 
 export interface RealSenseStatus {

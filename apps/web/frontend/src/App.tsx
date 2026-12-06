@@ -16,13 +16,14 @@ import { JetsonConnectionDialog } from './JetsonConnectionDialog';
 import type { JetsonConnection } from './JetsonConnectionDialog';
 
 const InputWorkspace = lazy(() => import('./InputWorkspace').then(module => ({ default: module.InputWorkspace })));
+const BagAnalysisWorkspace = lazy(() => import('./BagAnalysisWorkspace'));
 const VehicleWorkspace = lazy(() => import('./VehicleWorkspace').then(module => ({ default: module.VehicleWorkspace })));
 const CalibrationWorkspace = lazy(() => import('./CalibrationWorkspace').then(module => ({ default: module.CalibrationWorkspace })));
 const ClosedLoopWorkspace = lazy(() => import('./ClosedLoopWorkspace'));
 const ReplayErrorsWorkspace = lazy(() => import('./ReplayErrorsWorkspace'));
 const JobHistory = lazy(() => import('./JobHistory'));
 
-type Page = 'map' | 'transfer' | 'live' | 'input' | 'vehicle' | 'calibration' | 'localization' | 'esc' | 'simulation' | 'replay' | 'closed-loop';
+type Page = 'map' | 'transfer' | 'bag-analysis' | 'live' | 'input' | 'vehicle' | 'calibration' | 'localization' | 'esc' | 'simulation' | 'replay' | 'closed-loop';
 const EVALUATIONS: { id: Page; title: string }[] = [
   { id: 'closed-loop', title: 'Gazebo 閉ループ' },
   { id: 'simulation', title: '2D シミュレーター' },
@@ -32,6 +33,7 @@ const EVALUATIONS: { id: Page; title: string }[] = [
 const PAGES: { id: Page; icon: string; title: string; subtitle: string }[] = [
   { id: 'map', icon: 'map', title: '地図とライン', subtitle: '地図作成・HDMap編集' },
   { id: 'transfer', icon: 'transfer', title: 'データ転送', subtitle: 'bag受信・地図送信' },
+  { id: 'bag-analysis', icon: 'folder', title: 'rosbag解析', subtitle: '走行記録・センサ診断' },
   { id: 'calibration', icon: 'chart', title: '車両校正', subtitle: '速度・加速度・操舵応答' },
   { id: 'closed-loop', icon: 'chart', title: '走行評価', subtitle: 'Gazebo・2D・自己位置' },
   { id: 'live', icon: 'live', title: 'ライブ', subtitle: '自動走行・自己位置' },
@@ -40,8 +42,9 @@ const PAGES: { id: Page; icon: string; title: string; subtitle: string }[] = [
   { id: 'esc', icon: 'controller', title: 'ESC 試験', subtitle: '試験手順・状態監視' },
 ];
 function pageFromHash(hash: string): Page | undefined {
-  const id = hash.slice(1).split('?')[0] || 'map';
-  return [...PAGES, ...EVALUATIONS].find(item => item.id === id)?.id;
+  const [id, query] = hash.slice(1).split('?');
+  if (id === 'input' && new URLSearchParams(query).get('view') === 'bag') return 'bag-analysis';
+  return [...PAGES, ...EVALUATIONS].find(item => item.id === (id || 'map'))?.id;
 }
 
 export function App() {
@@ -96,8 +99,8 @@ export function App() {
   useEffect(() => { if (!jobId && jobs.length) setJobId(jobs[0].id); }, [jobs, jobId]);
   useEffect(() => {
     function syncPage(event: HashChangeEvent) {
-      const [pageHash, query] = window.location.hash.split('?');
-      const next = pageFromHash(pageHash);
+      const hash = window.location.hash;
+      const next = pageFromHash(hash);
       if (!next) return;
       if (dirty.current && !window.confirm('未保存の編集を破棄して画面を切り替えますか？')) {
         window.history.replaceState(null, '', event.oldURL);
@@ -106,7 +109,7 @@ export function App() {
       dirty.current = false;
       setPage(next);
       setDrawer(false);
-      setCapture(next === 'live' && new URLSearchParams(query).get('view') === 'capture');
+      setCapture(next === 'live' && new URLSearchParams(hash.split('?')[1]).get('view') === 'capture');
     }
     window.addEventListener('hashchange', syncPage);
     return () => window.removeEventListener('hashchange', syncPage);
@@ -141,9 +144,10 @@ export function App() {
         <Suspense fallback={<p role="status">画面を読み込んでいます…</p>}>
           {page === 'map' && <MapWorkspace notify={notify} onDirty={onDirty} onJob={updateJobList} jobs={jobs} onTransfer={() => navigate('transfer')}/>}
           {page === 'transfer' && <TransferWorkspace key={jetsonKey} connection={jetson} onConnection={openConnection} notify={notify} onJob={updateJobList} onLog={openJobLog} jobs={jobs} onCalibration={bag => navigate('calibration', bag)}/>}
+          {page === 'bag-analysis' && <BagAnalysisWorkspace jobs={jobs} onLog={openJobLog}/>}
           {page === 'localization' && <LocalizationWorkspace jobs={jobs} onLog={openJobLog}/>}
           {page === 'live' && <LiveWorkspace key={jetsonKey} notify={notify} capture={capture} onCapture={showCapture}/>}
-          {page === 'input' && <InputWorkspace notify={notify} onDirty={onDirty} jobs={jobs} onLog={openJobLog}/>}
+          {page === 'input' && <InputWorkspace notify={notify} onDirty={onDirty}/>}
           {page === 'calibration' && <CalibrationWorkspace jobs={jobs} onLog={openJobLog} onTransfer={() => navigate('transfer')} onOpenMap={id => navigate('map', id)}/>}
           {page === 'esc' && <EscTrialWorkspace/>}
           {page === 'closed-loop' && <ClosedLoopWorkspace/>}

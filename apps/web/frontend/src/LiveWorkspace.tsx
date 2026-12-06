@@ -10,6 +10,7 @@ import { controlOverlay, liveControlIssue } from './control_view';
 import { PlanningMetrics } from './PlanningMetrics';
 import { AutoDrivePanel } from './AutoDrivePanel';
 import { JetsonOverview } from './JetsonOverview';
+import { FtgPreview } from './FtgPreview';
 import { RealSenseMonitor } from './RealSenseMonitor';
 import { GazeboDrivePanel } from './GazeboDrivePanel';
 import { GazeboVehicleControls } from './GazeboVehicleControls';
@@ -38,6 +39,7 @@ interface LiveProps {
   notify: (message: string, error?: boolean) => void; capture: boolean; onCapture: (capture: boolean) => void;
 }
 interface ParameterSnapshot { items: Parameter[]; identity: { instance_id: string } }
+type JetsonMonitor = 'auto' | 'map' | 'ftg' | 'vehicle';
 
 export function LiveWorkspace(props: LiveProps) {
   const [target, setTarget] = useState<TuningTarget>(() => localStorage.getItem('atd.live.target') === 'gazebo' ? 'gazebo' : 'jetson');
@@ -53,6 +55,7 @@ function LiveSession({notify, capture, onCapture, target, selectTarget}: LivePro
   const gazebo = target === 'gazebo';
   const source = gazebo ? 'Gazebo' : 'Jetson';
   const [view, setView] = useState<'monitor' | 'details'>('monitor');
+  const [jetsonMonitor, setJetsonMonitor] = useState<JetsonMonitor>('auto');
   const details = !capture && view === 'details';
   const compact = !gazebo && !capture && !details;
   const [status, setStatus] = useState<LiveStatus | null>(null), [error, setError] = useState(''), [enabled, setEnabled] = useState(true);
@@ -71,6 +74,7 @@ function LiveSession({notify, capture, onCapture, target, selectTarget}: LivePro
   const [controlExpired, setControlExpired] = useState(false), [speedExpired, setSpeedExpired] = useState(false);
   const [gtExpired, setGtExpired] = useState(true);
   const [cameraExpired, setCameraExpired] = useState(true);
+  const [ftgExpired, setFtgExpired] = useState(true);
   const [mapError, setMapError] = useState(''), [mapReload, setMapReload] = useState(0);
   const mapIdentity = status?.localization ?? (gazebo && status?.connected && status.identity?.environment === 'gazebo'
     ? status.gazebo?.ground_truth : null);
@@ -90,7 +94,7 @@ function LiveSession({notify, capture, onCapture, target, selectTarget}: LivePro
   }, [notify, details]);
   useEffect(() => {
     if (!enabled && !gazebo) return; let cancelled = false; let timer: ReturnType<typeof setTimeout>, expiry: ReturnType<typeof setTimeout>, planExpiry: ReturnType<typeof setTimeout> | undefined, controlExpiry: ReturnType<typeof setTimeout> | undefined, speedExpiry: ReturnType<typeof setTimeout> | undefined;
-    let gtExpiry: ReturnType<typeof setTimeout> | undefined, cameraExpiry: ReturnType<typeof setTimeout> | undefined;
+    let gtExpiry: ReturnType<typeof setTimeout> | undefined, cameraExpiry: ReturnType<typeof setTimeout> | undefined, ftgExpiry: ReturnType<typeof setTimeout> | undefined;
     async function poll() {
       let delay = 750;
       try {
@@ -111,6 +115,7 @@ function LiveSession({notify, capture, onCapture, target, selectTarget}: LivePro
         setRequestTiming({startedAt: start, receivedAtMs: Date.now(), roundTripMs: elapsed});
         setStatus(value); setError('');
         if (value.gazebo || value.auto_drive?.publishers === 1) delay = 100;
+        else if (value.ftg?.available) delay = 250;
         clearTimeout(expiry); clearTimeout(planExpiry); clearTimeout(controlExpiry); clearTimeout(speedExpiry);
         const expireAfter = (seconds: number | undefined, set: (expired: boolean) => void) => {
           const ms = (seconds ?? 0) * 1000 - elapsed;
@@ -128,6 +133,8 @@ function LiveSession({notify, capture, onCapture, target, selectTarget}: LivePro
         if (value.gazebo) gtExpiry = expireAfter(value.gazebo.ground_truth?.remaining_s, setGtExpired);
         clearTimeout(cameraExpiry);
         if (!gazebo) cameraExpiry = expireAfter(value.realsense?.remaining_s, setCameraExpired);
+        clearTimeout(ftgExpiry);
+        if (!gazebo) ftgExpiry = expireAfter(value.ftg?.current?.remaining_s, setFtgExpired);
         const loc = value.localization;
         const remaining = loc ? loc.remaining_s * 1000 - (performance.now() - start) : 2500;
         const timely = Number.isFinite(remaining) && remaining > 0;
@@ -157,7 +164,7 @@ function LiveSession({notify, capture, onCapture, target, selectTarget}: LivePro
       }
       if (!cancelled) timer = setTimeout(poll, delay);
     }
-    void poll(); return () => { cancelled = true; clearTimeout(timer); clearTimeout(expiry); clearTimeout(planExpiry); clearTimeout(controlExpiry); clearTimeout(speedExpiry); clearTimeout(gtExpiry); clearTimeout(cameraExpiry); };
+    void poll(); return () => { cancelled = true; clearTimeout(timer); clearTimeout(expiry); clearTimeout(planExpiry); clearTimeout(controlExpiry); clearTimeout(speedExpiry); clearTimeout(gtExpiry); clearTimeout(cameraExpiry); clearTimeout(ftgExpiry); };
   }, [enabled, target, gazebo]);
   useEffect(() => {
     let cancelled = false;
@@ -230,6 +237,8 @@ function LiveSession({notify, capture, onCapture, target, selectTarget}: LivePro
   const mapControl = route.plan && displayedLine && route.line === displayedLine &&
     (doc?.lines[displayedLine]?.points?.length ?? 0) >= 2 ? controlFrame : null;
   const autoActive = (status?.auto_drive?.publishers ?? 0) > 0;
+  const monitor = jetsonMonitor !== 'auto' ? jetsonMonitor :
+    autoActive || mapIdentity ? 'map' : status?.ftg?.available ? 'ftg' : 'vehicle';
   const groundTruth = gazebo ? gazeboGroundTruth(status, doc ? reference : null, !enabled || gtExpired) : undefined;
   const captureMap = <CaptureMap status={status} reference={doc ? reference : null} trail={trail} groundTruth={groundTruth}
     enabled={enabled} expired={expired} planExpired={planExpired} controlExpired={controlExpired}
@@ -263,6 +272,11 @@ function LiveSession({notify, capture, onCapture, target, selectTarget}: LivePro
         onChange={event => selectTarget(event.target.value as TuningTarget)}>
         <option value="jetson">Jetson（SSH）</option><option value="gazebo">Gazebo（Notebook）</option>
       </select></label>
+      {!gazebo && !details && !capture && <label>表示内容 <select aria-label="Jetsonのライブ表示内容" value={jetsonMonitor}
+        onChange={event => setJetsonMonitor(event.target.value as JetsonMonitor)}>
+        <option value="auto">自動選択</option><option value="map">地図走行</option><option value="ftg">FTG</option>
+        <option value="vehicle">車両状態</option>
+      </select></label>}
       <span className={'connection-indicator ' + (enabled && status?.connected ? 'online' : '')}><i/>
         {!enabled ? '表示を一時停止' : status?.connected ? '観測接続中' : '未接続'}</span>
       {gazebo && <GazeboVehicleControls key={operatorStatus?.instance ?? ''} status={operatorStatus}/>}
@@ -275,11 +289,14 @@ function LiveSession({notify, capture, onCapture, target, selectTarget}: LivePro
     {!gazebo && !details && <JetsonOverview data={status?.jetson_overview} auto={status?.auto_drive}
       connected={!!status?.connected} enabled={enabled} requestStart={requestTiming?.startedAt}/>}
     {!gazebo && details && <RealSenseMonitor data={status?.realsense} expired={cameraExpired} enabled={enabled}/>}
-    {!details && (gazebo ? <GazeboDrivePanel data={status?.gazebo} enabled={enabled} captureMap={captureMap}/> :
-    <AutoDrivePanel data={status?.auto_drive} connected={!!status?.connected} enabled={enabled}
+    {!details && gazebo && <GazeboDrivePanel data={status?.gazebo} enabled={enabled} captureMap={captureMap}/>}
+    {!details && !gazebo && monitor === 'ftg' && <FtgPreview data={status?.ftg} connected={!!status?.connected}
+      expired={ftgExpired} enabled={enabled}/>}
+    {!details && !gazebo && monitor === 'vehicle' && <section className="content-card live-vehicle-only">{velocityPlot}</section>}
+    {!details && !gazebo && monitor === 'map' && <AutoDrivePanel data={status?.auto_drive} connected={!!status?.connected} enabled={enabled}
       requestStartedAt={requestTiming?.startedAt ?? 0} capture={capture} receivedAtMs={requestTiming?.receivedAtMs}
       roundTripMs={requestTiming?.roundTripMs} compact={compact}
-      captureMap={captureMap} fallbackPlot={velocityPlot}/>)}
+      captureMap={captureMap} fallbackPlot={velocityPlot}/>}
     {details && <>
     <div className="telemetry-grid"><div className="metric-card"><span>車速</span><strong>{freshVelocity ? freshVelocity.linear_mps.toFixed(2) : '—'}<small>m/s</small></strong><span className="metric-caption">{freshVelocity ? `受信 ${freshVelocity.age_s?.toFixed(1) ?? '—'} 秒前` : '新しい速度データなし'}</span></div><div className="metric-card"><span>自己位置 X / Y</span><strong className="coordinate-value">{freshPose ? `${freshPose.x.toFixed(2)} / ${freshPose.y.toFixed(2)}` : '— / —'}<small>m</small></strong><span className="metric-caption">{freshPose?.frame || '座標系未受信'}</span></div><div className="metric-card"><span>姿勢角</span><strong>{freshPose ? (freshPose.yaw * 180 / Math.PI).toFixed(1) : '—'}<small>°</small></strong><span className="metric-caption">{freshPose ? `${freshPose.frame} 座標系のYaw` : '座標系未受信'}</span></div><div className="metric-card"><span>自己位置の追跡状態</span><strong aria-live="polite">{tracking}</strong><span className="metric-caption">{loc ? loc.map_id : '地図 ID 未受信'}</span></div></div>
     <div className="live-columns"><section className="content-card live-map"><div className="card-heading"><h3>{selectedLine ? LINE_NAMES[selectedLine] + ' の前方軌道' : '走行ラインと自己位置'}</h3><select aria-label="表示する地図" value={mapId} onChange={e => setMapId(e.target.value)}><option value="">{source} の地図を表示{loc?.map_id ? ' · ' + loc.map_id : ''}</option>{maps.map(map => <option value={map.id} key={map.id}>{map.title || map.id}</option>)}</select></div><div className="live-planning" aria-label="ライブ走行計画"><PlanningMetrics frame={planFrame}

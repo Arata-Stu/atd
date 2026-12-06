@@ -1,0 +1,32 @@
+.ftg-preview { flex: 1; display: flex; flex-direction: column; min-height: 0; }
+.ftg-preview > .card-heading { flex: 0 0 auto; }
+.ftg-preview > .card-heading span { font-size: 12px; }
+.ftg-body { flex: 1; display: grid; grid-template-columns: minmax(0, 1fr) minmax(160px, .38fr); gap: 12px; min-height: 0; padding: 6px 12px 10px; }
+.ftg-top-view { display: grid; place-items: center; min-height: 0; min-width: 0; }
+.ftg-top-view svg { display: block; width: 100%; height: 100%; max-height: 540px; min-height: 0; }
+.ftg-top-view svg text { fill: #53695e; font-size: 10px; }
+.ftg-top-view p { margin: 0; color: #53695e; font-size: 13px; }
+.ftg-field { fill: #edf3ef; stroke: #cbd9d0; }
+.ftg-gridline { stroke: #cbd9d0; stroke-width: .7; }
+.ftg-obstacles { fill: #ad6740; opacity: .82; }
+.ftg-route { fill: none; stroke: #0a7057; stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
+.ftg-center { fill: #fff; stroke: #6c58ae; stroke-width: 2; }
+.ftg-axle { fill: #294b3e; }
+.ftg-details { align-self: center; }
+.ftg-details dl { margin: 0 0 7px; }
+.ftg-details dl div { display: flex; justify-content: space-between; align-items: baseline; gap: 4px; padding: 3px 0; }
+.ftg-details dt, .ftg-legend { font-size: 12px; }
+.ftg-details dd { margin: 0; font-size: 15px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.ftg-details small { font-size: 11px; font-weight: 400; }
+.ftg-legend { display: grid; gap: 4px; }
+.ftg-legend span { display: flex; align-items: center; gap: 6px; }
+.ftg-legend i { width: 10px; height: 9px; display: inline-block; }
+.ftg-legend-obstacle { background: #ad6740; }
+.ftg-legend i.ftg-legend-route { height: 3px; background: #0a7057; }
+.ftg-legend-center { border: 2px solid #6c58ae; border-radius: 50%; }
+.live-vehicle-only { min-height: 0; flex: 1; display: flex; flex-direction: column; }
+@media (max-width: 670px) {
+  .ftg-body { grid-template-columns: minmax(0, 1fr); }
+  .ftg-top-view { min-height: 160px; }
+  .ftg-details { padding-inline: 8px; }
+}

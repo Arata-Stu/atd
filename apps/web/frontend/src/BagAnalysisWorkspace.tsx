@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useRef, useState } from 'react';
 import { api, bytes } from './api';
 import { StereoBagDiagnostics } from './StereoBagDiagnostics';
+import { JetsonBagDiagnostics } from './JetsonBagDiagnostics';
 import { DriveTimeline } from './DriveTimeline';
 import { DeleteAnalysisButton } from './DeleteAnalysisButton';
 import { ACTIVE, STATUS } from './job_status';
@@ -12,7 +13,7 @@ import './drive_monitor.css';
 type JobProps = {jobs: Job[]; onLog: (id: string) => void};
 const endpoint = 'manual-drive/replay';
 
-export function ManualDriveReplay({jobs, onLog}: JobProps) {
+export default function BagAnalysisWorkspace({jobs, onLog}: JobProps) {
   const [bags, setBags] = useState<Bag[] | null>(null), [bag, select] = useState('');
   const [error, setError] = useState(''), [reload, setReload] = useState(0);
   useEffect(() => {
@@ -25,21 +26,27 @@ export function ManualDriveReplay({jobs, onLog}: JobProps) {
     }).catch(e => { if (!abort.signal.aborted) setError(e.message); });
     return () => abort.abort();
   }, [reload]);
-  return <section className="content-card manual-drive-panel drive-replay" aria-label="記録した手動走行">
-    <div className="manual-drive-heading"><h3>手動走行の記録</h3></div>
-    <div className="drive-bag-choice"><label htmlFor="drive-bag">Notebook の rosbag</label>
-      <select id="drive-bag" value={bag} onChange={e => select(e.target.value)}>
-        <option value="">{bags ? (bags.length ? '走行を選択' : '受信済みの bag がありません') : error ? '一覧を取得できません' : '一覧を読み込み中…'}</option>
-        {bags?.map(item => <option key={item.id} value={item.id}>{item.id} · {bytes(item.bytes)}</option>)}
-      </select><button className="button small" onClick={() => setReload(n => n+1)}>一覧を更新</button>
-    </div>
-    {error && <p className="drive-note" role="alert">{error}</p>}
-    {bags?.length === 0 && <p className="drive-note">「データ転送」で Jetson から走行 bag を受信してください。</p>}
-    {bag && <Fragment key={bag}>
-      <StereoBagDiagnostics bag={bag} jobs={jobs} onLog={onLog}/>
-      <ReplayBag bag={bag} jobs={jobs} onLog={onLog}/>
-    </Fragment>}
-  </section>;
+  return <div className="content-page">
+    <div className="page-intro"><div><h2>rosbag解析</h2></div></div>
+    <section className="content-card manual-drive-panel drive-replay" aria-label="保存済み rosbag">
+      <div className="drive-bag-choice"><label htmlFor="drive-bag">Notebook の rosbag</label>
+        <select id="drive-bag" value={bag} onChange={e => select(e.target.value)}>
+          <option value="">{bags ? (bags.length ? '走行を選択' : '受信済みの bag がありません') : error ? '一覧を取得できません' : '一覧を読み込み中…'}</option>
+          {bags?.map(item => <option key={item.id} value={item.id}>{item.id} · {bytes(item.bytes)}</option>)}
+        </select><button className="button small" onClick={() => setReload(n => n+1)}>一覧を更新</button>
+      </div>
+      {error && <p className="drive-note" role="alert">{error}</p>}
+      {bags?.length === 0 && <p className="drive-note">「データ転送」で Jetson から走行 bag を受信してください。</p>}
+      {bag && <Fragment key={bag}>
+        <JetsonBagDiagnostics bag={bag} jobs={jobs} onLog={onLog}/>
+        <StereoBagDiagnostics bag={bag} jobs={jobs} onLog={onLog}/>
+        <section className="drive-replay-timeline" aria-label="手動走行の時系列">
+          <h4>手動走行の時系列</h4>
+          <ReplayBag bag={bag} jobs={jobs} onLog={onLog}/>
+        </section>
+      </Fragment>}
+    </section>
+  </div>;
 }
 
 function ReplayBag({bag, jobs, onLog}: {bag: string} & JobProps) {

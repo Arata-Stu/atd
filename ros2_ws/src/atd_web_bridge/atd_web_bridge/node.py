@@ -32,7 +32,8 @@ from .control import live_control, observation as control_observation
 from .speed_control import SpeedWindow
 from .rpm_calibration import RpmCalibration
 from .realsense import ingress_sample
-from .jetson_overview import current_load, load_sample, recent_joy, recent_recording
+from .jetson_overview import JetsonLoadWindow, recent_joy, recent_recording
+from .ftg_preview import live_preview, observation as ftg_observation
 from .drive_monitor import CDC0_TIMEOUT_S, CDC1_DEFAULT_TIMEOUT_S, drive_monitor, joy_sample, publisher_gid, receive_feedback
 from .gazebo import GazeboDriveWindow, ground_truth_sample, live_gazebo_sample, vehicle_hold_sample
 from .core import Cache, ProfileStore, TeleopProfileStore, PropoProfileStore, VehicleProfileStore, prepare_parameter_value
@@ -102,6 +103,7 @@ class BridgeNode(ObservationNode):
             'control_topic': '/control/status',
             'speed_control_topic': '/control/speed_status',
             'auto_drive_topic': '/vehicle/auto_drive/status',
+            'ftg_preview_topic': '/depth_ftg/preview',
             'odometry_topic': '/localization/odometry', 'pose_topic': '/localization/pose',
             'velocity_topic': '/vehicle/velocity', 'joy_topic': '/joy',
             'joy_raw_topic': '/joy/raw', 'joy_status_topic': '/joy/status',
@@ -156,6 +158,7 @@ class BridgeNode(ObservationNode):
             return
         self.speed_window = SpeedWindow(self.cache)
         self.auto_drive = AutoDriveWindow()
+        self.jetson_load = JetsonLoadWindow(self.cache.fresh_s)
         self.esc_trials = TrialStore()
         self.profiles = ProfileStore(self.settings['profile_path'])
         self.teleop_profiles = TeleopProfileStore(self.settings['teleop_profile_path'])
@@ -175,6 +178,7 @@ class BridgeNode(ObservationNode):
         from diagnostic_msgs.msg import DiagnosticArray
         latest = QoSProfile(depth=1, reliability=ReliabilityPolicy.BEST_EFFORT)
         self.subscribe(DiagnosticArray, 'realsense_diagnostics_topic', self.receive_realsense, latest)
+        self.subscribe(String, 'ftg_preview_topic', self.receive_ftg_preview, latest)
         if self.identity['environment'] == 'jetson':
             self.subscribe(DiagnosticArray, 'jetson_diagnostics_topic', self.receive_jetson_load, latest)
         self.subscribe(DriveCommand, 'teleop_command_topic',
@@ -445,18 +449,24 @@ class BridgeNode(ObservationNode):
                     remaining_s=max(0., self.cache.fresh_s - sample['age_s']) if current else 0.)
 
     def receive_jetson_load(self, message, info):
-        gid = publisher_gid(info)
-        if gid:
-            sample = load_sample(message, gid)
-            if sample is None:
-                self.cache.invalidate('jetson_load')
-            else:
-                self.cache.put('jetson_load', sample)
+        self.jetson_load.receive(message, publisher_gid(info), time.monotonic())
+
+    def receive_ftg_preview(self, message, info):
+        sample = ftg_observation(message.data, publisher_gid(info))
+        if sample is not None:
+            self.cache.put('ftg_preview', sample)
+
+    def ftg_status(self, now):
+        count, gid = self.observation_source('ftg_preview_topic', '/depth_ftg')
+        if count == 0:
+            return None
+        current = live_preview(self.cache.get('ftg_preview'), gid, now) if gid else None
+        return dict(available=bool(gid), current=current)
 
     def jetson_overview(self, now, auto):
         freshness = self.cache.fresh_s
-        load = current_load(self.cache.get('jetson_load'), self.observation_gid('jetson_diagnostics_topic', '/jtop'),
-                            now, freshness)
+        load = self.jetson_load.snapshot(self.observation_gid('jetson_diagnostics_topic', '/jtop'),
+                                         now, time.monotonic())
         joy = recent_joy(self.cache.get('status'),
                          self.observation_gid('joy_status_topic', self.settings['joy_node']), freshness)
         # An autonomous drive sample already identifies the HOST source. Use the
@@ -554,7 +564,7 @@ class BridgeNode(ObservationNode):
                 count, gid = self.observation_source('auto_drive_topic', '/atd_auto_drive')
                 auto = self.auto_drive.current(gid, time.time_ns(), time.monotonic_ns(), count)
                 return {**live, 'planning': plan,
-                        'realsense': self.realsense_status(), 'auto_drive': auto,
+                        'realsense': self.realsense_status(), 'auto_drive': auto, 'ftg': self.ftg_status(now),
                         'jetson_overview': self.jetson_overview(now, auto),
                         'control': live_control(self.cache, self.count_publishers(self.settings['control_topic']), plan, now),
                         'speed_control': self.speed_window.current(self.count_publishers(self.settings['speed_control_topic']), plan, now),

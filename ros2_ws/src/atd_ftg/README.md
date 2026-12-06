@@ -26,6 +26,7 @@ D455 の Depth を有効にし、カメラの optical frame から後輪軸中�
 | `~/odometry` | `nav_msgs/msg/Odometry`。`child_frame_id` は車体フレーム。前進速度とヨーレートを使用 |
 | `~/target_twist` | `geometry_msgs/msg/TwistStamped`。車体座標の目標前進速度と目標ヨーレート。既定名は `/depth_ftg/target_twist` |
 | `~/status` | `std_msgs/msg/String`。FTG の状態・入力時刻・通過距離などの診断 JSON |
+| `~/preview` | `std_msgs/msg/String`。購読があるとき最大 5 Hz で、選択円弧、中央の目標点、入力車速、障害物を 10 cm 区画にまとめた平面観測をJSONで配信。標準の車体座標は後輪軸中央を基準とする。 |
 
 制御目標は平坦路面を前提とする。Depth またはオドメトリが未受信・150 ms超、TFが使えない場合や候補がない場合はゼロ速度を配信する。D455 の欠測値は未知として扱う。
 

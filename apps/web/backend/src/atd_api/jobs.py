@@ -21,7 +21,7 @@ FINISHED = {'succeeded', 'completed', 'failed', 'cancelled', 'canceled', 'interr
 LOG_PAGE_BYTES = 256 * 1024
 ACTIONS = {'generate', 'map_build', 'map_duplicate', 'vgl', 'capture', 'pull', 'push', 'calibration', 'localization_validation',
            'planning_replay', 'speed_replay', 'manual_drive_replay', 'manual_drive_vo', 'simulation_benchmark',
-           'stereo_bag_diagnostics'}
+           'stereo_bag_diagnostics', 'jetson_bag_diagnostics'}
 
 
 ROS_SETUP = ('set -e; source /opt/ros/lyrical/setup.bash; '

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { api, availabilityText } from './api';
 import { NumberInput } from './NumberInput';
 import { Field, Icon, Tag } from './workspace_ui';
@@ -6,8 +6,6 @@ import { BUTTON_LABELS, TeleopSettingsPanel } from './TeleopSettingsPanel';
 import { PropoSettingsPanel } from './PropoSettingsPanel';
 import { RecordingStatusPanel } from './RecordingStatusPanel';
 import { ManualDrivePanel } from './ManualDrivePanel';
-import { ManualDriveReplay } from './ManualDriveReplay';
-import type { Job } from './types';
 import type { ManualDriveObservation } from './drive_monitor';
 import { previewJoyAxis } from './joy_axis';
 import type { AxisBinding } from './joy_axis';
@@ -34,23 +32,10 @@ function hasIncompleteNumbers(profile: Profile): boolean {
 }
 
 type InputProps = {notify: (message: string, error?: boolean) => void; onDirty: (value: boolean) => void};
-export function InputWorkspace({notify, onDirty, jobs, onLog}: InputProps & {jobs: Job[]; onLog: (id: string) => void}) {
-  const [view, setView] = useState(() => new URLSearchParams(window.location.hash.split('?')[1]).get('view') === 'bag' ? 'bag' : 'live');
-  const dirty = useRef(false);
-  const changes = useCallback((value: boolean) => { dirty.current = value; onDirty(value); }, [onDirty]);
-  function select(next: 'live' | 'bag') {
-    if (view === next || (dirty.current && !window.confirm('未保存の入力設定を破棄して切り替えますか？'))) return;
-    changes(false);
-    window.history.replaceState(null, '', next === 'bag' ? '#input?view=bag' : '#input');
-    setView(next);
-  }
+export function InputWorkspace({notify, onDirty}: InputProps) {
   return <div className="content-page input-page">
     <div className="page-intro"><div><h2>コントローラ</h2></div></div>
-    <div className="tabs" role="group" aria-label="入力の表示">
-      <button className={view === 'live' ? 'active' : ''} aria-pressed={view === 'live'} onClick={() => select('live')}>ライブ・配置設定</button>
-      <button className={view === 'bag' ? 'active' : ''} aria-pressed={view === 'bag'} onClick={() => select('bag')}>記録した走行</button>
-    </div>
-    {view === 'live' ? <LiveInput notify={notify} onDirty={changes}/> : <ManualDriveReplay jobs={jobs} onLog={onLog}/>}
+    <LiveInput notify={notify} onDirty={onDirty}/>
   </div>;
 }
 

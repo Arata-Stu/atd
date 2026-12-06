@@ -37,6 +37,8 @@ Hobbywing RPM と D455 ジャイロの独立 EKF は、Web UI「車両設定」�
 
 実測したカメラ取付TFと車速を使う。既定の車速入力は保存済みRPM校正から起動したRPM／IMUオドメトリで、初回パルス検出後に出力を始める。別のオドメトリは `ftg_odometry_topic` で指定できる。実測の車体寸法・操舵範囲・減速特性は `ftg_config:=コンテナ内の絶対パス` で `depth_ftg` のROSパラメータYAMLを渡す。出力は `/depth_ftg/target_twist` と `/depth_ftg/status`。車両の操舵・スロットルはプロポで操作し、FTGの目標は車両に送らない。[FTGの入出力とパラメータ](../ros2_ws/src/atd_ftg/README.md#ros-2-ノード)
 
+Notebook の ATD Studio「ライブ → 走行モニター」で、Jetson の表示内容を「FTG」にすると、選択経路と障害物を車体基準の平面で確認できる。地図走行を観測していない場合は「自動選択」でも FTG を表示する。Jetson 内で障害物を 10 cm 区画に投影し、最大 5 Hz の `/depth_ftg/preview` から SSH bridge 経由で取得する。Depth 画像は Jetson 内で処理する。
+
 ## DualSense で手動走行する
 
 操作権スイッチの既定は新しい firmware で CH5、従来版で CH3。Pico への書き込みで設定を反映し、コントローラ画面のプロポ欄で確認する。操舵トリムを Pico にまとめる場合も同じビルド設定を使う。[操作権と手動操舵の設定](../ros2_ws/src/atd_vehicle_interface/firmware/pico_rev6/README.md#操作権と手動操舵の設定)
@@ -48,7 +50,7 @@ Hobbywing RPM と D455 ジャイロの独立 EKF は、Web UI「車両設定」�
 
 D455 も使う日は `./scripts/bringup.sh manual`、保存地図・速度比較を併用する日は `./scripts/bringup.sh localization joy_drive:=true`。D455 を使ってプロポ走行だけを観察する場合は `./scripts/bringup.sh manual joy_drive:=false`。制御用は CDC0（if00）、テレメトリ用は CDC1（if02）。複数の Pico を接続している場合は `pico_serial` で1台に絞る。ESC 手順試験へ移るときは走行の bringup を先に終了する。[基板の操作条件](../ros2_ws/src/atd_vehicle_interface/README.md#dualsense-手動走行)
 
-Notebook の Docker 内で `atd-web` を起動し、[コントローラ](http://127.0.0.1:8766/#input) を開く。操作権スイッチ を切り替えると、スイッチの位置と現在の運転元を確認できる。Jetson 側に切り替えて Joy が中立になるのを待っている間は、運転元が待機になる。DualSense の操舵・スロットルは −1〜+1、Pico が報告したサーボ・ESC のパルス幅は µs で表示する。プロポ側で Joy を動かしても、運転元はプロポのままになる。走行後は同じ画面の「記録した走行」でこれらの信号を振り返れる。[記録と時系列表示の手順](recording.md#手動走行を-notebook-で振り返る)
+Notebook の Docker 内で `atd-web` を起動し、[コントローラ](http://127.0.0.1:8766/#input) を開く。操作権スイッチ を切り替えると、スイッチの位置と現在の運転元を確認できる。Jetson 側に切り替えて Joy が中立になるのを待っている間は、運転元が待機になる。DualSense の操舵・スロットルは −1〜+1、Pico が報告したサーボ・ESC のパルス幅は µs で表示する。プロポ側で Joy を動かしても、運転元はプロポのままになる。走行後は「rosbag解析」でこれらの信号を振り返れる。[記録と時系列表示の手順](recording.md#手動走行を-notebook-で振り返る)
 
 ### 受信機なしで DualSense を使う
 

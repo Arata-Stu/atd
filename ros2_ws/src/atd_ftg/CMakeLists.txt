@@ -3,7 +3,7 @@ project(atd_ftg)
 find_package(ament_cmake_auto REQUIRED)
 ament_auto_find_build_dependencies()
 
-ament_auto_add_library(atd_ftg_component SHARED src/planner.cpp src/depth_ftg_node.cpp)
+ament_auto_add_library(atd_ftg_component SHARED src/planner.cpp src/preview.cpp src/depth_ftg_node.cpp)
 target_compile_features(atd_ftg_component PUBLIC cxx_std_20)
 rclcpp_components_register_node(atd_ftg_component
   PLUGIN "atd_ftg::DepthFTGNode"

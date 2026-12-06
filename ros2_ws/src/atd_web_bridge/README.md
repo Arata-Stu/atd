@@ -44,7 +44,7 @@ node は `/atd_web_bridge`、入口は `web_bridge`。CMake / ament_cmake_auto /
 
 HTTP は `127.0.0.1:8790` のみ。`GET /live/status`、`POST /live/parameters`（nodeだけで一覧取得、values追加でatomic変更）、`GET /input/status`、`GET/PUT /input/profile`、`POST /input/reload`、`POST /input/configure`。各要求は SSH adapter の nonce を header `X-ATD-Request` に持ち、応答に同じ nonce と schema/instance_id/hostname/node を返す。HTTP応答形式は `{identity,request_id,data}`、失敗は error。再試行による操作の二重送信はしない。
 
-Jetson の `/live/status` は、`jetson_overview` に Bluetooth コントローラと録画の状態、手動走行時の操作元、jtop の CPU／GPU 使用率を含める。jtop は `/system/jetson/diagnostics` の `/jtop` 配信を使う。取得できた値には残り有効時間を付け、停止・期限切れ・配信元不明は欠測として返す。
+Jetson の `/live/status` は、`jetson_overview` に Bluetooth コントローラと録画の状態、手動走行時の操作元、jtop の CPU／GPU 使用率・RAM 使用量・最高温度・瞬時総電力を含める。jtop は `/system/jetson/diagnostics` の `/jtop` 配信を使う。取得できた現在値には残り有効時間を付け、停止・期限切れ・配信元不明は欠測として返す。履歴は jtop の元の時刻で直近 60 秒分を bridge のメモリに保持する。
 
 役割設定は `GET /teleop/status`、`GET/PUT /teleop/profile`、`POST /teleop/reload`、`POST /teleop/configure`。Notebook の API では同じパスの先頭に `/api` を付ける。`status` は node の状態に `age_s` / `stale` を追加し、未受信なら null を返す。`profile` は物理配置と独立した `version: 1` YAML で、操舵・スロットルの入力軸／差し引く軸／倍率と、enable 要求・記録開始／終了のボタンを保存する。未割り当ては空文字、初期値は全て未割り当て。入力候補は `axes` / `buttons` 配列として応答する。全ての teleop 変更要求は、直前に取得した応答の `identity.instance_id` を `instance_id` として body に含める。省略・不一致なら変更せず拒否し、接続先や bridge が変わった場合は状態と設定を再取得する。
 

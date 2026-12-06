@@ -42,9 +42,11 @@ Notebook ホストから準備する場合は、コンテナを起動してか�
 
 初回は上記の ROS build で Notebook の workspace に `atd_control`（`atd_planning`・`atd_localization`・`atd_mapping` を含む）、`atd_vehicle_calibration`、手動走行 bag の読取に使う `atd_web_bridge` を準備する。`atd-web check` は ROS と workspace の setup を読み込んで package の導入状態を確認する。環境や package が未準備なら `FAIL` と表示する。
 
-## 保存済み bag のステレオ欠落診断
+## 保存済み bag の診断
 
-「コントローラ → 記録した走行」で Notebook に保存した bag を選び、「ステレオ欠落診断」で録画時の IR fps を指定する。左右の D455 IR 画像の `header.stamp` から推定欠落数、ギャップの位置、時刻の重複・逆行、左右ペアの不一致を表示する。推定は画像の時刻差に基づく。更新後は Notebook のコンテナで `atd-build --packages-up-to atd_web_bridge` と `atd-web prepare` を実行する。
+「rosbag解析」で bag を選び、「Jetson 負荷解析」の「bag 全体を解析」を押すと、記録済みの `/system/jetson/diagnostics` から RAM 使用率・RAM キャッシュ・Swap 使用量・CPU/GPU 使用率を表示する。時間軸は bag に記録された時刻を使い、bag 先頭を 0 とする。長時間の bag でも時間枠ごとの最大・最小を残し、診断が 2.5 秒を超えて途切れた箇所や指標の欠測を線でつながない。スライダーまたはグラフのクリックで共通時刻を選べる。実行には Notebook のコンテナで `atd-build --packages-up-to atd_web_bridge` と `atd-web prepare` が必要。
+
+「rosbag解析」で Notebook に保存した bag を選び、「ステレオ欠落診断」で録画時の IR fps を指定する。左右の D455 IR 画像の `header.stamp` から推定欠落数、ギャップの位置、時刻の重複・逆行、左右ペアの不一致を表示する。推定は画像の時刻差に基づく。更新後は Notebook のコンテナで `atd-build --packages-up-to atd_web_bridge` と `atd-web prepare` を実行する。
 
 ## 履歴・地図・解析結果の整理
 
@@ -169,13 +171,13 @@ Jetson で `./scripts/bringup.sh joy-drive` を起動し、Notebook の [コン�
 
 操作権スイッチを Jetson 側にした直後は、Joy の中立確認が済むまで待機する。運転元「DualSense」は、Pico が HOST 経路を報告し、Jetson の手動走行 node もその経路で運転中のときに表示する。PWM の数値は Pico の制御ポートが返した出力パルス幅 [µs]。個々の Joy 入力への応答を特定したり、物理端子の波形を計測したりするものではない。制御ポートの報告が途切れた区間は欠測になる。[Jetson の起動と操作](../../docs/bringup.md#dualsense-で手動走行する)
 
-走行後は「コントローラ → 記録した走行」で転送済みの bag を選び、「時系列を読み出す」を押す。操作権スイッチ・操作元・DualSense とプロポのスロットル・ESC の PWM に、VSLAM の前後速度と IMU の前後加速度を同じ時刻で照合できる。「次の切替」で後退に移った時刻へジャンプできる。VSLAM 速度には走行中の記録、同じ bag の解析結果、Notebook GPU で新たに生成した連続 VO 軌跡を使える。[減速・停止付近・後退の確認手順](../../docs/recording.md#減速停止付近後退を確認する)
+走行後は「rosbag解析」で転送済みの bag を選び、「時系列を読み出す」を押す。操作権スイッチ・操作元・DualSense とプロポのスロットル・ESC の PWM に、VSLAM の前後速度と IMU の前後加速度を同じ時刻で照合できる。「次の切替」で後退に移った時刻へジャンプできる。VSLAM 速度には走行中の記録、同じ bag の解析結果、Notebook GPU で新たに生成した連続 VO 軌跡を使える。[減速・停止付近・後退の確認手順](../../docs/recording.md#減速停止付近後退を確認する)
 
 ### 自動走行の指令と基板出力を比較する
 
 Jetson で `./scripts/bringup.sh autonomous`、Notebook の Docker 内で `atd-web` を起動する。右上の「Jetson 接続設定」で SSH 接続先を設定し、[ライブ画面](http://127.0.0.1:8766/#live)を開く。「走行モード」の「自動」は、Pico が HOST 経路を報告し、自動走行ノードの状態と新しい USB 送信指令が一致したときに表示する。発進待ち・制動・停止要求・情報不足は区別して表示する。
 
-「走行モニター」の上段には、走行モード、Bluetooth コントローラ、rosbag 記録、Jetson の CPU／GPU 使用率が並ぶ。地図と走行グラフの表示領域はウィンドウに合わせて調整する。CPU は jtop が報告する稼働コアの平均、複数 GPU の場合は最大使用率を表示する。D455 のストリーム別診断は「詳細・設定」で確認できる。
+「走行モニター」の上段には、走行モード、Bluetooth コントローラ、rosbag 記録と Jetson 負荷が並ぶ。負荷は CPU・GPU 使用率、RAM 使用量、センサーの最高温度、Jetson の瞬時総電力について、現在値・直近 60 秒の折れ線・区間最大を表示する。CPU は稼働コアの平均、複数 GPU の場合は最大使用率を表示する。Jetson bridge は jtop の診断ごとに履歴を保持するため、画面の取得間に発生した観測済みのスパイクも残る。地図と走行グラフの表示領域はウィンドウに合わせて調整する。D455 のストリーム別診断は「詳細・設定」で確認できる。
 
 「ライブ」の観測先を選び「走行設定」を開く。速度付きで保存済みの Centerline・Raceline・Customline から参照ラインを選び、速度上限 [m/s]、先読みの最小・最大距離 [m] と時間 [s]、速度 PID の Kp・Ki・Kd を調整できる。「変更を適用」で編集項目を一括送信し、接続先から値を読み戻す。「計画中のライン」には planner で観測したラインが表示される。再起動後は起動設定から始まる。
 

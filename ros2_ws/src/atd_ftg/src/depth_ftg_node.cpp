@@ -1,4 +1,5 @@
 #include "atd_ftg/planner.hpp"
+#include "atd_ftg/preview.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -106,6 +107,7 @@ public:
       "~/odometry", sensor, [this](Odometry::ConstSharedPtr message) {odometry_ = std::move(message);});
     target_ = create_publisher<Twist>("~/target_twist", 1);
     status_ = create_publisher<Status>("~/status", 1);
+    preview_ = create_publisher<Status>("~/preview", sensor);
     timer_ = rclcpp::create_timer(
       get_clock(), std::chrono::duration<double>(1. / frequency),
       [this]() {update();}, nullptr, get_node_base_interface().get(),
@@ -113,7 +115,25 @@ public:
   }
 
 private:
-  void publish(const Stamp & stamp, const Plan & plan = {}, const std::vector<XYZ> & obstacles = {})
+  void publish_preview(
+    const Stamp & stamp, const Plan & plan, const std::vector<XYZ> & obstacles, double speed)
+  {
+    using namespace std::chrono_literals;
+    const auto now = std::chrono::steady_clock::now();
+    if (now - last_preview_ < 200ms ||
+      preview_->get_subscription_count() + preview_->get_intra_process_subscription_count() == 0)
+    {
+      return;
+    }
+    last_preview_ = now;
+    Status message;
+    message.data = preview_json(base_, stamp_ns(stamp), *planner_, plan, obstacles, speed);
+    preview_->publish(message);
+  }
+
+  void publish(
+    const Stamp & stamp, const Plan & plan = {}, const std::vector<XYZ> & obstacles = {},
+    double speed = 0.)
   {
     Twist message;
     message.header.frame_id = base_;
@@ -121,6 +141,7 @@ private:
     message.twist.linear.x = plan.speed;
     message.twist.angular.z = plan.speed * std::tan(plan.steering) / planner_->settings().wheelbase;
     target_->publish(message);
+    publish_preview(stamp, plan, obstacles, speed);
     if (status_->get_subscription_count() + status_->get_intra_process_subscription_count() == 0) {
       return;
     }
@@ -235,7 +256,7 @@ private:
         corridor_width_.observe(time.nanoseconds(), *plan.corridor_width);
       }
       last_planned_ = depth_;
-      publish(depth_->header.stamp, plan, obstacles);
+      publish(depth_->header.stamp, plan, obstacles, std::max(speed, 0.));
     } catch (const tf2::TransformException & error) {
       RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 5000, "%s", error.what());
       publish(now);
@@ -263,6 +284,8 @@ private:
   rclcpp::Subscription<Odometry>::SharedPtr odometry_sub_;
   rclcpp::Publisher<Twist>::SharedPtr target_;
   rclcpp::Publisher<Status>::SharedPtr status_;
+  rclcpp::Publisher<Status>::SharedPtr preview_;
+  std::chrono::steady_clock::time_point last_preview_{};
   rclcpp::TimerBase::SharedPtr timer_;
 };
 }  // namespace atd_ftg

@@ -104,10 +104,11 @@ class TeleopRouteTests(unittest.TestCase):
     def test_live_auto_history_requires_one_matching_driver_and_fresh_payload(self):
         node = self.node
         node.auto_drive = self.bridge.AutoDriveWindow()
+        node.jetson_load = self.bridge.JetsonLoadWindow(node.cache.fresh_s)
         node.speed_window = self.bridge.SpeedWindow(node.cache)
         node.settings = {key + '_topic': '/' + key for key in
                          ('localization', 'planning', 'control', 'speed_control', 'auto_drive', 'odometry', 'pose', 'velocity',
-                          'jetson_diagnostics', 'joy_status', 'joy_drive_status', 'pico_status')}
+                          'jetson_diagnostics', 'joy_status', 'joy_drive_status', 'pico_status', 'ftg_preview')}
         node.settings['joy_node'] = '/atd_joy_node'
         node.count_publishers = lambda _: 0
         node.get_clock = Mock()

@@ -44,6 +44,9 @@ def execute(store, task, action, payload):
     if action == 'stereo_bag_diagnostics':
         from .stereo_bag_diagnostics import execute as diagnose_stereo
         return diagnose_stereo(store, task, payload)
+    if action == 'jetson_bag_diagnostics':
+        from .jetson_bag_diagnostics import execute as diagnose_jetson
+        return diagnose_jetson(store, task, payload)
     if action == 'manual_drive_vo':
         from .manual_drive_replay import execute_vo
         return execute_vo(store, task, payload)

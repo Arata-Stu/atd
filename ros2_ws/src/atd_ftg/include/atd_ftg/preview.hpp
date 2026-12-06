@@ -1,0 +1,12 @@
+#ifndef ATD_FTG__PREVIEW_HPP_
+#define ATD_FTG__PREVIEW_HPP_
+
+#include "atd_ftg/planner.hpp"
+
+namespace atd_ftg
+{
+std::string preview_json(
+  const std::string & frame, int64_t stamp_ns, const GapPlanner & planner, const Plan & plan,
+  const std::vector<XYZ> & obstacles, double speed);
+}
+#endif  // ATD_FTG__PREVIEW_HPP_

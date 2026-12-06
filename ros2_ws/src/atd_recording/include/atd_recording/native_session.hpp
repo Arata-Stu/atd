@@ -17,6 +17,7 @@ struct Options
   std::map<std::string, std::string> required;
   uint64_t cache_bytes{}, min_free_bytes{};
   double start_timeout_s{}, storage_check_period_s{};
+  bool trace_stereo_receives{};
 };
 struct ClosedBag
 {

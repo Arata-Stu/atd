@@ -665,10 +665,10 @@ class DevScriptTests(unittest.TestCase):
                 activation, = self.activations()
                 suffix = "" if mode == "off" else f"-{mode}"
                 self.assertEqual(Path(activation["generated_directory"]).name, activation["runtime"] + suffix)
-                if mode == "off":
-                    self.assertNotIn("generated_realsense_dockerfile", activation)
-                else:
-                    self.assertIn(f"ARG REALSENSE_CUDA_MODE={mode}\n", activation["generated_realsense_dockerfile"])
+                driver_dockerfile = activation["generated_realsense_dockerfile"]
+                self.assertIn(f"ARG REALSENSE_CUDA_MODE={mode}\n", driver_dockerfile)
+                self.assertIn("COPY patches/realsense-ros-ir-publish-counters.patch", driver_dockerfile)
+                self.assertRegex(driver_dockerfile, r"RealSense driver patch SHA-256: [a-f0-9]{64}")
                 self.assertEqual(activation["generated_context"], str(PROJECT / "docker"))
                 self.reset_calls()
 

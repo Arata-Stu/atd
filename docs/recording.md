@@ -198,3 +198,20 @@ awk 'NR == 2 { min = $3; initial_swap = $4 }
 - **RAM** は `MemAvailable` の最小値、`MemTotal - MemAvailable` の最大値、スワップ増加、保存確定の成否を比較する。実機の `MemTotal` に対して余裕があるかを判定する。Notebook の「Jetson 負荷解析」でも録画中の RAM 使用率の推移を見られる。
 - **左右 IR** は Notebook の「ステレオ欠落診断」で実設定 FPS を入力する。全体のペア成立数、左のみ（右が未対応）、右のみ（左が未対応）に加え、同じ長さの序盤・中盤・終盤で比較する。推定ペア欠落は成立ペア間の時刻差による推定で、片側のみの件数と重複する。前後の録画端は片側のみの件数に含まれる。
 - **キャッシュの効果** は、同じトピック構成で容量を変えたときのステレオ診断と、bringup 終了ログの `Cache buffers lost messages per topic` を照合する。トピックを絞る効果は同じ容量同士で比較する。`ros2 bag info` で全試行の診断 topic と full の追加ストリームに実際の記録があることも確認する。
+
+### 左右 IR が落ちる区間を比較
+
+Jetson の既存コンテナを停止し、ホストで `atd dev --build` を実行する。RealSense driver に ROS 画像配信完了カウンタを追加した Docker イメージが必要になる。続けて `atd build --packages-select atd_recording` で recorder 側を更新する。
+
+```bash
+atd python ros run -- python /workspaces/atd/scripts/tools/recording_cache_experiment.py \
+  --cache-mib 64 --seconds 60
+
+# <実行ID> は上のコマンドが表示した実験ログのディレクトリ名
+atd python ros run -- python /workspaces/atd/scripts/tools/compare_stereo_recording.py \
+  "/workspaces/atd/logs/recording-ab/<実行ID>"
+```
+
+D455 driver は生の左右 IR の `publish()` が戻った時点で加算し、既存の `/diagnostics` に出す。試験 YAML では、recorder の既存購読から writer に到達した左右 IR の受信時刻を、キャッシュへ投入する前に採る。録画停止後に bag 内の `stereo_recorder_receives.tsv` に保存する。画像購読の追加や収録中のトレース書き込みはない。
+
+比較結果は左右別の SDK 到達、ROS 配信、recorder 受信、MCAP 保存と、各段の差を出す。診断の最初と最後の受信時刻を区間境界とし、診断と画像の伝達時間差で境界付近の数枚はずれることがある。旧 bag には新しいカウンタと受信トレースがないため、計測変更後にこの2条件を再録画する。

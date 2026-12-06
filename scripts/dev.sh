@@ -380,6 +380,7 @@ fi
 task_image_revision="$(atd_image_revision "$task_project_dir")" || exit 1
 python3 - "$task_project_dir" "$ATD_GENERATED_DOCKER_DIR" "$task_image_revision" "$DOCKER_ARGS_FILE" "$task_source_layout" "$task_realsense_cuda" <<'PY'
 import os
+import hashlib
 from pathlib import Path
 import re
 import shlex
@@ -488,13 +489,14 @@ else:
 destination.mkdir(parents=True, exist_ok=True)
 outputs = [(destination / 'Dockerfile.atd', dockerfile), (Path(sys.argv[4]), ''.join(arguments).encode())]
 mode = sys.argv[6]
-if mode != 'off':
-    template = (root / 'docker/Dockerfile.realsense455').read_text()
-    setting = 'ARG REALSENSE_CUDA_MODE=off\n'
-    if template.count(setting) != 1:
-        sys.exit('エラー: RealSense SDK CUDA の既定値を識別できません')
-    outputs.append((destination / 'Dockerfile.realsense455',
-                    template.replace(setting, f'ARG REALSENSE_CUDA_MODE={mode}\n').encode()))
+template = (root / 'docker/Dockerfile.realsense455').read_text()
+setting = 'ARG REALSENSE_CUDA_MODE=off\n'
+if template.count(setting) != 1:
+    sys.exit('エラー: RealSense SDK CUDA の既定値を識別できません')
+driver_patch = (root / 'docker/patches/realsense-ros-ir-publish-counters.patch').read_bytes()
+driver_dockerfile = template.replace(setting, f'ARG REALSENSE_CUDA_MODE={mode}\n')
+driver_dockerfile += '\n# RealSense driver patch SHA-256: ' + hashlib.sha256(driver_patch).hexdigest() + '\n'
+outputs.append((destination / 'Dockerfile.realsense455', driver_dockerfile.encode()))
 for output, content in outputs:
     if not output.exists() or output.read_bytes() != content:
         with tempfile.NamedTemporaryFile(dir=destination, delete=False) as stream:

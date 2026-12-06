@@ -2,6 +2,7 @@
 /atd_recording_node:
   ros__parameters:
     profile_name: mapping
+    trace_stereo_receives: true
     record_root: /data/record/rosbags
     topics:
       - /system/jetson/diagnostics

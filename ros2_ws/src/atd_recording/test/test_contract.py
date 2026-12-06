@@ -69,6 +69,9 @@ class RecordingContractTest(unittest.TestCase):
     def test_experiment_profiles_keep_diagnostics_and_isolate_extra_streams(self):
         limited = self.config('experiment_limited')
         full = self.config('experiment_full')
+        self.assertIs(limited['trace_stereo_receives'], True)
+        self.assertIs(full['trace_stereo_receives'], True)
+        self.assertFalse(self.config('mapping').get('trace_stereo_receives', False))
         self.assertEqual(limited['required_topics'], self.config('mapping')['required_topics'])
         self.assertEqual(set(limited['topics']) - set(limited['required_topics']),
                          {'/tf', '/diagnostics', '/system/jetson/diagnostics'})

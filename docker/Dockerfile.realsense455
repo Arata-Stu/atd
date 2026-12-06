@@ -80,6 +80,7 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     apt-get update && apt-get install -y --no-install-recommends \
         debhelper fakeroot python3-bloom
 
+COPY patches/realsense-ros-ir-publish-counters.patch /tmp/realsense-ros-ir-publish-counters.patch
 RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     --mount=type=cache,target=/var/lib/apt/lists,sharing=locked \
     : "${ROS_ROOT:?ROS_ROOT must be set by the ROS base layer}" \
@@ -89,6 +90,7 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     && git fetch --depth 1 "${REALSENSE_ROS_GIT_URL}" "${REALSENSE_ROS_REVISION}" \
     && git checkout --detach FETCH_HEAD \
     && test "$(git rev-parse HEAD)" = "${REALSENSE_ROS_REVISION}" \
+    && git apply /tmp/realsense-ros-ir-publish-counters.patch \
     && source "${ROS_ROOT}/setup.bash" \
     && rosdep update \
     && apt-get update \

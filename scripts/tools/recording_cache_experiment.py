@@ -117,7 +117,10 @@ def run_trial(node, spin_once, event_type, publisher, status, read_cache, load_y
             result = status['last_result']
             if not result['success']:
                 raise RuntimeError(f'bag の保存に失敗しました: {result}')
-            metadata = load_yaml((Path(bag_path) / 'metadata.yaml').read_text())
+            bag = Path(bag_path)
+            if not (bag / 'stereo_recorder_receives.tsv').is_file():
+                raise RuntimeError(f'左右 IR の受信トレースがありません。atd_recording のビルドとログを確認してください: {bag}')
+            metadata = load_yaml((bag / 'metadata.yaml').read_text())
             topics = {entry['topic_metadata']['name']: entry['message_count']
                       for entry in metadata['rosbag2_bagfile_information']['topics_with_message_count']}
             diagnostics = ('/diagnostics', '/system/jetson/diagnostics')
@@ -138,11 +141,13 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--seconds', type=int, default=180, help='各試行の録画秒数（既定 180）')
     parser.add_argument('--warmup', type=int, default=10, help='全ストリーム起動後の待ち秒数（既定 10）')
-    parser.add_argument('--dry-run', action='store_true', help='6条件の起動コマンドを表示する')
+    parser.add_argument('--cache-mib', type=int, choices=CACHE_MIB, nargs='+', default=CACHE_MIB,
+                        help='比較するキャッシュ容量（既定 64 256 512）')
+    parser.add_argument('--dry-run', action='store_true', help='選んだ条件の起動コマンドを表示する')
     args = parser.parse_args()
     if args.seconds < 1 or args.warmup < 0:
         parser.error('--seconds は正、--warmup は 0 以上の整数を指定してください')
-    trials = [(mode, mib) for mib in CACHE_MIB for mode in MODES]
+    trials = [(mode, mib) for mib in dict.fromkeys(args.cache_mib) for mode in MODES]
     if args.dry_run:
         for mode, mib in trials:
             print(shlex.join(launch_command(mode, mib)))

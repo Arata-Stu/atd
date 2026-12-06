@@ -5,10 +5,13 @@
 #include <atomic>
 #include <chrono>
 #include <exception>
+#include <filesystem>
+#include <fstream>
 #include <mutex>
 #include <thread>
 
 #include "rclcpp/executors/single_threaded_executor.hpp"
+#include "rclcpp/logging.hpp"
 #include "rclcpp/utilities.hpp"
 #include "rosbag2_cpp/writer.hpp"
 #include "rosbag2_storage/metadata_io.hpp"
@@ -24,6 +27,39 @@ class Recorder : public rosbag2_transport::Recorder
 public:
   using rosbag2_transport::Recorder::Recorder;
   std::string active_uri() {return get_storage_options().uri;}
+};
+
+class StereoCountingWriter : public rosbag2_cpp::writers::SequentialWriter
+{
+public:
+  void write(std::shared_ptr<const rosbag2_storage::SerializedBagMessage> message) override
+  {
+    // The existing recorder subscription reaches this before SequentialWriter queues the message.
+    if (message && message->topic_name == "/camera/camera/infra1/image_rect_raw") {
+      infra1_.push_back(message->recv_timestamp);
+    } else if (message && message->topic_name == "/camera/camera/infra2/image_rect_raw") {
+      infra2_.push_back(message->recv_timestamp);
+    }
+    SequentialWriter::write(std::move(message));
+  }
+
+  // Called after the recorder executor has stopped. Do not write a per-frame log during capture.
+  void save(const std::filesystem::path & bag) const
+  {
+    const auto target = bag / "stereo_recorder_receives.tsv";
+    const auto temporary = bag / "stereo_recorder_receives.tsv.partial";
+    std::ofstream output;
+    output.exceptions(std::ios::badbit | std::ios::failbit);
+    output.open(temporary);
+    output << "stream\trecv_ns\n";
+    for (const auto stamp : infra1_) {output << "infra1\t" << stamp << '\n';}
+    for (const auto stamp : infra2_) {output << "infra2\t" << stamp << '\n';}
+    output.close();
+    std::filesystem::rename(temporary, target);
+  }
+
+private:
+  std::vector<int64_t> infra1_, infra2_;
 };
 
 }  // namespace
@@ -51,7 +87,13 @@ public:
       record.topic_qos_profile_overrides.insert_or_assign(topic,
         rclcpp::QoS(100).reliable().transient_local());
     }
-    writer_ = std::make_shared<rosbag2_cpp::Writer>();
+    if (options.trace_stereo_receives) {
+      auto writer = std::make_unique<StereoCountingWriter>();
+      stereo_trace_ = writer.get();  // Owned by writer_.
+      writer_ = std::make_shared<rosbag2_cpp::Writer>(std::move(writer));
+    } else {
+      writer_ = std::make_shared<rosbag2_cpp::Writer>();
+    }
     rclcpp::NodeOptions node_options;
     node_options.context(context).use_global_arguments(false).start_parameter_services(false);
     node_options.arguments({"--ros-args", "-r", "__ns:=/atd_recording_internal/s" + instance});
@@ -97,6 +139,12 @@ public:
     try {executor_->cancel();} catch (...) {if (!failure) {failure = std::current_exception();}}
     if (spin_thread_.joinable()) {spin_thread_.join();}
     try {executor_->remove_node(recorder_);} catch (...) {if (!failure) {failure = std::current_exception();}}
+    if (stereo_trace_ && started_.load()) {
+      try {stereo_trace_->save(path_);}
+      catch (const std::exception & error) {
+        RCLCPP_WARN(recorder_->get_logger(), "Cannot save stereo receive trace: %s", error.what());
+      }
+    }
     if (failure) {std::rethrow_exception(failure);}
   }
   std::string health() const
@@ -108,6 +156,7 @@ private:
   std::string path_;
   rclcpp::Context::SharedPtr context_;
   std::shared_ptr<rosbag2_cpp::Writer> writer_;
+  StereoCountingWriter * stereo_trace_{};
   std::shared_ptr<Recorder> recorder_;
   std::unique_ptr<rclcpp::executors::SingleThreadedExecutor> executor_;
   std::thread spin_thread_;

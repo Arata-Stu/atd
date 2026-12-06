@@ -114,6 +114,7 @@ public:
     options_.best_effort = checked_topics(declare_parameter<std::vector<std::string>>("best_effort_topics", {}, fixed));
     options_.transient_local = checked_topics(declare_parameter<std::vector<std::string>>("transient_local_topics", {}, fixed));
     const auto cache = declare_parameter<int64_t>("max_cache_bytes", 64 * 1024 * 1024, fixed);
+    options_.trace_stereo_receives = declare_parameter<bool>("trace_stereo_receives", false, fixed);
     const auto free = declare_parameter<int64_t>("min_free_bytes", 1024LL * 1024 * 1024, fixed);
     options_.start_timeout_s = declare_parameter<double>("start_timeout_s", 10.0, fixed);
     options_.storage_check_period_s = declare_parameter<double>("storage_check_period_s", 0.5, fixed);

@@ -129,6 +129,8 @@ Foxglove Bridge のパッケージ導入と、bridge の起動・公開設定・
 
 SDK は CMake でライブラリを構築し、Viewer、サンプル、CLI ツール、Python binding、テスト、SDK 内蔵 DDS を省く。ROS 側は `realsense2_camera_msgs` と `realsense2_camera` をテスト無効で Debian パッケージ化する。車体の取付 TF は ATD の車両パッケージ、カメラ内部 TF は driver が配信する。
 
+録画経路の比較用の IR 配信カウンタは、ATD の [計測パッチ](../docker/patches/realsense-ros-ir-publish-counters.patch) を固定済み fork commit にイメージ build 時に適用する。生成した `Dockerfile.realsense455` にパッチの SHA-256 を入れ、パッチ更新をイメージ識別に反映する。
+
 SDK の CUDA zero-copy には SDK の CUDA ビルドが必要である。ROS の intra-process 経路は別にあり、対応する ATD の処理と RealSense を同じ component container に置く。USB 取得から ROS 画像メッセージを構築するまでにコピーがあり、外部プロセスの rosbag 記録は DDS を経由する。Docker ビルド時間、Jetson での CPU 負荷と欠落、Isaac ROS との同時実行は対象機で計測する。[SDK CMake オプション](https://github.com/realsenseai/librealsense/blob/v2.59.2/CMake/lrs_options.cmake)・[上流の intra-process 通信](https://github.com/realsenseai/realsense-ros/tree/4.59.2#efficient-intra-process-communication)
 
 変更を反映するには、利用中の処理を終了し、同名の実行中コンテナを停止してから `./scripts/dev.sh --build` で再構築・起動する。

@@ -3,7 +3,8 @@ image_key_order:
   - isaac_ros.realsense455.atd
 context_overrides:
   isaac_ros: ..
-  # .cache/docker/<revision>/Dockerfile.atd の COPY 元は通常の docker/。
+  # .cache/docker/<revision>/ で生成する 2 層の COPY 元は通常の docker/。
+  realsense455: ../../../docker
   atd: ../../../docker
 cache_to_registry_names: []
 cache_from_registry_names:

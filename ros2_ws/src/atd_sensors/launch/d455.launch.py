@@ -33,7 +33,12 @@ def start_camera(context):
         # rs_launch.py sets additional camera parameters, including exposure and HDR.
         # Keep the defaults from the installed driver for settings ATD does not override.
         defaults = run_path(str(source))['configurable_parameters']
-        parameters = {p['name']: yaml.safe_load(checked.get(p['name'], p['default'])) for p in defaults}
+        parameters = {}
+        for parameter in defaults:
+            name = parameter['name']
+            value = checked.get(name, parameter['default'])
+            # The driver uses a bare empty default for tf_prefix. YAML would turn it into None.
+            parameters[name] = yaml.safe_load(value) if value != '' else ''
         camera = ComposableNode(package='realsense2_camera', plugin='realsense2_camera::RealSenseNodeFactory',
                                 name=checked['camera_name'], namespace=checked['camera_namespace'],
                                 parameters=[parameters], extra_arguments=[{'use_intra_process_comms': True}])

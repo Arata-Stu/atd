@@ -84,7 +84,7 @@ class CameraLaunchTests(unittest.TestCase):
         defaults = [{'name': key, 'default': value} for key, value in {
             'depth_module.exposure': '8500', 'rosbag_filename': "''", 'enable_color': 'false',
             'serial_no': "''", 'reconnect_timeout': '6.', 'depth_module.infra_profile': '0,0,0',
-            'diagnostics_period': '0.0'}.items()]
+            'diagnostics_period': '0.0', 'tf_prefix': ''}.items()]
         with loaded_launch() as launch, patch.object(launch, 'load', return_value=deepcopy(DEFAULTS)), \
                 patch.object(launch.probe, 'validate', side_effect=lambda value: {**value, 'serial': '001234'}), \
                 patch.object(launch, 'run_path', return_value={'configurable_parameters': defaults}):
@@ -101,6 +101,7 @@ class CameraLaunchTests(unittest.TestCase):
         self.assertIs(params['enable_color'], True)
         self.assertEqual(params['diagnostics_period'], 1.0)
         self.assertEqual((params['depth_module.exposure'], params['reconnect_timeout'], params['rosbag_filename']), (8500, 6., ''))
+        self.assertEqual(params['tf_prefix'], '')
         self.assertEqual((params['serial_no'], params['depth_module.infra_profile']), ('_001234', '640,480,90'))
 
     def test_all_off_requires_no_camera_sdk_and_starts_no_driver(self):

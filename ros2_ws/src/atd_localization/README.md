@@ -15,6 +15,32 @@ Jetson ホストの ATD checkout で実行する。起動時に地図を選択�
 
 運転はプロポと Pico が担当する。Notebook の ATD Studio「ライブ」で Jetson に接続し、選んだ地図の Raceline、現在位置・向き、符号付き前後速度、追跡状態を確認する。
 
+### D455 から自己位置出力までの遅延を測る
+
+Jetson の標準の `localization` を使う。停車したまま測る場合は、保存地図で初期照合できる場所・向きに車両を置く。別ターミナルから同じ ATD コンテナに接続して実行する。計測用スクリプトは CameraInfo、cuVSLAM の odometry と status、地図上の自己位置の status のみ購読する。画像本体の追加購読や Docker イメージの再ビルドは不要。
+
+```bash
+# Jetson ホストの1つ目の端末。稼働中の localization があればそのまま使う。
+cd ~/workspaces/atd
+./scripts/bringup.sh localization map_id:=course_a joy_drive:=false
+
+# 同じ ATD コンテナ内の別端末。ここから先を実行する。
+cd /workspaces/atd
+python3 scripts/tools/vslam_latency.py --warmup 5 --duration 30
+```
+
+左右 CameraInfo を5 ms以内で組にし、左右のうち新しい方の画像時刻と cuVSLAM／ATD の出力時刻を完全一致で突き合わせる。DDS 発行時刻と観測プロセスの受信時刻を分け、欠測・重複と一致件数も出す。RealSense の画像時刻は driver がホスト時刻系に換算した値で、光学的な露光時刻とのオフセットは校正していない。DDS が発行時刻を提供しない場合は発行までの指標が空欄となり、観測プロセス受信までの指標が別に残る。[cuVSLAM のタイムスタンプ処理](https://github.com/NVIDIA-ISAAC-ROS/isaac_ros_visual_slam/blob/e4dc8f59816dfca387bcb92364ecaf9207216475/isaac_ros_cuvslam/src/impl/visual_slam_impl.cpp#L689)・[RealSense driver の時刻変換](https://github.com/realsenseai/realsense-ros/blob/4.59.2/realsense2_camera/src/base_realsense_node.cpp)
+
+| 出力 | 計測する区間 |
+| --- | --- |
+| `image_stamp_to_odometry_publish_ms` | D455 の画像時刻から cuVSLAM が `/visual_slam/tracking/odometry` を発行するまで。VSLAM パイプラインの比較にはこの値を使う |
+| `image_stamp_to_map_pose_publish_ms` | 同じ画像時刻から ATD の `/localization/status` が地図上の有効な自己位置を発行するまで。地図照合済みの `tracking` の観測が対象 |
+| `odometry_to_map_pose_publish_ms` | 同一観測で上の2つの出力が発行された時刻差 |
+| `cuvslam_callback_ms` / `cuvslam_track_ms` | 同一時刻の cuVSLAM ノード内部の計算時間。Track は VO 計算部分の時間 |
+| `camera_info_to_odometry_publish_ms` | 左右の CameraInfo のうち遅い方の発行から odometry 発行までの参考値。CameraInfo は画像本体より後に発行されるため負値もあり得る |
+
+結果は `/data/results/runs/vslam_latency/<run>/summary.json` と `latency.csv` に保存する。`summary.json` には区間ごとの p50／p95／p99、計測件数、地図、SDK CUDA モードが入る。`zero-copy`・`cuda`・`off` を比較する場合は、同じ地図・カメラ設定・シーン・電力設定で、地図照合後の同じ長さの区間を測る。画像対に対応する odometry／地図上の自己位置が出た件数も併せて比べる。
+
 ## Notebook で別の走行 bag を検証する
 
 通常は Notebook Docker で下記 build 後に `atd-web` を起動し、[自己位置検証](http://127.0.0.1:8766/#localization) から地図と bag を選ぶ。検証結果の地図で Raceline、区間別の推定軌跡、喪失前と復帰時の観測地点を確認できる。[UI の操作](../../../apps/web/README.md#自己位置検証)

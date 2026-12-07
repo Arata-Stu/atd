@@ -437,6 +437,8 @@ def create_app(record_root=None, result_root=None, static_dir=None):
     app.include_router(speed_replay_router, prefix='/api')
     from .speed_tables import router as speed_tables_router
     app.include_router(speed_tables_router, prefix='/api')
+    from .auto_calibration import router as auto_calibration_router
+    app.include_router(auto_calibration_router, prefix='/api')
     from .manual_drive_replay import router as manual_drive_replay_router
     app.include_router(manual_drive_replay_router, prefix='/api')
     from .stereo_bag_diagnostics import router as stereo_diagnostics_router

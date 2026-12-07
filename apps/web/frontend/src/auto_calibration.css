@@ -1,0 +1,21 @@
+.auto-calibration-editor p { font-size: 12px; line-height: 1.6; }
+.auto-calibration-editor code { overflow-wrap: anywhere; }
+.auto-calibration-inputs { border: 0; margin: 0 0 14px; padding: 0; min-width: 0; }
+.auto-calibration-points { border: 1px solid var(--line); border-radius: 6px; margin: 12px 0; padding: 10px 12px; min-width: 0; }
+.auto-calibration-points legend { font-size: 13px; color: #284d37; font-weight: 650; padding-inline: 5px; }
+.auto-calibration-points p { margin: 0 0 8px; }
+.auto-calibration-points .field { margin: 0; }
+.auto-calibration-row, .auto-calibration-brake {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 12rem)) auto;
+  align-items: end;
+  justify-content: start;
+  gap: 8px;
+  margin: 0 0 8px;
+}
+.auto-calibration-row input, .auto-calibration-brake input { width: 100%; min-width: 0; }
+.auto-calibration-inputs .speed-table-choice { max-width: 38rem; }
+.auto-calibration-result pre { padding: 12px; overflow: auto; background: #f3f7f1; border: 1px solid var(--line); border-radius: 6px; }
+@media (max-width: 540px) {
+  .auto-calibration-brake { grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr)); }
+}

@@ -22,7 +22,7 @@ export function useSpeedTables() {
 }
 export function TableSelect({tables, value, onChange}: {tables: SpeedTable[]; value: string; onChange: (id: string) => void}) {
   return <label className="speed-table-choice">速度 FF 表
-    <select value={value} onChange={e => onChange(e.target.value)}>
+    <select aria-label="速度 FF 表" value={value} onChange={e => onChange(e.target.value)}>
       <option value="">表を選択</option>
       {tables.map(t => <option key={t.proposal_sha256} value={t.proposal_sha256}>
         {t.run_id} · {t.bag} · {t.speed_min_mps.toFixed(2)}–{t.speed_max_mps.toFixed(2)} m/s · {t.proposal_sha256.slice(0,8)}
@@ -30,7 +30,7 @@ export function TableSelect({tables, value, onChange}: {tables: SpeedTable[]; va
     </select></label>;
 }
 export function TablesNotice({tables}: {tables: ReturnType<typeof useSpeedTables>}) {
-  if (tables.error) return <p className="planning-note" role="alert">{tables.error} <button className="button small" onClick={tables.refresh}>表を再取得</button></p>;
+  if (tables.error) return <p className="planning-note" role="alert">{tables.error} <button type="button" className="button small" onClick={tables.refresh}>表を再取得</button></p>;
   if (!tables.data) return <p className="planning-sample">採用済みの表を読み込み中…</p>;
   return <>{!tables.data.items.length && <p className="planning-note">車両校正でフィードフォワード表を「速度比較に採用」してください。</p>}
     {tables.data.issues?.map(text => <p className="planning-note" role="alert" key={text}>{text}</p>)}</>;

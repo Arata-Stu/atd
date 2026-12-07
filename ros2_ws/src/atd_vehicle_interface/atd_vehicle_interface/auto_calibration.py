@@ -5,7 +5,6 @@ import json
 import math
 from pathlib import Path
 
-import yaml
 from atd_control.speed import FeedforwardTable, MAP_DRIVE_MAX_SPEED_MPS
 
 
@@ -44,6 +43,22 @@ def _interpolate(curve, x, field):
     return ys[hi-1] + weight * (ys[hi] - ys[hi-1])
 
 
+def validate_measurements(doc):
+    if not isinstance(doc, dict) or doc.get('schema') != 'atd.auto_drive.v1':
+        raise ValueError('実測した atd.auto_drive.v1 の校正ファイルを指定してください')
+    angles, servo = _points(doc, 'steering', 'angle_deg', (-89.99, 89.99), 'servo_us', (1000, 2000))
+    if 0. not in angles or not angles[0] < 0 < angles[-1]:
+        raise ValueError('操舵には右・直進（0度）・左の実測点が必要です')
+    raw, esc = _points(doc, 'forward_throttle', 'ch2_raw', (0, 2047), 'esc_us', (1000, 1500))
+    if 1500 not in (esc[0], esc[-1]):
+        raise ValueError('前進校正には中立の ESC PWM 1500 µs が必要です')
+    level = _number(doc.get('brake_level'), 0, 1, 'brake_level')
+    if round(level * 1000) < 2:
+        raise ValueError('brake_level が Rev6 のパルス幅分解能を下回っています')
+    hold = _number(doc.get('brake_hold_s'), .1, 2., 'brake_hold_s')
+    return (tuple(math.radians(angle) for angle in angles), servo), (raw, esc), level, hold
+
+
 @dataclass(frozen=True)
 class AutoCalibration:
     steering: tuple
@@ -54,22 +69,14 @@ class AutoCalibration:
 
     @classmethod
     def from_document(cls, doc, table):
-        if not isinstance(doc, dict) or doc.get('schema') != 'atd.auto_drive.v1':
-            raise ValueError('実測した atd.auto_drive.v1 の校正ファイルを指定してください')
-        angles, servo = _points(doc, 'steering', 'angle_deg', (-89.99, 89.99), 'servo_us', (1000, 2000))
-        if 0. not in angles or not angles[0] < 0 < angles[-1]:
-            raise ValueError('操舵には右・直進（0度）・左の実測点が必要です')
-        raw, esc = _points(doc, 'forward_throttle', 'ch2_raw', (0, 2047), 'esc_us', (1000, 1500))
+        steering, throttle, level, hold = validate_measurements(doc)
+        raw, esc = throttle
         neutral_index = 0 if table.direction > 0 else -1
         if esc[neutral_index] != 1500:
             raise ValueError('前進校正の中立 1500 µs と FF 表の CH2 増減方向が一致しません')
         if any((count - raw[neutral_index]) * table.direction <= 0 for count in table.raw):
             raise ValueError('FF 表にプロポの中立または後退側の CH2 値があります')
-        level = _number(doc.get('brake_level'), 0, 1, 'brake_level')
-        if round(level * 1000) < 2:
-            raise ValueError('brake_level が Rev6 のパルス幅分解能を下回っています')
-        hold = _number(doc.get('brake_hold_s'), .1, 2., 'brake_hold_s')
-        return cls((tuple(math.radians(angle) for angle in angles), servo), (raw, esc), table, level, hold)
+        return cls(steering, throttle, table, level, hold)
 
     def commands(self, steering_rad, speed_status, *, max_speed_mps):
         """同じ FF 表で生成された前進出力のみ許可。実測点間で線形補間する。"""
@@ -96,6 +103,8 @@ class AutoCalibration:
 
 
 def load_calibration(path, feedforward_path):
+    import yaml
+
     try:
         with Path(feedforward_path).open(encoding='utf-8') as f:
             table = FeedforwardTable.from_document(json.load(f))

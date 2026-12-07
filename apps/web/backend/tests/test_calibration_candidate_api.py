@@ -73,6 +73,35 @@ def test_kart_table_is_opt_in_reusable_and_keeps_its_measured_speed_range(api):
     assert table.interpolate(3.05) == 828
 
 
+def test_auto_drive_export_checks_measured_points_and_optional_ff_range(api):
+    endpoint = '/api/calibration/auto-drive'
+    doc = dict(steering=[dict(angle_deg=12, servo_us=1650), dict(angle_deg=-10, servo_us=1370),
+                         dict(angle_deg=0, servo_us=1490)],
+               forward_throttle=[dict(ch2_raw=992, esc_us=1500), dict(ch2_raw=900, esc_us=1440)],
+               brake_level=.13, brake_hold_s=.45)
+    answer = api.post(endpoint, json=doc)
+    assert answer.status_code == 200, answer.text
+    assert answer.json()['yaml'] == (
+        'schema: atd.auto_drive.v1\nsteering:\n'
+        '  - {angle_deg: -10.0, servo_us: 1370}\n'
+        '  - {angle_deg: 0.0, servo_us: 1490}\n'
+        '  - {angle_deg: 12.0, servo_us: 1650}\n'
+        'forward_throttle:\n'
+        '  - {ch2_raw: 900, esc_us: 1440}\n'
+        '  - {ch2_raw: 992, esc_us: 1500}\n'
+        'brake_level: 0.13\nbrake_hold_s: 0.45\n')
+    assert api.post(endpoint, json=doc | dict(brake_hold_s=0)).status_code == 400
+    assert api.post(endpoint, json=doc | dict(brake_level=None)).status_code == 422
+    table = api.post('/api/speed/tables/kart-throttle-test').json()['table']['proposal_sha256']
+    checked = doc | dict(proposal_sha256=table, max_speed_mps=1.5)
+    answer = api.post(endpoint, json=checked)
+    assert answer.status_code == 200, answer.text
+    assert api.post(endpoint, json=checked | dict(max_speed_mps=1.)).status_code == 400
+    short = [*doc['forward_throttle'][:1], dict(ch2_raw=920, esc_us=1450)]
+    answer = api.post(endpoint, json=checked | dict(forward_throttle=short))
+    assert answer.status_code == 400 and 'カバーしていません' in answer.json()['detail']
+
+
 def test_reviewed_speed_table_is_reusable_and_bound_to_its_source(api, monkeypatch):
     import json
     from atd_api import jetson_bridge, live_input

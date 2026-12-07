@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { api, bytes } from './api';
 import { DeleteAnalysisButton } from './DeleteAnalysisButton';
 import { CalibrationCandidates } from './CalibrationCandidates';
+import { AutoCalibrationEditor } from './AutoCalibrationEditor';
 import { bagFromHash, calibrationHash, displayedRun, referenceCandidates, requestedPoseFrame, topExclusions, validPoseFrame, wheelbaseMetres } from './calibration';
 import type { CalibrationOptions, CalibrationRun } from './calibration';
 import { ACTIVE, STATUS } from './job_status';
@@ -196,6 +197,7 @@ export function CalibrationWorkspace({ jobs, onTransfer, onLog, onOpenMap }: {
         {kartTableError && <p className="inline-note" role="alert">{kartTableError}</p>}
       </div>
     </section>
+    <AutoCalibrationEditor measuredWheelbase={wheelbase}/>
     <section className="content-card calibration-history"><div className="card-heading"><h3>解析結果</h3></div>
       <div className="calibration-card-body">{runs.length > 0 && <Field label="保存済みの解析"><select value={run?.id ?? ''} onChange={e => setSelectedRun(e.target.value)}>
           {!run && <option value="">履歴から選択してください</option>}

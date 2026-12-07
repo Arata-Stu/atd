@@ -119,7 +119,9 @@ raw bag・公式成果物・実測設定を保持し、推定値で上書きし�
 3. 「rosbag解析」でプロポ操作中の CH2 raw と同時刻の Pico 報告 ESC PWM [µs] を読む。中立（1500 µs）と前進時の対応点を raw の昇順で `forward_throttle` に記入する。低速の FF＋PID が要求する範囲をカバーする。正規化入力や CH2 の表示用 PWM 換算値をこの欄に転記しない。
 4. 対象 ESC の `esc-trial` で低速前進から一回の連続した `brake` を与え、中立に戻した際の停止と後退の有無を確認する。停止を確認できた強さ `level` を `brake_level`、時間 `duration_s` を `brake_hold_s` に記入する。許容範囲は強さが正で最大1（Rev6 のパルス幅変化が1 µs以上）、保持時間が0.1〜2.0秒。自動走行には同じ ESC 設定・路面・速度域で確認した組を使う。
 
-Jetson の Docker 内で初回だけ編集用ファイルを配置する。`-n` で既存の実測設定を保持する。
+Notebook の「車両校正」→「自動走行の出力校正」で実測点を入力する。旋回半径とホイールベースから舵角を計算できる。「入力を確認して YAML を作成」で入力範囲・単調性を検査し、FF 表を選んだ場合は指定速度上限までに必要な CH2 raw の範囲も照合する。下書きはブラウザに保存される。「auto_drive.yaml をダウンロード」で生成したファイルを取得し、Jetson の `/data/results/runs/vehicle/auto_drive.yaml` に配置する。
+
+Jetson の Docker 内で直接編集する場合は、初回だけひな型を配置する。`-n` で既存の実測設定を保持する。
 
 ```bash
 mkdir -p /data/results/runs/vehicle

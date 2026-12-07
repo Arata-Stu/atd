@@ -292,6 +292,7 @@
 .remote-tree-folder[aria-expanded="true"] .remote-tree-chevron { transform: rotate(90deg); }
 .remote-tree-folder strong, .remote-tree-label strong { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .remote-tree-label { cursor: pointer; }
+.remote-tree-size { flex: 0 0 auto; color: #355147; font-size: 11px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .remote-tree-bag > .button { flex: 0 0 auto; }
 .remote-tree-note { margin: 0; padding: 8px 18px; font-size: 12px; }
 

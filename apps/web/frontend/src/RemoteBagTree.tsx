@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { bytes } from './api';
 import type { RemoteEntry } from './types';
 import { Icon } from './ui';
 
@@ -98,6 +99,9 @@ export function RemoteBagTree({ enabled, canReceive, selected, load, onSelect, o
                   checked={selected.includes(entry.relative)} onChange={e => onSelect(entry.relative, e.target.checked)}/>
                 <strong>{entry.name}</strong>
               </label>
+              <span className="remote-tree-size" title={entry.bytes == null ? undefined : `${entry.bytes.toLocaleString('ja-JP')} B`}>
+                {entry.bytes == null ? '容量不明' : bytes(entry.bytes)}
+              </span>
               <button className="button small" disabled={!canReceive} onClick={() => onReceive(entry.relative)}>
                 <Icon name="download" size={15}/>受信
               </button>

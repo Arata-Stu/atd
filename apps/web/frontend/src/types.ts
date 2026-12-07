@@ -38,7 +38,7 @@ export interface Job {
   [key: string]: unknown;
 }
 export interface Connection { host: string; user: string; port: number; repo_root?: string; record_root?: string; result_root?: string; [key: string]: unknown }
-export interface RemoteEntry { name: string; relative: string; is_dir: boolean; is_bag: boolean; bytes: number }
+export interface RemoteEntry { name: string; relative: string; is_dir: boolean; is_bag: boolean; bytes: number | null }
 export interface LiveStatus {
   connected: boolean; identity?: unknown; topics?: unknown; availability?: unknown;
   pose?: { x?: number; y?: number; yaw?: number; frame?: string; [key: string]: unknown } | null;

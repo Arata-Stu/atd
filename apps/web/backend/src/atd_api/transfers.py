@@ -110,13 +110,34 @@ def inventory(root):
             elif not p.is_dir(): raise ValueError('special file refused')
     return files
 
+def directory_bytes(root):
+    size = 0
+    directories = [root]
+    while directories:
+        with os.scandir(directories.pop()) as entries:
+            for entry in entries:
+                observed = entry.stat(follow_symlinks=False)
+                if stat.S_ISDIR(observed.st_mode):
+                    directories.append(entry.path)
+                elif stat.S_ISREG(observed.st_mode):
+                    size += observed.st_size
+    return size
+
 try:
     b=json.load(sys.stdin); target=path(b['root'],b.get('relative','')); action=b['action']
     if action=='browse':
         items=[]
         for p in sorted(target.iterdir()):
             if p.name.startswith('.') or p.is_symlink() or not p.is_dir(): continue
-            items.append({'name':p.name,'relative':p.relative_to(pathlib.Path(b['root'])).as_posix(),'is_dir':True,'is_bag':(p/'metadata.yaml').is_file(),'bytes':None})
+            is_bag = (p/'metadata.yaml').is_file()
+            size = None
+            if is_bag:
+                try:
+                    size = directory_bytes(p)
+                except OSError:
+                    pass
+            items.append({'name':p.name,'relative':p.relative_to(pathlib.Path(b['root'])).as_posix(),
+                          'is_dir':True,'is_bag':is_bag,'bytes':size})
         result={'items':items}
     elif action=='inventory': result={'files':inventory(target)}
     elif action=='reserve':

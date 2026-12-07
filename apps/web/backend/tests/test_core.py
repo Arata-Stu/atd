@@ -406,6 +406,9 @@ def test_spaces_unicode_scp_pull_and_reserve_response_loss(tmp_path, monkeypatch
     remote_bag.mkdir(parents=True)
     (remote_bag / 'metadata.yaml').write_text('record')
     (remote_bag / 'sensor data.mcap').write_bytes(b'bag payload')
+    (remote_bag / 'sensor data_1.mcap').write_bytes(b'second segment')
+    (remote_bag / 'details').mkdir()
+    (remote_bag / 'details/info').write_bytes(b'info')
     config = dict(host='jetson', user='admin', port=22, record_root=str(remote_records), map_root=str(remote_maps))
     assert module.connection(config)['record_root'] == str(remote_records)
     assert module.relative(bag_relative) == bag_relative
@@ -419,6 +422,11 @@ def test_spaces_unicode_scp_pull_and_reserve_response_loss(tmp_path, monkeypatch
             raise ValueError('mkdir 成功後に SSH 応答を失いました')
         return json.loads(done.stdout)
     monkeypatch.setattr(module, 'request', local_rpc)
+    assert local_rpc(config, 'browse', str(remote_records))['items'] == [
+        dict(name='2026 11', relative='2026 11', is_dir=True, is_bag=False, bytes=None)]
+    assert local_rpc(config, 'browse', str(remote_records), '2026 11')['items'] == [
+        dict(name=remote_bag.name, relative=bag_relative, is_dir=True, is_bag=True,
+             bytes=len(b'recordbag payloadsecond segmentinfo'))]
     class Work:
         def check(self): pass
         def log(self, text): pass

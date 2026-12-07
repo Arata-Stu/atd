@@ -43,7 +43,7 @@ NVIDIA は apt 版 CLI、workspace YAML、`Dockerfile.<image_key>` による拡�
 
 | 参照元 | 確認した構成 | ATD への取り込み案 |
 | --- | --- | --- |
-| [Dockerfile.realsense](https://github.com/Arata-Stu/kart/blob/e5224221733dd4271d7132d8febcb80e91916063/docker/Dockerfile.realsense) | SDK 2.56.3 / driver 4.56.3、RSUSB、SDK の CUDA 無効化、Lyrical パッチ | ATD の既存 `realsense455` 方針と一致。SDK のみ CUDA 無効を維持する |
+| [Dockerfile.realsense](https://github.com/Arata-Stu/kart/blob/e5224221733dd4271d7132d8febcb80e91916063/docker/Dockerfile.realsense) | SDK 2.56.3 / driver 4.56.3、RSUSB、SDK の CUDA 無効化、Lyrical パッチ | ATD は `realsense455` layer を使う。現在の CUDA 設定は [ビルド方針](isaac_ros_build_strategy.md) を参照 |
 | [Dockerfile.kart](https://github.com/Arata-Stu/kart/blob/e5224221733dd4271d7132d8febcb80e91916063/docker/Dockerfile.kart) | 重い SDK 層の後で依存を追加。日常ツールを後段に置き、BuildKit cache を利用 | 共通の開発・記録ツールを追加する際の構成を参考にする |
 | [docker/python](https://github.com/Arata-Stu/kart/tree/e5224221733dd4271d7132d8febcb80e91916063/docker/python) | 用途別 venv と pyproject / uv.lock、amd64 専用依存の分岐 | uv を共通基盤として ROS 2 用・AI 学習用の環境を分離し、依存の版は ATD 向けに選定する |
 | [kart-device-groups.sh](https://github.com/Arata-Stu/kart/blob/e5224221733dd4271d7132d8febcb80e91916063/docker/scripts/kart-device-groups.sh) | root entrypoint で追加 GID を登録し、その後の非 root 実行でも利用 | 実デバイスを一般ユーザーから利用する仕組みを参考にする。GPU ノードの権限修正は実機診断後に判断する |

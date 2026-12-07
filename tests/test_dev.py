@@ -3,6 +3,7 @@
 import json
 import os
 from pathlib import Path
+import pty
 import shlex
 import shutil
 import socket
@@ -125,8 +126,8 @@ if state == "different_dds":
     environment["RMW_IMPLEMENTATION"] = "rmw_cyclonedds_cpp"
 if state == "different_runtime":
     environment["ATD_RUNTIME_REV"] = "outdated"
-if state == "cuda":
-    environment["ATD_REALSENSE_CUDA_MODE"] = "cuda"
+if state in ("cuda", "zero-copy"):
+    environment["ATD_REALSENSE_CUDA_MODE"] = state
 if state == "legacy":
     environment.clear()
 print(json.dumps([{
@@ -534,8 +535,9 @@ class DevScriptTests(unittest.TestCase):
                     ])
                 self.assertEqual(activation['mount_args'], expected_args)
                 self.assertRegex(activation["runtime"], r"^[a-f0-9]{64}$")
-                self.assertEqual(activation['generated_directory'], str(PROJECT / '.cache/docker' / activation['runtime']))
-                self.assertEqual(activation['docker_args_file'], str(PROJECT / '.cache/docker' / activation['runtime'] / f'dev.{host}.dockerargs'))
+                generated = PROJECT / '.cache/docker' / (activation['runtime'] + ('-zero-copy' if host == 'jetson' else ''))
+                self.assertEqual(activation['generated_directory'], str(generated))
+                self.assertEqual(activation['docker_args_file'], str(generated / f'dev.{host}.dockerargs'))
                 self.assertEqual(activation["generated_context"], str(PROJECT / "docker"))
                 self.assertTrue(activation["generated_dockerfile"].startswith(
                     (PROJECT / "docker/Dockerfile.atd").read_text()))
@@ -653,13 +655,14 @@ class DevScriptTests(unittest.TestCase):
         result = self.invoke("jetson", "--build", "--dry-run")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("--build-local", result.stdout)
+        self.assertIn("RealSense SDK CUDA: zero-copy", result.stdout)
         self.assertIn("read-write", result.stdout)
         self.assertEqual(self.calls(), [])
 
     def test_realsense_cuda_variants_select_distinct_dockerfiles(self):
         for mode in ("off", "cuda", "zero-copy"):
             with self.subTest(mode=mode):
-                flags = [] if mode == "off" else ["--realsense-cuda", mode]
+                flags = [] if mode == "zero-copy" else ["--realsense-cuda", mode]
                 result = self.invoke("jetson", "--build", *flags)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 activation, = self.activations()
@@ -671,6 +674,35 @@ class DevScriptTests(unittest.TestCase):
                 self.assertRegex(driver_dockerfile, r"RealSense driver patch SHA-256: [a-f0-9]{64}")
                 self.assertEqual(activation["generated_context"], str(PROJECT / "docker"))
                 self.reset_calls()
+
+    def test_interactive_jetson_selects_realsense_mode_and_skips_menu_on_reconnect(self):
+        fzf = self.bin / "fzf"
+        fzf.write_text('#!/bin/sh\ntee "$HOME/choices" | sed -n "2p"\n')
+        fzf.chmod(0o755)
+        choices = self.root / "choices"
+        for state in ("missing", "zero-copy"):
+            with self.subTest(state=state):
+                self.reset_calls()
+                choices.unlink(missing_ok=True)
+                master, slave = pty.openpty()
+                try:
+                    result = subprocess.run(
+                        ["/bin/bash", str(DEV_SCRIPT), "--host", "jetson"],
+                        env={**self.env, "ATD_TEST_CONTAINER": state},
+                        stdin=slave, stderr=slave, stdout=subprocess.PIPE, text=True, timeout=10,
+                    )
+                finally:
+                    os.close(slave)
+                    os.close(master)
+                self.assertEqual(result.returncode, 0, result.stdout)
+                if state == "missing":
+                    self.assertEqual(choices.read_text().splitlines(), ["zero-copy", "cuda", "off"])
+                    activation, = self.activations()
+                    self.assertIn("ARG REALSENSE_CUDA_MODE=cuda\n", activation["generated_realsense_dockerfile"])
+                else:
+                    self.assertFalse(choices.exists())
+                    self.assertIn("(RealSense SDK CUDA: zero-copy)", result.stdout)
+                    self.assertEqual(self.activations(), [])
 
     def test_realsense_cuda_rejects_notebook_and_wrong_running_image(self):
         result = self.invoke("pc", "--realsense-cuda", "zero-copy", "--dry-run")
@@ -685,6 +717,23 @@ class DevScriptTests(unittest.TestCase):
         result = self.invoke("jetson", "--realsense-cuda", "cuda", env={"ATD_TEST_CONTAINER": "cuda"})
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.activations(), [])
+
+    def test_jetson_reconnects_in_running_realsense_mode_when_unspecified(self):
+        for mode in ("cuda", "zero-copy"):
+            with self.subTest(mode=mode):
+                self.reset_calls()
+                result = self.invoke("jetson", env={"ATD_TEST_CONTAINER": mode})
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn(f"(RealSense SDK CUDA: {mode})", result.stdout)
+                self.assertEqual(self.activations(), [])
+                self.assertEqual(self.calls()[-1]["args"][-1], "/usr/local/bin/atd-shell")
+
+    def test_explicit_realsense_off_rejects_running_zero_copy(self):
+        result = self.invoke("jetson", "--realsense-cuda", "off", env={"ATD_TEST_CONTAINER": "zero-copy"})
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("稼働中: zero-copy、指定: off", result.stderr)
+        self.assertEqual(self.activations(), [])
+        self.assertFalse(any(call["args"][:1] == ["exec"] for call in self.calls()))
 
     def test_notebook_build_passes_explicit_tmpdir_to_cli(self):
         tmpdir = self.root / "custom-tmp"

@@ -32,7 +32,7 @@
 
 - 基盤は Ubuntu 24.04、JetPack 7.2、ROS 2 Lyrical、Isaac ROS 5 を想定し、Docker を前提とする。
 - Isaac ROS CLI は apt 版を採用し、Docker のカスタムは YAML と追加 Dockerfile で行う。CLI 本体の改修が必要になった場合に source build を検討する。詳細は [ビルド方針](docs/isaac_ros_build_strategy.md) を参照する。
-- RealSense はローカルの `realsense455` layer を使い、librealsense SDK のみ CUDA 無効で構築する。ベースの CUDA と他の Isaac ROS GPU 処理は無効化しない。
+- RealSense はローカルの `realsense455` layer を使う。Jetson の `atd dev` では librealsense SDK の `zero-copy` を既定とし、`cuda` と `off` も選べる。Notebook の SDK は `off` とする。ベースの CUDA と他の Isaac ROS GPU 処理は無効化しない。
 - イベントカメラは今後使用しない。関連 SDK・driver・ROS package・Python 依存を導入せず、将来の追加候補にも含めない。
 - OS・配布済み ROS パッケージ、SDK、uv 本体、Notebook の Node / pnpm などコンテナのシステムに導入する依存は Docker build で準備する。共通 apt 依存は `docker/dependencies.apt` で管理し、起動時は導入状態を検査する。不足やイメージとの不一致があれば起動を止め、再ビルドを案内する。
 - 日常コマンドは `/workspaces/atd` にマウントした checkout から実行し、編集は次の実行で反映する。DDS・USB serial・ROS 用 Python 同期など起動時に適用する設定の変更はコンテナを再作成して反映する。uv の venv、Web の node_modules、自作 ROS package の colcon 成果物は各ホストのマウント済み workspace に置く。

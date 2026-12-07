@@ -74,14 +74,15 @@ Notebook の Web UI で「ライブ観測」→「Jetson（SSH）」を選ぶと
 ### Jetson Orin で CUDA zero-copy を比較する
 
 Jetson ホストで下記を順に使う。両構成で SDK と driver の固定 commit は共通。切り替える際は運転・記録を終了してコンテナを停止し、同じ名前で再作成する。
+Jetson の `atd dev` は新規起動・ビルド時に `zero-copy`、`cuda`、`off` を選べる。既定は `zero-copy`。`--realsense-cuda` に値を渡すと選択を省略できる。起動済みコンテナへの再接続では、引数を省略すると稼働中の CUDA モードを引き継ぐ。
 
 ```bash
 # A: SDK CUDA 有効、CUDA zero-copy 無効
 ./scripts/dev.sh --build --realsense-cuda cuda
 # B: SDK CUDA と CUDA zero-copy を有効化
 ./scripts/dev.sh --build --realsense-cuda zero-copy
-# 通常構成の SDK CUDA 無効に戻す
-./scripts/dev.sh --build
+# SDK CUDA 無効
+./scripts/dev.sh --build --realsense-cuda off
 ```
 
 各構成で同じ D455、firmware、ストリーム設定を使い、`./scripts/bringup.sh d455 diagnostics_period:=1.0` で起動する。コンテナ内の `printenv ATD_REALSENSE_CUDA_MODE` で構成を確認し、`ros2 topic echo /diagnostics` で定常区間の累積値の差分をストリームごとに比較する。試験構成では画像フレームに SDK の `rs2_get_frame_gpu_data` を呼び、検査した `gpu_pointer_checks` と GPU から参照可能な `gpu_mapped_frames` を出す。正の差分は、SDK コールバックで渡されたそのフレームのメモリを GPU から参照でき、ポインタ取得時のアップロードが発生していないことを示す。両構成で受信数と既存の欠落診断も照合する。[SDK API](https://github.com/realsenseai/librealsense/blob/v2.59.2/include/librealsense2/h/rs_frame.h)

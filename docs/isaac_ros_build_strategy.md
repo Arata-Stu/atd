@@ -10,7 +10,7 @@
 
 ユーザーの指定に従い、Isaac ROS CLI は apt 版を採用し、Docker のカスタムは YAML と追加 Dockerfile で行う。
 PC / Jetson を自動判定する起動スクリプト、保存先設定の例、Docker 構成を作成した。記録先・解析結果は毎回読書き可能で mount する。
-RealSense はローカルの `realsense455` layer を使い、librealsense SDK のみ CUDA 無効で構築する。
+RealSense はローカルの `realsense455` layer を使う。Jetson の `atd dev` は librealsense SDK の `zero-copy`、`cuda`、`off` を選べ、既定は `zero-copy`。Notebook は SDK の CUDA を無効にする。
 共通 apt 依存は Docker build 時に導入する。コンテナ起動時は導入状態を検査し、Fast DDS の loopback UDP 設定を適用する。
 イベントカメラは今後使用せず、関連依存を将来の候補からも除外する。
 CLI 本体は変更せず、以前の `kart` の独自 mount・起動処理も移植していない。CLI 本体の改修が必要になった場合に source build を検討する。
@@ -24,7 +24,7 @@ CLI 本体は変更せず、以前の `kart` の独自 mount・起動処理も�
 | 対象 | source build が必要になる用途 | 現時点の ATD |
 | --- | --- | --- |
 | CLI 本体 | 設定・追加引数では対応できない mount 規則や起動処理、CLI 機能を変更する | 必要な改修は未特定。旧 fork と同じ変更を必要とはしていない |
-| librealsense SDK | 配布済み構成と異なる SDK のビルド条件を適用する | `realsense455` layer で CUDA 無効にして構築する |
+| librealsense SDK | 配布済み構成と異なる SDK のビルド条件を適用する | `realsense455` layer で選択した CUDA モードを適用する |
 | 既製 ROS パッケージ | C++ 実装の修正、パラメータの追加、配布版にない修正や CMake 条件を適用する | RealSense driver は layer 内で公式相当の Debian パッケージを構築する。その他の変更対象は必要に応じて検討する |
 | 自作 `atd_*` | ATD のノード・component を実装する | 自作コードは `colcon build` する |
 
@@ -95,7 +95,7 @@ Isaac ROS 5.0 / ROS 2 Lyrical / JetPack 7.2 を対象とし、上流に対して
 | [`../scripts/lib/detect_host.sh`](../scripts/lib/detect_host.sh) | Jetson / Tegra の機種情報・BSP マーカーを参照する判定関数 |
 | [`../config/storage.env.example`](../config/storage.env.example) | PC / Jetson ごとの記録先・解析結果保存先の設定例 |
 | [`../config/workspace.env.example`](../config/workspace.env.example) | PC / Jetson ごとの ROS workspace の設定例。未設定時は実 clone 配下の `ros2_ws` |
-| [`../docker/Dockerfile.realsense455`](../docker/Dockerfile.realsense455) | 標準 RealSense layer の置換。librealsense SDK のみ CUDA 無効で構築する |
+| [`../docker/Dockerfile.realsense455`](../docker/Dockerfile.realsense455) | 標準 RealSense layer の置換。選択した CUDA モードで librealsense SDK を構築する |
 | [`../docker/Dockerfile.atd`](../docker/Dockerfile.atd) | 共通依存・DDS の build 時準備、固定版 uv、root 起動 hook、専用シェル、Docker ENV を配置する |
 | [`../docker/dependencies.apt`](../docker/dependencies.apt) | 起動時に不足分を確認する共通 apt 依存一覧。イベントカメラ関連は含めない |
 | [`../docker/scripts/install-dependencies.sh`](../docker/scripts/install-dependencies.sh) | Docker build 時には不足パッケージを apt で導入し、起動時には導入状態を検査する |
@@ -125,7 +125,7 @@ Foxglove Bridge のパッケージ導入と、bridge の起動・公開設定・
 `docker/isaac_ros/build_image_layers.yaml` で `image_key_order: [isaac_ros.realsense455.atd]` を指定する。
 上流で順序未定義の custom key は名前順に並ぶため、YAML の追加 key の記載順だけに依存しない。ベースの build context と registry の既定設定は維持する。
 
-`realsense/d455-driver` では、公式 SDK `v2.59.2` と、公式 ROS driver `4.59.2` に SDK 入口診断を追加した `carbuncle01/realsense-ros` fork をそれぞれ commit で固定する。driver の変更は fork の `atd/d455-driver` で行い、Dockerfile の `REALSENSE_ROS_REVISION` を更新する。RSUSB を使用し、通常構成は SDK の CUDA と CUDA zero-copy を OFF、arm64 の NEON を ON とする。Jetson Orin の検証時は `dev.sh --realsense-cuda cuda|zero-copy` を使う。両試験イメージで CUDA Toolkit 13.2 と Orin の `sm_87` を指定する。[driver fork](https://github.com/carbuncle01/realsense-ros)・[上流 ROS driver リリース](https://github.com/realsenseai/realsense-ros/releases/tag/4.59.2)・[上流 SDK リリース](https://github.com/realsenseai/librealsense/releases/tag/v2.59.2)・[NVIDIA JetPack 7.2](https://developer.nvidia.com/embedded/jetpack/downloads/archive-7.2)
+公式 SDK `v2.59.2` と、公式 ROS driver `4.59.2` に SDK 入口診断を追加した `carbuncle01/realsense-ros` fork をそれぞれ commit で固定する。driver の変更は fork の `atd/d455-driver` で行い、Dockerfile の `REALSENSE_ROS_REVISION` を更新する。RSUSB を使用し、arm64 の NEON を ON とする。Jetson Orin の新規起動・ビルドでは、対話端末で SDK の CUDA モードを選ぶ。`--realsense-cuda off|cuda|zero-copy` で直接指定でき、省略した非対話実行では `zero-copy` を使う。`cuda` と `zero-copy` のイメージでは CUDA Toolkit 13.2 と Orin の `sm_87` を指定する。[driver fork](https://github.com/carbuncle01/realsense-ros) [上流 ROS driver リリース](https://github.com/realsenseai/realsense-ros/releases/tag/4.59.2) [上流 SDK リリース](https://github.com/realsenseai/librealsense/releases/tag/v2.59.2) [NVIDIA JetPack 7.2](https://developer.nvidia.com/embedded/jetpack/downloads/archive-7.2)
 
 SDK は CMake でライブラリを構築し、Viewer、サンプル、CLI ツール、Python binding、テスト、SDK 内蔵 DDS を省く。ROS 側は `realsense2_camera_msgs` と `realsense2_camera` をテスト無効で Debian パッケージ化する。車体の取付 TF は ATD の車両パッケージ、カメラ内部 TF は driver が配信する。
 

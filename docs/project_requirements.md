@@ -104,7 +104,7 @@
 - `scripts/tools/docker.sh` でセットアップ状態を項目ごとの `OK` / `FAIL` / `SKIP` として表示する。結果は `logs/docker/<host>/` に保存し、後から対話的に確認できるようにする。診断だけではホストへの導入や Docker 起動を行わない。
 - Isaac ROS CLI は apt 版を採用する。
 - Docker のカスタムは Isaac ROS CLI の YAML と追加 Dockerfile で対応する。
-- RealSense は標準の `realsense` layer をローカルの `realsense455` layer に置き換え、`isaac_ros → realsense455 → atd` の順で構築する。librealsense SDK のみ CUDA 無効とし、ベースの CUDA や他の Isaac ROS GPU 処理は無効化しない。
+- RealSense は標準の `realsense` layer をローカルの `realsense455` layer に置き換え、`isaac_ros → realsense455 → atd` の順で構築する。Jetson の `atd dev` は librealsense SDK の `zero-copy` を既定とし、`cuda` と `off` を選べる。Notebook の SDK は `off` とする。ベースの CUDA と他の Isaac ROS GPU 処理は無効化しない。
 - CLI 自体の source build を必要とする具体的な改修は、現時点では特定されていない。以前の `kart` の mount・起動処理の変更を ATD に移植することも未決定である。
 - source build の追加コストは必要に応じて許容するが、用途を特定せず CLI 全体の source 運用を必須にしない。
 - CLI の source build、Docker イメージの build、個別 ROS パッケージの source build を区別する。Isaac ROS 全パッケージの source build は決定していない。
@@ -216,7 +216,7 @@ bringup 実行中の可視化は今回の要件に含むが、アプリからの
 - 同リリースの Nvblox の D455 サンプルには、深度・カラー画像が統合されず地図が空になる既知問題が記載されている。
 - この問題を D455 を使う全処理の非対応と解釈しない。Nvblox 自体の採用も未決定である。
 - カメラ firmware、librealsense、realsense-ros は互換性のある組み合わせを確認し、環境構築時に版を記録する。
-- NVIDIA の基準は SDK `v2.56.3` / driver `r/4.56.3`。ATD の `realsense/d455-driver` では公式 SDK `v2.59.2` と、公式 driver `4.59.2` をベースにした `carbuncle01/realsense-ros` の commit を固定する。RSUSB と ROS driver の Debian パッケージ化を維持する。SDK の CUDA は通常無効とし、Jetson Orin の比較試験では CUDA のみと CUDA zero-copy 有効の構成を選べる。D455 の各ストリームは SDK コールバック入口で診断する。試験構成と実機検証は区別する。
+- NVIDIA の基準は SDK `v2.56.3` / driver `r/4.56.3`。ATD は公式 SDK `v2.59.2` と、公式 driver `4.59.2` をベースにした `carbuncle01/realsense-ros` の commit を固定する。RSUSB と ROS driver の Debian パッケージ化を維持する。Jetson の新規起動時は SDK の CUDA zero-copy を既定とする。D455 の各ストリームは SDK コールバック入口で診断する。試験構成と実機検証は区別する。
 - ユーザーが報告した過去の CUDA 有効構成での起動失敗について、CUDA が原因であったことや、この変更で解消することは未確認である。
 
 参照: [Isaac ROS 5 リリースノート](https://nvidia-isaac-ros.github.io/v/release-5.0/releases/index.html)、[RealSense セットアップ](https://nvidia-isaac-ros.github.io/v/release-5.0/getting_started/sensors/realsense_setup.html)、[ATD の RealSense layer](../docker/Dockerfile.realsense455)

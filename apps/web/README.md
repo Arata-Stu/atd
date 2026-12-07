@@ -156,7 +156,7 @@ Raceline の色は、保存された目標速度の最小値が青、中間値�
 
 全画面の右上にある「Jetson 接続設定」で USB（`192.168.55.1`）または Hotspot（`10.42.0.1`）を選ぶ。普段使う Wi-Fi の IP も名前を付けて登録できる。追加したプリセットは Notebook の同じブラウザで次回も選べる。「接続設定を保存」で選んだ宛先をライブ・コントローラ・データ転送に適用する。
 
-SSH ユーザーの初期値は `atd`。「SCP転送先のディレクトリ」で変更できる Jetson ホスト上の bag ディレクトリは `/home/atd/workspaces/atd/data/record/rosbags`、地図ディレクトリは `/home/atd/workspaces/atd/data/results/maps` が初期値で、実際の配置に合わせて変更できる。
+SSH ユーザーの初期値は `atd`。「SCP転送先のディレクトリ」で変更できる Jetson ホスト上の bag ディレクトリは `/home/atd/workspaces/atd/data/record/rosbags`、地図ディレクトリは `/home/atd/workspaces/atd/data/results/maps` が初期値で、実際の配置に合わせて変更できる。地図ディレクトリが未作成の場合は、親ディレクトリがあれば初回送信時に作成する。Jetson で結果保存先を変更した場合は、コンテナ内の `/data/results` にマウントした Jetson ホスト上のディレクトリに `/maps` を付けて指定する。
 
 Jetson からは一覧で選んだ停止済み bag を受信し、Notebook からは保存済みの地図を送信する。USB 用 IP 以外の宛先では、いずれも開始前に接続先を確認する。判定には転送先のホスト名・IP を使う。Notebook のネットワークインターフェースや実際の経路は検出していない。
 

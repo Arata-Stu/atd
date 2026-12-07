@@ -142,7 +142,16 @@ try:
     elif action=='inventory': result={'files':inventory(target)}
     elif action=='reserve':
         if not target.name.startswith('.atd-upload-'): raise ValueError('invalid stage')
-        target.mkdir(parents=False,exist_ok=False); result={'ok':True}
+        root=path(b['root'])
+        if not root.parent.is_dir():
+            raise ValueError(f'Jetson の地図保存先の親ディレクトリがありません。接続設定で Jetson ホスト上の地図ディレクトリを確認してください: {root}')
+        try:
+            # 初回は結果保存先の直下に地図ディレクトリだけを作成する。
+            root.mkdir(exist_ok=True)
+            target.mkdir(exist_ok=False)
+        except PermissionError as error:
+            raise ValueError(f'Jetson の地図保存先に SSH ユーザーが書き込めません: {root}') from error
+        result={'ok':True}
     elif action=='progress':
         if not re.fullmatch(r'\.atd-upload-[a-f0-9]{32}', target.name): raise ValueError('invalid stage')
         bundle=path(target,'bundle')

@@ -227,6 +227,30 @@ def test_transfer_paths_and_hash_publish(tmp_path):
     assert not stage.exists()
 
 
+def test_first_map_transfer_creates_only_the_leaf_map_directory(tmp_path):
+    results = tmp_path / 'results'
+    root = results / 'maps'
+    stage = '.atd-upload-' + 'a' * 32
+    payload = dict(action='reserve', root=str(root), relative=stage)
+
+    def reserve():
+        result = subprocess.run([sys.executable, '-c', REMOTE], input=json.dumps(payload), text=True, capture_output=True)
+        return result.returncode, json.loads(result.stdout)
+
+    code, response = reserve()
+    assert code != 0 and '接続設定' in response['error'] and str(root) in response['error']
+    assert not results.exists()
+    results.mkdir()
+    assert reserve() == (0, {'ok': True})
+    assert (root / stage).is_dir()
+    (root / stage).rmdir()
+    root.rmdir()
+    root.symlink_to(tmp_path, target_is_directory=True)
+    code, response = reserve()
+    assert code != 0 and 'symlink root refused' in response['error']
+    assert not (tmp_path / stage).exists()
+
+
 def test_symlink_escape_and_tamper(tmp_path):
     root = tmp_path / 'root'
     root.mkdir()

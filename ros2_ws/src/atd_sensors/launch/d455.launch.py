@@ -9,11 +9,14 @@ from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, GroupAction, IncludeLaunchDescription, LogInfo, OpaqueFunction
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration
-from launch_ros.actions import LoadComposableNodes
+from launch_ros.actions import LoadComposableNodes, SetParameter
 from launch_ros.descriptions import ComposableNode
 
 from atd_sensors import probe
 from atd_sensors.profile import DEFAULT_PATH, OVERRIDE_ARGUMENTS, driver_arguments, load, with_overrides
+
+
+EMITTER_PARAMETER = 'depth_module.emitter_enabled'
 
 
 def start_camera(context):
@@ -39,6 +42,7 @@ def start_camera(context):
             value = checked.get(name, parameter['default'])
             # The driver uses a bare empty default for tf_prefix. YAML would turn it into None.
             parameters[name] = yaml.safe_load(value) if value != '' else ''
+        parameters[EMITTER_PARAMETER] = 0
         camera = ComposableNode(package='realsense2_camera', plugin='realsense2_camera::RealSenseNodeFactory',
                                 name=checked['camera_name'], namespace=checked['camera_namespace'],
                                 parameters=[parameters], extra_arguments=[{'use_intra_process_comms': True}])
@@ -46,8 +50,11 @@ def start_camera(context):
             LoadComposableNodes(target_container=target, composable_node_descriptions=[camera])])]
     # Do not inherit unpublished driver overrides such as config_file/json_file_path.
     # They could replace the exact stream configuration validated above.
-    return [GroupAction(scoped=True, forwarding=False, actions=[IncludeLaunchDescription(
-        PythonLaunchDescriptionSource(str(source)), launch_arguments=checked.items())])]
+    # The driver declares the emitter as an SDK sensor option, outside rs_launch.py's arguments.
+    return [GroupAction(scoped=True, forwarding=False, actions=[
+        SetParameter(name=EMITTER_PARAMETER, value=0),
+        IncludeLaunchDescription(PythonLaunchDescriptionSource(str(source)), launch_arguments=checked.items()),
+    ])]
 
 
 def generate_launch_description():

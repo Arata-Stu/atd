@@ -40,7 +40,7 @@ def loaded_launch():
         'launch.launch_description_sources': module('launch.launch_description_sources',
                                                     PythonLaunchDescriptionSource=Action),
         'launch.substitutions': module('launch.substitutions', LaunchConfiguration=Configuration),
-        'launch_ros.actions': module('launch_ros.actions', LoadComposableNodes=Action),
+        'launch_ros.actions': module('launch_ros.actions', LoadComposableNodes=Action, SetParameter=Action),
         'launch_ros.descriptions': module('launch_ros.descriptions', ComposableNode=Action),
     }
     path = Path(__file__).resolve().parents[1] / 'launch/d455.launch.py'
@@ -69,7 +69,10 @@ class CameraLaunchTests(unittest.TestCase):
         self.assertEqual(len(actions), 1)
         self.assertTrue(actions[0].scoped)
         self.assertFalse(actions[0].forwarding)
-        include = actions[0].actions[0]
+        emitter, include = actions[0].actions
+        self.assertEqual(emitter.name, 'depth_module.emitter_enabled')
+        self.assertIs(type(emitter.value), int)
+        self.assertEqual(emitter.value, 0)
         self.assertEqual(include.args[0].args[0], '/share/realsense2_camera/launch/rs_launch.py')
         parameters = dict(include.launch_arguments)
         self.assertEqual(parameters['depth_module.infra_profile'], '848,480,60')
@@ -98,6 +101,8 @@ class CameraLaunchTests(unittest.TestCase):
         self.assertEqual((camera.namespace, camera.name, camera.plugin), ('camera', 'camera', 'realsense2_camera::RealSenseNodeFactory'))
         self.assertEqual(camera.extra_arguments, [{'use_intra_process_comms': True}])
         params, = camera.parameters
+        self.assertIs(type(params['depth_module.emitter_enabled']), int)
+        self.assertEqual(params['depth_module.emitter_enabled'], 0)
         self.assertIs(params['enable_color'], True)
         self.assertEqual(params['diagnostics_period'], 1.0)
         self.assertEqual((params['depth_module.exposure'], params['reconnect_timeout'], params['rosbag_filename']), (8500, 6., ''))

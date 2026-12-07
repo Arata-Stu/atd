@@ -237,7 +237,7 @@ Input は Jetson に Bluetooth 接続した DualSense の生入力・正規化�
    「軸の校正」中は、生入力と編集中の校正値からスティック・トリガーを画面にプレビューする。生入力には Linux の軸コード・名前・現在値を表示する。
 4. 同じ画面の操作割り当てで操舵・スロットル・操作要求の役割を設定する。こちらも設定開始 → 保存 → 再読込 → 全入力を離して操作要求の出力を再開する。二つの設定モードは独立しており、Joy 側が設定中なら teleop の要求も無効になる。
 
-物理配置は `/data/results/runs/input/dualsense.yaml`、役割設定は `/data/results/runs/input/teleop.yaml` に永続保存する。役割の初期値はすべて未割り当て。操舵・スロットルは標準軸と差し引く軸、倍率（負値で反転）を選択でき、ボタンは出力許可の要求・記録開始要求・記録終了要求へ割り当てる。保存済みと node への反映済みを区別し、未保存の編集中に監視更新で内容を置き換えない。接続先や bridge が変わった場合は設定を再取得してから操作する。
+物理配置は `/data/results/runs/input/dualsense.yaml`、役割設定は `/data/results/runs/input/teleop.yaml` に永続保存する。役割の初期値はすべて未割り当て。操舵・スロットルは標準軸と差し引く軸、倍率（負値で反転）を選択でき、ボタンは出力許可・記録開始・記録終了・VGL再照合の要求へ割り当てる。保存済みと node への反映済みを区別し、未保存の編集中に監視更新で内容を置き換えない。接続先や bridge が変わった場合は設定を再取得してから操作する。[VGL再照合の起動と操作](../../docs/bringup.md)
 
 `atd_teleop` は正規化した運転要求と操作イベントを配信する。DualSense 走行時は `atd_joy_drive` が操作権スイッチ、Joy の入力状態、Pico の操作経路を確認して CDC0 に運転指令を送る。記録ボタンのイベントは `atd_recording` が rosbag の開始・停止へ接続する。記録ボタンだけを割り当てた場合も記録操作は利用でき、運転用軸が未設定の間は運転要求が無効になる。詳細は [atd_joy](../../ros2_ws/src/atd_joy/README.md)、[atd_teleop](../../ros2_ws/src/atd_teleop/README.md)、[atd_interfaces](../../ros2_ws/src/atd_interfaces/README.md)を参照する。
 

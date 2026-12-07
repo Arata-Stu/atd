@@ -79,11 +79,11 @@ Profile load(const std::string & path)
   if (root["version"].as<int>() != 1) {throw std::invalid_argument("unsupported profile version");}
   keys(root["axes"], {"steering", "throttle"});
   const auto buttons = root["buttons"];
-  if (buttons["auto_enable"].IsDefined()) {
-    keys(buttons, {"enable", "record_start", "record_stop", "auto_enable"});
-  } else {
-    keys(buttons, {"enable", "record_start", "record_stop"});
+  std::set<std::string> button_keys{"enable", "record_start", "record_stop"};
+  for (const auto * optional : {"auto_enable", "vgl_trigger"}) {
+    if (buttons[optional].IsDefined()) {button_keys.insert(optional);}
   }
+  keys(buttons, button_keys);
   Profile result;
   result.steering = axis(root["axes"]["steering"]);
   result.throttle = axis(root["axes"]["throttle"]);
@@ -91,6 +91,7 @@ Profile load(const std::string & path)
   result.record_start = index(buttons["record_start"], button_names);
   result.record_stop = index(buttons["record_stop"], button_names);
   if (buttons["auto_enable"].IsDefined()) {result.auto_enable = index(buttons["auto_enable"], button_names);}
+  if (buttons["vgl_trigger"].IsDefined()) {result.vgl_trigger = index(buttons["vgl_trigger"], button_names);}
   result.validate();
   return result;
 }
@@ -114,6 +115,7 @@ YAML::Node profile_yaml(const Profile & profile)
   result["buttons"]["record_start"] = profile.record_start < 0 ? "" : button_names[profile.record_start];
   result["buttons"]["record_stop"] = profile.record_stop < 0 ? "" : button_names[profile.record_stop];
   result["buttons"]["auto_enable"] = profile.auto_enable < 0 ? "" : button_names[profile.auto_enable];
+  result["buttons"]["vgl_trigger"] = profile.vgl_trigger < 0 ? "" : button_names[profile.vgl_trigger];
   return result;
 }
 }  // namespace

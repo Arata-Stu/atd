@@ -11,7 +11,7 @@ import yaml
 AXES = ("left_x", "left_y", "right_x", "right_y", "l2", "r2", "dpad_x", "dpad_y")
 BUTTONS = ("cross", "circle", "triangle", "square", "l1", "r1", "l2", "r2",
            "create", "options", "ps", "l3", "r3", "dpad_up", "dpad_down", "dpad_left", "dpad_right")
-BUTTON_ROLES = ("enable", "auto_enable", "record_start", "record_stop")
+BUTTON_ROLES = ("enable", "auto_enable", "record_start", "record_stop", "vgl_trigger")
 
 
 def default_profile():
@@ -38,10 +38,9 @@ def validate(profile):
         raise ValueError("操作割り当ての version は整数 1 を指定してください")
     _keys(profile["axes"], ("steering", "throttle"))
     buttons = profile["buttons"]
-    if isinstance(buttons, dict) and "auto_enable" in buttons:
-        _keys(buttons, BUTTON_ROLES)
-    else:
-        _keys(buttons, ("enable", "record_start", "record_stop"))
+    required = ("enable", "record_start", "record_stop")
+    optional = ("auto_enable", "vgl_trigger")
+    _keys(buttons, (*required, *(role for role in optional if isinstance(buttons, dict) and role in buttons)))
     result = default_profile()
     for role, binding in profile["axes"].items():
         _keys(binding, ("axis", "subtract_axis", "scale"))
@@ -62,11 +61,11 @@ def validate(profile):
 
 
 def usable(profile):
-    """Driving needs both axes; recording can be used independently."""
+    """Driving needs both axes; event buttons can be used independently."""
     value = validate(profile)
     driving = all(binding['axis'] or binding['subtract_axis'] for binding in value['axes'].values())
-    recording = bool(value['buttons']['record_start'] or value['buttons']['record_stop'])
-    return bool(driving or recording)
+    events = any(value['buttons'][role] for role in ('record_start', 'record_stop', 'vgl_trigger'))
+    return bool(driving or events)
 
 
 class _UniqueLoader(yaml.SafeLoader):

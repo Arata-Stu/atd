@@ -7,7 +7,9 @@ import tempfile
 
 import yaml
 
-ROLES = ('recording', 'auxiliary_1', 'auxiliary_2')
+BASE_ROLES = ('recording', 'auxiliary_1', 'auxiliary_2')
+OPTIONAL_ROLES = ('vgl_trigger', 'record_mark')
+ROLES = (*BASE_ROLES, *OPTIONAL_ROLES)
 CHANNELS = tuple(range(3, 17))
 FIXED_ROLES = {'steering': 1, 'throttle': 2, 'authority': 3}
 
@@ -29,12 +31,12 @@ def validate(value):
         raise ValueError('version は整数1を指定してください')
     if type(value['debounce_ms']) is not int or not 0 <= value['debounce_ms'] <= 1000:
         raise ValueError('debounce_ms は0〜1000の整数を指定してください')
-    _keys(value['roles'], ROLES)
+    roles = value['roles']
+    _keys(roles, (*BASE_ROLES, *(role for role in OPTIONAL_ROLES if isinstance(roles, dict) and role in roles)))
     result = default_profile()
     result['debounce_ms'] = value['debounce_ms']
     used = set()
-    for role in ROLES:
-        binding = value['roles'][role]
+    for role, binding in roles.items():
         _keys(binding, ('channel', 'low_threshold', 'high_threshold', 'inverted'))
         channel = binding['channel']
         if type(channel) is not int or channel not in (0, *CHANNELS):

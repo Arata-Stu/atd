@@ -130,6 +130,7 @@ def test_older_bag_independent_channels_and_last_instant(history):
             [(timeline.CDC1, telemetry, START + NS//2)], duration=.5)
     meta = api.get(URL, params=dict(bag=BAG)).json()
     assert meta['duration_s'] == .5 and len(meta['warnings']) == 2
+    assert meta['record_marks'] == []
     assert any(timeline.CDC0 in warning for warning in meta['warnings'])
     assert any('記録型' in warning for warning in meta['warnings'])
     window = api.get(URL + '/window', params=dict(bag=BAG, start_s=0, end_s=.5)).json()
@@ -137,6 +138,34 @@ def test_older_bag_independent_channels_and_last_instant(history):
     assert not window['joy'] and row['start_s'] == .5 < row['end_s']
     assert (row['rx_mode_us'], row['authority_channel'], row['ch3_raw'], row['servo_us'], row['esc_us']) == (None,) * 5
     assert row['control_source'] == 'host' and row['pwm_enabled'] is None
+
+
+def test_record_memos_count_rapid_presses_and_seek_to_long_press_start(history):
+    api, store, timeline = history
+
+    def event(pressed, receipt, action, source='propo'):
+        message = SimpleNamespace(header=header('', pressed), action=action, source=source)
+        return timeline.RC_EVENTS, message, START + round(receipt * NS)
+
+    messages = [
+        event(.2, .31, timeline.RECORD_MARK),
+        event(.2, .32, timeline.RECORD_MARK),  # Duplicate does not count twice.
+        event(.6, .71, timeline.RECORD_MARK),
+        event(.8, .81, 3),  # VGL is not a recording memo.
+        event(.9, .91, timeline.RECORD_MARK, source='joy'),
+        event(1., 1.11, timeline.RECORD_MARK),
+        event(1., 2.01, timeline.RECORD_MARK_LONG),
+        event(1.05, 2.06, timeline.RECORD_MARK_LONG),  # The press was absent from the bag.
+        event(2.15, 2.26, timeline.RECORD_MARK),
+    ]
+    extract(store, timeline, {timeline.RC_EVENTS:(len(messages), '')}, messages, duration=3)
+    response = api.get(URL, params=dict(bag=BAG))
+    assert response.status_code == 200, response.text
+    assert response.json()['record_marks'] == [
+        dict(time_s=.2, press_count=2, long_press=False),
+        dict(time_s=1., press_count=1, long_press=True),
+        dict(time_s=2.15, press_count=1, long_press=False),
+    ]
 
 
 def test_window_returns_the_recorded_authority_channel_for_its_session(history):

@@ -24,13 +24,20 @@ struct Rig
     sample.sbus_fresh = true;
     sample.channels.fill(992);
   }
-  std::vector<uint8_t> tick(bool advance_sbus = true)
+  std::vector<Event> frame(bool advance_sbus = true)
   {
     now += 0.02;
     ++sample.sequence;
     sample.board_us += 20000;
+    sample.stamp_ns += 20000000;
     if (advance_sbus) {++sample.sbus_frames;}
     return core.input(sample, now);
+  }
+  std::vector<uint8_t> tick(bool advance_sbus = true)
+  {
+    std::vector<uint8_t> actions;
+    for (const auto & event : frame(advance_sbus)) {actions.push_back(event.action);}
+    return actions;
   }
   std::vector<uint8_t> settle(uint16_t raw, size_t channel = 4)
   {
@@ -171,6 +178,64 @@ int main()
     r.core.profile(p);
     check(r.settle(200, 3).empty(), "freed CH3 establishes baseline");
     check(r.settle(1800, 3) == std::vector<uint8_t>{1}, "freed CH3 can start recording");
+  }
+  {
+    Rig r;
+    auto profile = r.core.profile();
+    profile.roles[vgl_trigger_role].channel = 7;
+    r.core.profile(profile);
+    check(r.settle(1800, 7).empty(), "VGL switch held at startup must only establish baseline");
+    check(r.settle(200, 7).empty(), "VGL release does not trigger");
+    r.sample.channels[6] = 1800;
+    check(r.tick().empty(), "VGL trigger observes debounce");
+    check(r.settle(992, 7).empty(), "short press does not trigger VGL");
+    check(r.settle(1800, 7) == std::vector<uint8_t>{3}, "stable active transition triggers VGL once");
+    check(r.settle(1800, 7).empty(), "held VGL switch does not repeat");
+    check(r.core.configure(true, r.now), "VGL configuration can start");
+    check(r.settle(200, 7).empty() && r.settle(1800, 7).empty(), "configuration suppresses VGL events");
+    check(r.core.configure(false, r.now) && r.settle(1800, 7).empty(), "resuming while active only baselines");
+    r.sample.instance_id = "new-vgl-session";
+    check(r.settle(1800, 7).empty(), "reconnecting while active only baselines");
+    profile.roles[vgl_trigger_role].inverted = true;
+    r.core.profile(profile);
+    check(r.settle(1800, 7).empty(), "inverted VGL baseline");
+    check(r.settle(200, 7) == std::vector<uint8_t>{3}, "inverted switch triggers at low raw");
+    check(r.settle(200).empty(), "recording baseline with VGL assigned");
+    check(r.settle(1800) == std::vector<uint8_t>{1}, "VGL assignment leaves recording edges intact");
+  }
+  {
+    Rig r;
+    auto profile = r.core.profile();
+    profile.roles[record_mark_role].channel = 7;
+    r.core.profile(profile);
+    check(r.settle(1800, 7).empty(), "a held marker button at startup only establishes baseline");
+    for (int i = 0; i < 55; ++i) {check(r.frame().empty(), "baseline must not turn into a long press");}
+    check(r.settle(200, 7).empty(), "release is not a press");
+    r.sample.channels[6] = 1800;
+    const auto press_stamp = r.sample.stamp_ns + 20000000;
+    std::vector<Event> events;
+    for (int i = 0; i < 62; ++i) {
+      auto current = r.frame();
+      events.insert(events.end(), current.begin(), current.end());
+      if (i < 5) {check(events.empty(), "a marker must pass debounce before publishing");}
+      if (i < 50) {check(events.size() < 2, "long press must reach a full second");}
+    }
+    check(events.size() == 2 && events[0].action == 4 && events[1].action == 5,
+      "the press and its long-press update each publish once");
+    check(events[0].stamp_ns == press_stamp && events[1].stamp_ns == press_stamp,
+      "the long-press update points at the original button press");
+    check(r.settle(200, 7).empty(), "release after a long press does not create another marker");
+    for (int i = 0; i < 2; ++i) {
+      check(r.settle(1800, 7) == std::vector<uint8_t>{4}, "each quick press creates its own marker");
+      check(r.settle(200, 7).empty(), "short press releases are silent");
+    }
+    check(r.settle(1800, 7) == std::vector<uint8_t>{4}, "press is recorded before an interruption");
+    r.sample.instance_id = "marker-reconnected";
+    for (int i = 0; i < 60; ++i) {check(r.frame().empty(), "reconnect must cancel a pending long press");}
+    check(r.core.configure(true, r.now), "enter marker configuration");
+    check(r.settle(200, 7).empty() && r.settle(1800, 7).empty(), "configuration suppresses markers");
+    check(r.core.configure(false, r.now), "resume marker input");
+    for (int i = 0; i < 60; ++i) {check(r.frame().empty(), "resume held button must not create a marker");}
   }
   std::cout << "RC roles: mapping, debounce, baseline, freshness, reconnect and invalid input passed\n";
 }

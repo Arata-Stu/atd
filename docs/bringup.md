@@ -29,6 +29,14 @@
 
 Jetson の `localization` と `autonomous` は D455、cuVSLAM、cuVGL を `/atd_localization_container` にロードする。ステレオ画像は同じプロセス内で渡し、rosbag など別プロセスの購読者には loopback UDP で配信する。保存地図の補正元は `map_correction_source:=cuvslam`（既定）または `map_correction_source:=vgl` で選ぶ。後者は `vgl_frequency:=1.0` で毎秒1回を目安に照合し、`0` で初回成功後は手動要求を待つ。
 
+手動でVGL再照合を要求するには、ATD Studio の「コントローラ」を開く。「プロポ・Pico」なら空いている CH、「Bluetooth コントローラ → 操作の役割」なら空いているボタンを「VGL再照合」に割り当て、保存・再読込・操作要求の再開を行う。プロポは安定した低側から高側への切替、DualSense は新しい押下で、Jetson から `/localization/request_hint` を呼ぶ。サービスの受理は Jetson のログ、実際の照合結果は VGL 診断と ATD Studio の「ライブ」で確認する。
+
+初回成功後の地図補正を手動要求で行う起動例。
+
+```bash
+./scripts/bringup.sh localization map_id:=course_a map_correction_source:=vgl vgl_frequency:=0
+```
+
 Hobbywing RPM と D455 ジャイロの独立 EKF は、Web UI「車両設定」の保存済み RPM 校正値を `manual` / `localization` / `autonomous` の起動時に読み込む。`manual` では地図なしで `/localization/rpm_imu/odom` を確認できる。Pico 入力、D455 のジャイロ、カメラ取付 TF が有効で、最初の回転パルスを検出した後に配信を始める。その回だけ値を上書きする場合は `localization` / `autonomous` で `rpm_pulses_per_meter` を指定する。[校正・記録・比較の手順](../ros2_ws/src/atd_localization/README.md#hobbywing-rpmd455-ジャイロと地図補正の比較)
 
 ## 地図なしFTGを実機センサーで評価する

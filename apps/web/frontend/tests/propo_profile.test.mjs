@@ -33,6 +33,30 @@ test('RC roles follow the detected authority channel', () => {
   assert.equal(propoProfileIssue(value, available), '');
   assert.match(propoProfileIssue(value, [4, 5, 6]), /接続先で利用できる/);
 });
+test('VGL uses a free channel and is unassigned in legacy profiles', () => {
+  const legacy = profile(), updated = profile();
+  updated.roles.vgl_trigger = binding();
+  assert.equal(samePropoProfile(legacy, updated), true);
+  updated.roles.recording.channel = 6;
+  updated.roles.vgl_trigger.channel = 6;
+  assert.match(propoProfileIssue(updated), /同じチャンネル/);
+  updated.roles.vgl_trigger.channel = 7;
+  assert.equal(propoProfileIssue(updated), '');
+  assert.equal(propoVisibleChannelCount(6, updated), 10);
+  assert.equal(samePropoProfile(legacy, updated), false);
+});
+test('Recording memo can use CH7 with VGL on CH4 and recording on CH6', () => {
+  const value = profile();
+  value.roles.recording.channel = 6;
+  value.roles.vgl_trigger = binding(4);
+  value.roles.record_mark = binding(7);
+  assert.equal(propoProfileIssue(value, [3, 4, 6, 7]), '');
+  assert.equal(propoVisibleChannelCount(6, value), 10);
+  value.roles.record_mark.channel = 4;
+  assert.match(propoProfileIssue(value, [3, 4, 6, 7]), /同じチャンネル/);
+  value.roles.record_mark.channel = 5;
+  assert.match(propoProfileIssue(value, [3, 4, 6, 7]), /接続先で利用できる/);
+});
 test('PWM equivalent uses the reference firmware endpoints, center and integer rounding', () => {
   for (const [raw, pulse] of [[0, 1000], [171, 1000], [172, 1000], [173, 1001], [582, 1250],
       [991, 1499], [992, 1500], [993, 1501], [1401, 1750], [1810, 1999], [1811, 2000], [2047, 2000]]) {

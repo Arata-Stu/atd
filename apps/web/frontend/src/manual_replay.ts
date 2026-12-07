@@ -19,7 +19,10 @@ export interface DriveReplay {
   bag: string; ready: boolean; duration_s: number | null; max_window_s: number; job_id: string | null; warnings: string[];
   speed_sources: {id: string; label: string}[]; default_speed_source: string | null;
   speed_reason: string; imu_reason: string; can_generate_vo: boolean; vo_job_id: string | null; vo_reason: string;
+  record_marks?: RecordMark[];
 }
+
+export interface RecordMark { time_s: number; press_count: number; long_press: boolean }
 
 export function windowAt(time: number, duration: number, width: number): Span {
   const last = Math.max(0, Math.ceil(duration / width) - 1);

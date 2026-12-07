@@ -6,7 +6,7 @@
 
 `JoyDriveMode` は Jetson 内で手動介入と自動運転許可を切り替えるための入力。 `command.enable_requested` は手動介入ボタンの保持、`autonomous_pressed` は自動許可ボタンの現在の押下状態を表す。車両出力を担当するノードが押下の立ち上がり、操作権、停止、中立を確認する。
 
-`OperatorEvent` は `RECORD_START` / `RECORD_STOP` の一回の要求。記録の開始・終了成功を表す通知ではない。
+`OperatorEvent` は `RECORD_START` / `RECORD_STOP` / `VGL_TRIGGER` の操作要求と、記録メモの `RECORD_MARK` / `RECORD_MARK_LONG` を運ぶ。長押しの通知は最初の押下と同じ `header.stamp` を使う。記録や再照合の結果は各処理の状態で確認する。
 
 `JoyDriveStatus` は手動走行 node が受けた CDC0 の基板報告と、その node の操作状態を保持する。`has_report` のあるフレームには 操作権スイッチの受信値、サーボ・ESC の出力パルス幅 [µs]、Pico の経路・異常・連番が入る。`joy_active` は HOST 経路を確立した DualSense 手動走行の状態。`header.stamp` は直近の基板報告のホスト受信時刻である。
 

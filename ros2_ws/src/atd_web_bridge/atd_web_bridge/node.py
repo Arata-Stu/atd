@@ -346,7 +346,7 @@ class BridgeNode(ObservationNode):
                 if not profile_state['applied']:
                     raise ValueError('保存した操作割り当てを再読込してから出力を再開してください')
                 if not teleop_profiles.usable(profile_state['profile']):
-                    raise ValueError('操舵とスロットル、または記録開始／停止ボタンを割り当ててください')
+                    raise ValueError('操舵とスロットル、または記録／VGL再照合ボタンを割り当ててください')
             request = SetBool.Request(data=body['enabled'])
         client = self.teleop_clients['reload' if reloading else 'configure']
         if not client.wait_for_service(timeout_sec=.5):

@@ -292,6 +292,27 @@ void empty_or_enable_only_profile_cannot_resume()
   check(rig.send() == std::vector<uint8_t>{2}, "stop-only recording profile remains usable");
 }
 
+void vgl_only_requires_a_new_press()
+{
+  Rig rig;
+  Profile profile;
+  profile.vgl_trigger = 3;
+  rig.core.set_profile(profile);
+  rig.buttons[3] = 1;
+  check(rig.send().empty(), "held VGL button at startup must not trigger");
+  rig.buttons[3] = 0;
+  check(rig.send().empty() && rig.core.events_ready(0), "released VGL-only profile arms events");
+  rig.buttons[3] = 1;
+  check(rig.send() == std::vector<uint8_t>{3}, "new VGL button press triggers once");
+  check(rig.send().empty() && !rig.core.output(0).valid, "holding VGL does not repeat or enable driving");
+  rig.core.source("reconnected", true, 0);
+  check(rig.send().empty(), "reconnect with a held VGL button must not trigger");
+  rig.buttons[3] = 0;
+  check(rig.send().empty(), "release does not trigger");
+  rig.buttons[3] = 1;
+  check(rig.send() == std::vector<uint8_t>{3}, "VGL triggers on a fresh press after reconnect");
+}
+
 int main()
 {
   mapping_and_limits();
@@ -302,5 +323,6 @@ int main()
   recording_only_never_enables_driving();
   recording_only_keeps_freshness_release_and_reconnect_guards();
   empty_or_enable_only_profile_cannot_resume();
+  vgl_only_requires_a_new_press();
   std::cout << "teleop core: mapping, events, freshness, sessions, configuration, malformed input passed\n";
 }

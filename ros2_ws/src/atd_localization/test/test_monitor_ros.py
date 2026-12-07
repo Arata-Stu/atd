@@ -8,17 +8,72 @@ import time
 import pytest
 
 rclpy = pytest.importorskip('rclpy')
-from atd_interfaces.msg import LocalizationStatus
+from atd_interfaces.msg import LocalizationStatus, OperatorEvent
 from ament_index_python.packages import get_package_prefix
 from diagnostic_msgs.msg import DiagnosticArray, DiagnosticStatus, KeyValue
 from geometry_msgs.msg import PoseWithCovarianceStamped, TransformStamped
 from nav_msgs.msg import Odometry
 from rclpy.context import Context
+from rclpy.duration import Duration
 from rclpy.executors import SingleThreadedExecutor
 from rclpy.node import Node
 from sensor_msgs.msg import CameraInfo
 from std_srvs.srv import Trigger
 from tf2_msgs.msg import TFMessage
+
+
+@pytest.mark.parametrize(('topic', 'source'), [('/teleop/events', 'joy'), ('/rc/events', 'propo')])
+def test_operator_vgl_event_calls_existing_trigger_service(topic, source):
+    context = Context()
+    domain = 110 + os.getpid() % 50
+    rclpy.init(context=context, domain_id=domain)
+    driver = Node('vgl_operator_test', context=context)
+    executor = SingleThreadedExecutor(context=context)
+    executor.add_node(driver)
+    requests = []
+
+    def trigger(_, response):
+        requests.append(True)
+        response.success = True
+        return response
+
+    driver.create_service(Trigger, '/localization/request_hint', trigger)
+    publisher = driver.create_publisher(OperatorEvent, topic, 10)
+    executable = Path(get_package_prefix('atd_localization')) / 'lib/atd_localization/vgl_operator_trigger'
+    with subprocess.Popen([str(executable)], env={**os.environ, 'ROS_DOMAIN_ID': str(domain)}) as operator:
+        def spin_for(seconds, done=lambda: False):
+            deadline = time.monotonic() + seconds
+            while not done() and time.monotonic() < deadline:
+                assert operator.poll() is None
+                executor.spin_once(timeout_sec=.05)
+
+        def send(action, event_source=source, age=0):
+            event = OperatorEvent(action=action, source=event_source)
+            event.header.stamp = (driver.get_clock().now() - Duration(seconds=age)).to_msg()
+            publisher.publish(event)
+
+        try:
+            spin_for(8, publisher.get_subscription_count)
+            assert publisher.get_subscription_count() == 1
+            send(OperatorEvent.RECORD_START)
+            send(OperatorEvent.VGL_TRIGGER, event_source='wrong-input')
+            send(OperatorEvent.VGL_TRIGGER, age=2)
+            spin_for(.3)
+            assert not requests
+            send(OperatorEvent.VGL_TRIGGER)
+            spin_for(5, lambda: requests)
+            spin_for(.3)
+            assert requests == [True]
+        finally:
+            if operator.poll() is None:
+                operator.send_signal(signal.SIGINT)
+                try:
+                    operator.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    operator.kill()
+            executor.shutdown()
+            driver.destroy_node()
+            rclpy.shutdown(context=context)
 
 
 @pytest.mark.parametrize('correction_source', ['cuvslam', 'vgl'])

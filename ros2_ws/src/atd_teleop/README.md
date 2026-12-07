@@ -14,7 +14,7 @@ Jetson の `atd_joy` が正規化した入力に、操舵・駆動要求と操�
 | 配信 | `/teleop/command` | atd_interfaces/msg/DriveCommand | 既定100Hz、source=joy。利用不可時は valid=false・中立・enable=false |
 | 配信 | `/teleop/drive_command` | atd_interfaces/msg/DriveCommand | Jetson での手動走行用。enable が未割り当て、または割り当てボタンを保持中の有効な操作を配信。入力無効・ボタン解放時は valid=false・両軸0 |
 | 配信 | `/teleop/drive_mode` | atd_interfaces/msg/JoyDriveMode | Jetson 内の手動・自動切替用。手動介入と自動許可のボタン、操舵とスロットルがすべて割当済みのときだけ有効 |
-| 配信 | `/teleop/events` | atd_interfaces/msg/OperatorEvent | RECORD_START / RECORD_STOP の新規押下だけ。一回の要求であり、記録成功通知ではない |
+| 配信 | `/teleop/events` | atd_interfaces/msg/OperatorEvent | RECORD_START / RECORD_STOP / VGL_TRIGGER の新規押下による操作要求 |
 | 配信 | `/teleop/status` | std_msgs/msg/String | 1Hzと状態変化時。設定状態、理由、active profile、入力セッション、要求値 |
 
 topic は namespace 相対。QoS は ROS 側で reliable / volatile / keep-last depth1 を指定する。`header.stamp` は元の Joy 時刻を保持し、周期再配信で更新しない。同一・過去の入力 stamp は鮮度を更新しない。watchdog は ROS 時刻ではなく steady clock を使う。下流の指令期限監視や基板 firmware の通信監視は別途必要。
@@ -41,7 +41,7 @@ buttons:
 
 `enable` は手動介入ボタンの保持、`auto_enable` は自動走行許可に使う。従来の version 1 で `auto_enable` を省略している場合は未割当として読み込む。切替の起動と運転条件は [bringup](../../../docs/bringup.md#dualsense-で手動介入自動運転を切り替える) を参照する。
 
-運転要求には `steering` / `throttle` の両方に入力軸が必要。記録専用なら開始・停止ボタンを割り当てて再開できる。この場合はイベントを配信し、運転要求は中立・無効を維持する。`/teleop/status` の `ready` は運転要求、`events_ready` は操作イベントの利用可否を表す。Python の `atd_teleop_tools.profile` と C++ の読み込みが schema を検査する。保存は検証後の atomic rename。
+運転要求には `steering` / `throttle` の両方に入力軸が必要。記録開始・停止、または `vgl_trigger` だけの設定でも操作イベントを再開できる。この場合はイベントを配信し、運転要求は中立・無効を維持する。既存の version 1 で `vgl_trigger` が省略されていれば未割当として扱う。`/teleop/status` の `ready` は運転要求、`events_ready` は操作イベントの利用可否を表す。Python の `atd_teleop_tools.profile` と C++ の読み込みが schema を検査する。保存は検証後の atomic rename。
 
 | service | 型 | 内容 |
 | --- | --- | --- |

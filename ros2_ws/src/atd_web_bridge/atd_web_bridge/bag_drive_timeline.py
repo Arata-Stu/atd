@@ -19,9 +19,12 @@ JOY = '/teleop/command'
 CDC0 = '/vehicle/joy_drive/status'
 CDC1 = '/vehicle/pico/telemetry'
 PICO_STATUS = '/vehicle/pico/status'
+RC_EVENTS = '/rc/events'
+RECORD_MARK = 4
+RECORD_MARK_LONG = 5
 TYPES = {JOY: 'DriveCommand', CDC0: 'JoyDriveStatus', CDC1: 'PicoTelemetry'}
 ROS_TYPES = {**{topic: 'atd_interfaces/msg/' + name for topic, name in TYPES.items()},
-             PICO_STATUS: 'std_msgs/msg/String', **MOTION_TYPES}
+             PICO_STATUS: 'std_msgs/msg/String', RC_EVENTS: 'atd_interfaces/msg/OperatorEvent', **MOTION_TYPES}
 NANO = 1_000_000_000
 TTL = {JOY: round(NANO * JOY_TIMEOUT_S), CDC0: round(NANO * CDC0_TIMEOUT_S),
        CDC1: round(NANO * CDC1_DEFAULT_TIMEOUT_S)}
@@ -222,11 +225,28 @@ def write_boards(rows, output, propo, end, authority_channels):
     propo.flush()
 
 
+def index_record_mark(db, msg, start, receipt):
+    if msg is None or msg.source != 'propo' or msg.action not in (RECORD_MARK, RECORD_MARK_LONG):
+        return
+    stamp = msg.header.stamp
+    if stamp.sec < 0 or not 0 <= stamp.nanosec < NANO:
+        return
+    press = stamp.sec * NANO + stamp.nanosec
+    if not 0 < press <= receipt:
+        return
+    if msg.action == RECORD_MARK:
+        time = (press if press >= start else receipt) - start
+        db.execute('INSERT OR IGNORE INTO record_marks VALUES (?,?,0)', (press, time))
+    else:
+        db.execute('UPDATE record_marks SET long_press=1 WHERE press_ns=?', (press,))
+
+
 def build_index(db, start, duration, topics, messages, stereo_ready=False):
     """messages は (topic, デコード済み msg または復号失敗時 None, bag 受信 ns)。"""
     db.executescript('''
         CREATE TABLE bag(start_ns INTEGER NOT NULL, duration_ns INTEGER NOT NULL, stereo_ready INTEGER NOT NULL DEFAULT 0);
         CREATE TABLE topics(topic TEXT PRIMARY KEY, messages INTEGER NOT NULL, reason TEXT NOT NULL);
+        CREATE TABLE record_marks(press_ns INTEGER PRIMARY KEY, t INTEGER NOT NULL, long_press INTEGER NOT NULL);
         CREATE TABLE joy(t INTEGER PRIMARY KEY, until_ns INTEGER NOT NULL, steering REAL NOT NULL, throttle REAL NOT NULL);
         CREATE TABLE propo(t INTEGER PRIMARY KEY, until_ns INTEGER NOT NULL, throttle_raw INTEGER NOT NULL);
         CREATE TABLE board(t INTEGER PRIMARY KEY, until_ns INTEGER NOT NULL, ch3 TEXT, control_source TEXT,
@@ -254,6 +274,9 @@ def build_index(db, start, duration, topics, messages, stereo_ready=False):
         last_receipt[topic] = receipt
         if topic == PICO_STATUS:
             collect_authority(settings, msg)
+            continue
+        if topic == RC_EVENTS:
+            index_record_mark(db, msg, start, receipt)
             continue
         if topic in MOTION_TYPES:
             motion.read(topic, msg, receipt)

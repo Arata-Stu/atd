@@ -184,6 +184,9 @@ public:
 private:
   void on_event(const atd_interfaces::msg::OperatorEvent & event, const std::string & expected)
   {
+    using Event = atd_interfaces::msg::OperatorEvent;
+    if (event.action == Event::VGL_TRIGGER || event.action == Event::RECORD_MARK ||
+      event.action == Event::RECORD_MARK_LONG) {return;}
     const auto stamp = static_cast<int64_t>(event.header.stamp.sec) * 1000000000LL + event.header.stamp.nanosec;
     std::lock_guard lock(mutex_);
     const bool valid_stamp = event.header.stamp.sec >= 0 && event.header.stamp.nanosec < 1000000000U;

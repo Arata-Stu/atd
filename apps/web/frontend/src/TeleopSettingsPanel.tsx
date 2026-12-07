@@ -1,14 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
 import { api } from './api';
 import { Icon, Tag } from './workspace_ui';
-import { TELEOP_BUTTON_ROLES, sameTeleopProfile, teleopCanResume, teleopConnectionMatches, teleopEventReasonText, teleopFresh, teleopPreview, teleopProfileIssue, teleopReasonText, teleopRecordingAssigned, teleopRolesAssigned } from './teleop_profile';
+import { TELEOP_BUTTON_ROLES, sameTeleopProfile, teleopCanResume, teleopConnectionMatches, teleopEventReasonText, teleopEventsAssigned, teleopFresh, teleopPreview, teleopProfileIssue, teleopReasonText, teleopRolesAssigned } from './teleop_profile';
 import type { AxisRole, BridgeIdentity, ButtonRole, JoySample, TeleopProfile, TeleopProfileResult, TeleopState } from './teleop_profile';
 
 const AXIS_LABELS: Record<string, string> = { left_x: '左スティック X', left_y: '左スティック Y', right_x: '右スティック X', right_y: '右スティック Y', l2: 'L2', r2: 'R2', dpad_x: '十字キー X', dpad_y: '十字キー Y' };
 export const BUTTON_LABELS: Record<string, string> = { cross: '×', circle: '○', triangle: '△', square: '□', l1: 'L1', r1: 'R1', l2: 'L2', r2: 'R2', create: 'Create', options: 'Options', ps: 'PS', l3: 'L3', r3: 'R3', dpad_up: '↑', dpad_down: '↓', dpad_left: '←', dpad_right: '→' };
 const ROLE_LABELS: Record<ButtonRole, string> = {
   enable: '手動運転介入（押している間）', auto_enable: '自動運転許可（停止付近で押す）',
-  record_start: '記録開始の要求', record_stop: '記録終了の要求',
+  record_start: '記録開始の要求', record_stop: '記録終了の要求', vgl_trigger: 'VGL再照合',
 };
 
 export function TeleopSettingsPanel({ normalized, inputReady, inputReceivedAt, notify, onDirty }: {
@@ -27,7 +27,7 @@ export function TeleopSettingsPanel({ normalized, inputReady, inputReceivedAt, n
   const configuring = fresh && matching && status?.status?.configuring === true;
   const applied = saved && fresh && matching && status?.status?.profile_valid === true && sameTeleopProfile(persisted, status.status.profile);
   const issue = profile ? teleopProfileIssue(profile) : '', driveAssigned = !!profile && teleopRolesAssigned(profile);
-  const recordingAssigned = !!profile && teleopRecordingAssigned(profile), canResume = !!profile && teleopCanResume(profile);
+  const eventsAssigned = !!profile && teleopEventsAssigned(profile), canResume = !!profile && teleopCanResume(profile);
   const inputFresh = inputReady && inputReceivedAt > 0 && Math.max(0, now - inputReceivedAt) <= 3000;
   const preview = profile ? teleopPreview(profile, normalized, inputFresh) : null;
 
@@ -86,13 +86,13 @@ export function TeleopSettingsPanel({ normalized, inputReady, inputReceivedAt, n
   }
   const selectOptions = (names: string[], labels: Record<string, string>) => <><option value="">未割当</option>{names.map(name => <option value={name} key={name}>{labels[name] || name} ({name})</option>)}</>;
 
-  return <section className="content-card input-config" aria-label="運転操作の割り当て" style={{ marginTop: 22 }}>
-    <div className="card-heading"><h3>運転・記録操作の割り当て</h3><Tag>{dirty ? '未保存' : !saved ? '未設定' : applied ? '反映済み' : fresh && matching ? '未反映' : '反映未確認'}</Tag></div>
+  return <section className="content-card input-config" aria-label="操作の役割" style={{ marginTop: 22 }}>
+    <div className="card-heading"><h3>操作の役割</h3><Tag>{dirty ? '未保存' : !saved ? '未設定' : applied ? '反映済み' : fresh && matching ? '未反映' : '反映未確認'}</Tag></div>
     <div className="input-config-body">
-      <p>標準軸・ボタンに、操舵・スロットル・記録操作の役割を割り当てます。設定はJetsonに保存します。</p>
+      <p>標準軸・ボタンに操舵・スロットル、記録、VGL再照合を割り当てます。設定はJetsonに保存します。</p>
       {(error || !fresh) && <p className="inline-note">{error || statusError || status?.message || 'Jetsonの操作設定状態を受信していません。入力を起動し、接続設定を確認してください。'}</p>}
       {profile && status?.connected && !matching && <p className="inline-note">接続先またはJetsonの起動状態が変わりました。編集中の内容は保持しています。設定を再取得してから操作してください。</p>}
-      <div className="config-mode-bar"><Icon name="info" size={17}/><p>{configuring ? '設定中は運転指令と記録イベントを止めます。保存・再読込後、全入力を離して操作要求を再開します。' : '記録ボタンだけを割り当てる使い方もできます。操作要求の再開は走行許可とは別の操作です。'}</p></div>
+      <div className="config-mode-bar"><Icon name="info" size={17}/><p>{configuring ? '設定中は運転指令と操作イベントを止めます。保存・再読込後、全入力を離して操作要求を再開します。' : '記録・VGL再照合のボタンは走行用の割り当てなしでも使えます。'}</p></div>
       <div className="button-row wrapping">
         <button className="button" disabled={!fresh || !matching || busy || configuring} onClick={() => void run(async () => { await service('configure', { enabled: true }); notify('役割設定モードを要求しました'); })}>役割設定を開始</button>
         <button className="button primary" disabled={!profile || !configuring || busy || !!issue || (!dirty && saved)} onClick={() => void run(async () => {
@@ -101,7 +101,7 @@ export function TeleopSettingsPanel({ normalized, inputReady, inputReceivedAt, n
           notify('役割を保存しました。「役割を再読込」でJetsonに反映してください');
         })}><Icon name="save" size={15}/>役割を保存</button>
         <button className="button" disabled={!configuring || !saved || dirty || busy} onClick={() => void run(async () => { await service('reload', {}); notify('役割を再読込しました。全入力を離して操作要求を再開できます'); })}>役割を再読込</button>
-        <button className="button" disabled={!configuring || !applied || dirty || busy || !inputFresh || !canResume} onClick={() => void run(async () => { await service('configure', { enabled: false }); notify(driveAssigned ? '操作要求の再開を要求しました。走行許可は別途必要です' : '記録操作の再開を要求しました。運転指令は無効のままです'); })}>操作要求を再開</button>
+        <button className="button" disabled={!configuring || !applied || dirty || busy || !inputFresh || !canResume} onClick={() => void run(async () => { await service('configure', { enabled: false }); notify(driveAssigned ? '操作要求の再開を要求しました。走行許可は別途必要です' : 'ボタンの操作要求の再開を要求しました'); })}>操作要求を再開</button>
         <button className="button" disabled={busy} onClick={() => {
           if (dirty && !window.confirm('未保存の役割設定を破棄して、Jetsonから再取得しますか？')) return;
           void run(readProfile);
@@ -126,13 +126,13 @@ export function TeleopSettingsPanel({ normalized, inputReady, inputReceivedAt, n
         </div>
         <p className="small-note">スロットルは（＋側の入力 − −側の入力）× 倍率です。R2 と L2 を同じ深さまで押すと中立になります。</p>
         <div className="mapping-scroll"><table className="mapping-table"><thead><tr><th>ボタンの役割</th><th>標準ボタン</th></tr></thead><tbody>
-          {TELEOP_BUTTON_ROLES.map(role => <tr key={role}><td><strong>{ROLE_LABELS[role]}</strong></td><td><select aria-label={ROLE_LABELS[role]} disabled={!configuring || busy} value={profile.buttons[role] ?? ''} onChange={e => editButton(role, e.target.value)}>{selectOptions(buttons, BUTTON_LABELS)}</select></td></tr>)}
+          {TELEOP_BUTTON_ROLES.filter(role => role !== 'vgl_trigger' || Object.hasOwn(profile.buttons, role)).map(role => <tr key={role}><td><strong>{ROLE_LABELS[role]}</strong>{role === 'vgl_trigger' && <small>押すと Jetson で再照合を要求</small>}</td><td><select aria-label={ROLE_LABELS[role]} disabled={!configuring || busy} value={profile.buttons[role] ?? ''} onChange={e => editButton(role, e.target.value)}>{selectOptions(buttons, BUTTON_LABELS)}</select></td></tr>)}
         </tbody></table></div>
         {issue && <p className="inline-note" role="alert">{issue}</p>}
-        {!driveAssigned && <p className="small-note">操舵とスロットルが揃っていないため、運転指令は無効です。{recordingAssigned ? '記録ボタンの操作要求だけを再開できます。' : '記録開始・停止のどちらかを割り当てると、記録操作だけを再開できます。'}</p>}
-        {!canResume && <p className="small-note">運転許可ボタンのみ、または操舵・スロットルの片方のみでは再開できません。</p>}
+        {!driveAssigned && <p className="small-note">操舵とスロットルが揃っていないため、運転指令は無効です。{eventsAssigned && '割り当て済みボタンの操作要求を再開できます。'}</p>}
+        {!canResume && <p className="small-note">再開するには操舵とスロットル、または記録・VGL再照合のボタンを割り当ててください。</p>}
         <p className="small-note">プレビューは現在の入力と編集中の設定による計算値です。Jetsonの実際の出力とは別です。入力設定中・未接続時は表示しません。</p>
-        {fresh && matching && status?.status && <><p className="small-note">運転指令: {status.status.ready ? '入力準備済み' : '無効'} · {teleopReasonText(status.status.reason)}</p><p className="small-note">記録イベント: {status.status.events_ready === true ? '入力準備済み' : status.status.events_ready === false ? '停止中／未準備' : '未確認'}{status.status.events_reason && ` · ${teleopEventReasonText(status.status.events_reason)}`}</p></>}
+        {fresh && matching && status?.status && <><p className="small-note">運転指令: {status.status.ready ? '入力準備済み' : '無効'} · {teleopReasonText(status.status.reason)}</p><p className="small-note">操作イベント: {status.status.events_ready === true ? '入力準備済み' : status.status.events_ready === false ? '停止中／未準備' : '未確認'}{status.status.events_reason && ` · ${teleopEventReasonText(status.status.events_reason)}`}</p></>}
       </>}
       <p className="small-note">手動・自動を切り替えるには両方のボタンを割り当て、Jetson で autonomous joy_modes:=true を起動します。操作権スイッチが Jetson 側のときに、手動介入ボタンで手動、離すと待機、自動運転許可ボタンで自動を選びます。</p>
     </div>

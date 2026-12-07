@@ -25,9 +25,20 @@ class ProfileTests(unittest.TestCase):
                     profile.validate(value)
         value = profile.default_profile()
         value['roles']['recording']['channel'] = 4
-        value['roles']['auxiliary_1']['channel'] = 4
+        value['roles']['vgl_trigger']['channel'] = 4
         with self.assertRaises(ValueError):
             profile.validate(value)
+
+    def test_existing_profiles_load_with_new_roles_unassigned(self):
+        value = profile.default_profile()
+        vgl = value['roles'].pop('vgl_trigger')
+        marker = value['roles'].pop('record_mark')
+        value['roles']['recording']['channel'] = 6
+        value['roles']['auxiliary_1']['channel'] = 4
+        result = profile.validate(value)
+        self.assertEqual(result['roles'], {**value['roles'], 'vgl_trigger': vgl, 'record_mark': marker})
+        value['roles']['vgl_trigger'] = {**vgl, 'channel': 7}
+        self.assertEqual(profile.validate(value)['roles'], {**value['roles'], 'record_mark': marker})
 
     def test_schema_rejects_unknown_keys_and_wrong_version(self):
         for value in [[], {}, {**profile.default_profile(), 'unknown': 1},

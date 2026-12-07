@@ -6,7 +6,7 @@ import { DriveTimeline } from './DriveTimeline';
 import { DeleteAnalysisButton } from './DeleteAnalysisButton';
 import { ACTIVE, STATUS } from './job_status';
 import { adjacentChanges, STOP_BAND_MPS, windowAt, type DirectionChange, type DriveReplay,
-  type DriveWindow, type RecordedDirection } from './manual_replay';
+  type DriveWindow, type RecordedDirection, type RecordMark } from './manual_replay';
 import type { Bag, Job } from './types';
 import './drive_monitor.css';
 
@@ -125,13 +125,14 @@ function ReplayBag({bag, jobs, onLog}: {bag: string} & JobProps) {
       {!source && meta.speed_reason && <p className="drive-note">{meta.speed_reason}</p>}
       {meta.vo_reason && <p className="drive-note">{meta.vo_reason}</p>}
       {meta.imu_reason && <p className="drive-note">{meta.imu_reason}</p>}
-      <WindowViewer bag={bag} duration={meta.duration_s} maxWidth={meta.max_window_s} speedSource={source} revision={refresh}/>
+      <WindowViewer bag={bag} duration={meta.duration_s} maxWidth={meta.max_window_s} speedSource={source}
+        revision={refresh} marks={meta.record_marks ?? []}/>
     </>}
   </>;
 }
 
-function WindowViewer({bag, duration, maxWidth, speedSource, revision}: {
-  bag: string; duration: number; maxWidth: number; speedSource: string | null; revision: number;
+function WindowViewer({bag, duration, maxWidth, speedSource, revision, marks}: {
+  bag: string; duration: number; maxWidth: number; speedSource: string | null; revision: number; marks: RecordMark[];
 }) {
   const [cursor, setCursor] = useState(0), [width, setWidth] = useState(Math.min(10,maxWidth));
   const [playing, setPlaying] = useState(false), [refresh, setRefresh] = useState(0);
@@ -176,6 +177,17 @@ function WindowViewer({bag, duration, maxWidth, speedSource, revision}: {
         step="any" value={cursor} onChange={e => seek(Number(e.target.value))} aria-valuetext={cursor.toFixed(3) + ' 秒'}/>
       <output htmlFor="drive-seek">{cursor.toFixed(3)} / {duration.toFixed(3)} s</output>
     </div>
+    {marks.length > 0 ? <div className="drive-transitions">
+      <label>記録メモへ移動 <select value="" onChange={event => {
+        if (event.target.value) seek(marks[Number(event.target.value) - 1].time_s);
+      }}>
+        <option value="">記録メモを選択</option>
+        {marks.map((mark, index) => <option key={index} value={index + 1}>
+          {mark.time_s.toFixed(3)} s · {mark.long_press ? '長押し' : `${mark.press_count}回押し`}
+        </option>)}
+      </select></label>
+      <small>{marks.length}件 · 合計{marks.reduce((total, mark) => total + mark.press_count, 0)}回押下</small>
+    </div> : <p className="drive-note">記録メモはありません。</p>}
     {speedSource !== null && !current?.speed_issue && <MotionTransitions key={speedSource} bag={bag} speedSource={speedSource} revision={revision} cursor={cursor} seek={seek}/>}
     <div className="drive-window-controls">
       <label>表示幅 <select value={width} onChange={e => {setPlaying(false); setWidth(Number(e.target.value));}}>

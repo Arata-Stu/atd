@@ -20,6 +20,7 @@ from .store import confined
 router = APIRouter(prefix='/manual-drive/replay')
 NS = 1_000_000_000
 MAX_WINDOW_S = 30
+MARK_GAP_NS = 450_000_000
 TOPICS = {
     '/teleop/command': 'DualSense の操舵・スロットル',
     '/vehicle/joy_drive/status': 'Pico CDC0 の操作権スイッチ・操作元・サーボ／ESC PWM',
@@ -98,18 +99,33 @@ def _summary(db):
     return duration, warnings
 
 
+def _record_marks(db):
+    marks = []
+    previous = 0
+    for stamp, held in db.execute('SELECT t,long_press FROM record_marks ORDER BY t,press_ns'):
+        if marks and not held and not marks[-1]['long_press'] and stamp - previous <= MARK_GAP_NS:
+            marks[-1]['press_count'] += 1
+        else:
+            marks.append(dict(time_s=stamp / NS, press_count=1, long_press=bool(held)))
+        previous = stamp
+    return marks
+
+
 def _status(src, jobs):
     result = dict(bag=src.bag, index_id=src.index.stem, ready=src.index.is_file(), duration_s=None, max_window_s=MAX_WINDOW_S,
                   warnings=[], job_id=None, vo_job_id=None, can_generate_vo=False, vo_reason='', imu_reason='',
-                  speed_reason='', default_speed_source=None, speed_sources=[])
+                  speed_reason='', default_speed_source=None, speed_sources=[], record_marks=[])
     history = jobs.list()
     if result['ready']:
         with _open(src.index) as db:
             duration, result['warnings'] = _summary(db)
             result['duration_s'] = duration / NS
+            result['record_marks'] = _record_marks(db)
             stereo, = db.execute('SELECT stereo_ready FROM bag').fetchone()
             recorded = bool(db.execute('SELECT 1 FROM speed LIMIT 1').fetchone())
             issues = dict(db.execute("SELECT topic,reason FROM topics WHERE reason != ''"))
+            if '/rc/events' in issues:
+                result['warnings'].append(f"記録メモ: {issues['/rc/events']}")
             imu_issues = [issues[key] for key in ('/camera/camera/accel/sample', '/camera/camera/imu', '/tf_static')
                           if key in issues]
             result['imu_reason'] = ' '.join(dict.fromkeys(imu_issues))
@@ -242,6 +258,7 @@ def execute(store, task, payload):
                 db.execute('SELECT t,until_ns,speed_mps,segment FROM speed LIMIT 0')
                 db.execute('SELECT t,until_ns,accel_mps2 FROM imu LIMIT 0')
                 db.execute('SELECT t,until_ns,throttle_raw FROM propo LIMIT 0')
+                db.execute('SELECT press_ns,t,long_press FROM record_marks LIMIT 0')
                 db.execute('SELECT t,until_ns,steering,throttle FROM joy LIMIT 0')
                 db.execute('SELECT t,until_ns,ch3,control_source,rx_mode_us,authority_channel,ch3_raw,servo_us,esc_us,source,pwm_enabled '
                            'FROM board LIMIT 0')

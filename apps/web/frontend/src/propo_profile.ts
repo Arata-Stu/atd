@@ -1,5 +1,7 @@
 /** Pico の監視と Jetson 側の役割設定。Pico の走行用 CH は変更しない。 */
-export const PROPO_ROLES = ['recording', 'auxiliary_1', 'auxiliary_2'] as const;
+const BASE_PROPO_ROLES = ['recording', 'auxiliary_1', 'auxiliary_2'] as const;
+const OPTIONAL_PROPO_ROLES = ['vgl_trigger', 'record_mark'] as const;
+export const PROPO_ROLES = [...BASE_PROPO_ROLES, ...OPTIONAL_PROPO_ROLES] as const;
 export const PROPO_CHANNELS = Array.from({ length: 14 }, (_, index) => index + 3);
 const LEGACY_ROLE_CHANNELS = PROPO_CHANNELS.filter(channel => channel !== 3);
 export const PROPO_DISPLAY_COUNTS = [6, 10, 16] as const;
@@ -7,7 +9,10 @@ export type PropoDisplayCount = typeof PROPO_DISPLAY_COUNTS[number];
 export type PropoRole = typeof PROPO_ROLES[number];
 export type PropoPosition = 'low' | 'middle' | 'high' | 'unassigned';
 export interface PropoBinding { channel: number; low_threshold: number; high_threshold: number; inverted: boolean }
-export interface PropoProfile { version: number; debounce_ms: number; roles: Record<PropoRole, PropoBinding> }
+export interface PropoProfile {
+  version: number; debounce_ms: number;
+  roles: Record<typeof BASE_PROPO_ROLES[number], PropoBinding> & Partial<Record<typeof OPTIONAL_PROPO_ROLES[number], PropoBinding>>;
+}
 export interface PropoIdentity { instance_id?: string; hostname?: string }
 interface Freshness { age_s?: number; stale?: boolean }
 export interface PicoTelemetry extends Freshness {
@@ -42,19 +47,26 @@ export interface PropoProfileResult {
 
 export function samePropoProfile(a: PropoProfile | null | undefined, b: PropoProfile | null | undefined): boolean {
   return !!a && !!b && a.version === b.version && a.debounce_ms === b.debounce_ms
-    && PROPO_ROLES.every(role => !!a.roles?.[role] && !!b.roles?.[role]
-      && a.roles[role].channel === b.roles[role].channel
-      && a.roles[role].low_threshold === b.roles[role].low_threshold
-      && a.roles[role].high_threshold === b.roles[role].high_threshold
-      && a.roles[role].inverted === b.roles[role].inverted);
+    && PROPO_ROLES.every(role => {
+      const left = a.roles?.[role], right = b.roles?.[role];
+      if ((role === 'vgl_trigger' || role === 'record_mark') && (!left || !right)) {
+        const binding = left ?? right;
+        return !binding || (binding.channel === 0 && binding.low_threshold === 700
+          && binding.high_threshold === 1300 && !binding.inverted);
+      }
+      return !!left && !!right && left.channel === right.channel
+        && left.low_threshold === right.low_threshold && left.high_threshold === right.high_threshold
+        && left.inverted === right.inverted;
+    });
 }
 
 export function propoProfileIssue(profile: PropoProfile, channels: readonly number[] = LEGACY_ROLE_CHANNELS): string {
-  if (!profile || profile.version !== 1 || !profile.roles
-      || Object.keys(profile).length !== 3 || Object.keys(profile.roles).length !== PROPO_ROLES.length) return '役割設定の形式を確認してください。';
+  if (!profile || profile.version !== 1 || !profile.roles || Object.keys(profile).length !== 3) return '役割設定の形式を確認してください。';
+  const roles = [...BASE_PROPO_ROLES, ...OPTIONAL_PROPO_ROLES.filter(role => Object.hasOwn(profile.roles, role))];
+  if (Object.keys(profile.roles).length !== roles.length) return '役割設定の形式を確認してください。';
   if (!Number.isInteger(profile.debounce_ms) || profile.debounce_ms < 0 || profile.debounce_ms > 1000) return '位置の確認時間は 0 ～ 1000 ms の整数にしてください。';
   const used = new Set<number>();
-  for (const role of PROPO_ROLES) {
+  for (const role of roles) {
     const binding = profile.roles[role];
     if (!binding || Object.keys(binding).length !== 4) return '役割設定の形式を確認してください。';
     if (!Number.isInteger(binding.channel) || ![0, ...PROPO_CHANNELS].includes(binding.channel)) return '役割には CH3 ～ CH16、または未割当を選択してください。';

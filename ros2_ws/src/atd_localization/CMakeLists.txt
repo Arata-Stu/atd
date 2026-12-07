@@ -19,6 +19,8 @@ rclcpp_components_register_nodes(rpm_imu_odometry "atd_localization::RpmImuOdome
 
 ament_auto_add_executable(localization_monitor src/localization_monitor.cpp)
 target_compile_features(localization_monitor PRIVATE cxx_std_17)
+ament_auto_add_executable(vgl_operator_trigger src/vgl_operator_trigger.cpp)
+target_compile_features(vgl_operator_trigger PRIVATE cxx_std_17)
 find_package(nlohmann_json REQUIRED)
 ament_auto_add_executable(observation_node src/observation_node.cpp)
 target_compile_features(observation_node PRIVATE cxx_std_17)

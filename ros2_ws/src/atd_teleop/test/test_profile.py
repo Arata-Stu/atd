@@ -38,7 +38,10 @@ class ProfileTests(unittest.TestCase):
         value = profile.default_profile()
         value['buttons']['enable'] = 'triangle'
         del value['buttons']['auto_enable']
-        self.assertEqual(profile.validate(value)['buttons'], {**value['buttons'], 'auto_enable': ''})
+        del value['buttons']['vgl_trigger']
+        self.assertEqual(profile.validate(value)['buttons'], {**value['buttons'], 'auto_enable': '', 'vgl_trigger': ''})
+        value['buttons']['auto_enable'] = 'square'
+        self.assertEqual(profile.validate(value)['buttons'], {**value['buttons'], 'vgl_trigger': ''})
 
     def test_unknown_keys_names_duplicate_buttons_and_strict_types_are_rejected(self):
         cases = []
@@ -80,7 +83,7 @@ class ProfileTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, '64 KiB'):
                 profile.load(path)
 
-    def test_resume_assignment_can_be_driving_or_recording_but_not_enable_alone(self):
+    def test_resume_assignment_can_be_driving_or_events_but_not_enable_alone(self):
         value = profile.default_profile()
         self.assertFalse(profile.usable(value))
         value['buttons']['enable'] = 'r1'
@@ -89,7 +92,7 @@ class ProfileTests(unittest.TestCase):
         self.assertFalse(profile.usable(value))
         value['axes']['throttle']['axis'] = 'r2'
         self.assertTrue(profile.usable(value))
-        for role in ('record_start', 'record_stop'):
+        for role in ('record_start', 'record_stop', 'vgl_trigger'):
             with self.subTest(role=role):
                 value = profile.default_profile()
                 value['buttons'][role] = 'cross'

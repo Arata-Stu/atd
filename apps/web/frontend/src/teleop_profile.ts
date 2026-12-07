@@ -2,7 +2,7 @@
 export const TELEOP_AXES = ['left_x', 'left_y', 'right_x', 'right_y', 'l2', 'r2', 'dpad_x', 'dpad_y'] as const;
 export const TELEOP_BUTTONS = ['cross', 'circle', 'triangle', 'square', 'l1', 'r1', 'l2', 'r2', 'create', 'options', 'ps', 'l3', 'r3', 'dpad_up', 'dpad_down', 'dpad_left', 'dpad_right'] as const;
 export type AxisRole = 'steering' | 'throttle';
-export const TELEOP_BUTTON_ROLES = ['enable', 'auto_enable', 'record_start', 'record_stop'] as const;
+export const TELEOP_BUTTON_ROLES = ['enable', 'auto_enable', 'record_start', 'record_stop', 'vgl_trigger'] as const;
 export type ButtonRole = typeof TELEOP_BUTTON_ROLES[number];
 export interface TeleopAxis { axis: string; subtract_axis: string; scale: number }
 export interface TeleopProfile { version: number; axes: Record<AxisRole, TeleopAxis>; buttons: Record<ButtonRole, string> }
@@ -42,12 +42,11 @@ export function teleopProfileIssue(profile: TeleopProfile): string {
 export function teleopRolesAssigned(profile: TeleopProfile): boolean {
   return (['steering', 'throttle'] as const).every(role => !!(profile.axes[role].axis || profile.axes[role].subtract_axis));
 }
-export function teleopRecordingAssigned(profile: TeleopProfile): boolean {
-  return !!(profile.buttons.record_start || profile.buttons.record_stop);
+export function teleopEventsAssigned(profile: TeleopProfile): boolean {
+  return !!(profile.buttons.record_start || profile.buttons.record_stop || profile.buttons.vgl_trigger);
 }
-/** 運転と記録のどちらかを使う構成で再開可能。運転許可ボタンだけでは再開しない。 */
 export function teleopCanResume(profile: TeleopProfile): boolean {
-  return !teleopProfileIssue(profile) && (teleopRolesAssigned(profile) || teleopRecordingAssigned(profile));
+  return !teleopProfileIssue(profile) && (teleopRolesAssigned(profile) || teleopEventsAssigned(profile));
 }
 
 /** status 自体の鮮度と、ブラウザが最後に受信してからの時間を両方確認する。 */
@@ -61,10 +60,11 @@ export function teleopConnectionMatches(profile: BridgeIdentity | null, state: B
 }
 
 const TELEOP_REASONS: Record<string, string> = {
-  configuring: '役割設定中です。運転指令と記録イベントを停止しています。',
+  configuring: '役割設定中です。運転指令と操作イベントを停止しています。',
   profile_missing_or_invalid: '役割設定を保存し、再読込してください。',
   steering_and_throttle_are_unassigned: '操舵・スロットルが揃っていないため、運転指令は無効です。',
   recording_buttons_are_unassigned: '記録開始・停止のボタンが未割当です。',
+  event_buttons_are_unassigned: '記録・VGL再照合のボタンが未割当です。',
   joy_status_unavailable: 'コントローラの状態を確認できません。接続と入力の起動を確認してください。',
   joy_not_ready: 'コントローラを接続し、入力設定を終了してください。',
   joy_input_unavailable: '新しいコントローラ入力を待っています。',
@@ -77,7 +77,7 @@ export function teleopReasonText(reason: unknown): string {
     ? TELEOP_REASONS[reason] : '状態を確認できません。Jetsonの接続と入力を確認してください。';
 }
 export function teleopEventReasonText(reason: unknown): string {
-  return reason === 'ready' ? '記録ボタンの操作要求を生成できます。' : teleopReasonText(reason);
+  return reason === 'ready' ? '割り当て済みボタンの操作要求を生成できます。' : teleopReasonText(reason);
 }
 
 /** 保存前の割り当てを確認するローカル表示。Jetson が出力した指令ではない。 */

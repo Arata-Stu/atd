@@ -30,6 +30,7 @@ ros2 launch atd_recording recording.launch.py profile:=inputs
 - `/teleop/events`、`atd_interfaces/msg/OperatorEvent`、`source=joy`
 - `/rc/events`、同型、`source=propo`
 - `RECORD_START=1` / `RECORD_STOP=2`。イベントは volatile / reliable。
+- プロポの `RECORD_MARK` / `RECORD_MARK_LONG` は標準記録プロファイルの `/rc/events` に収録する。記録中のメモは同じ bag の時系列から確認できる。
 - `/recording/status`、`std_msgs/msg/String`、YAML、5 Hz、reliable。観測用であり、UI からの走行・録画指令 API は持たない。
 
 状態は `idle → starting → recording → stopping → idle/error`。START の重複は録画を増やさない。STARTING 中の STOP は開始を取り消し、Writer の開始処理が返った後に閉じる。STOPPING 中の START は拒否する。停止中の flush を callback / timer で待たない。

@@ -180,6 +180,8 @@ def description(manual=False, localization=False, camera=True, autonomous=False,
         actions.append(include('atd_localization', 'localization.launch.py',
                                {key: arguments[key] for key in ('map_id', 'results_root', 'engine_dir', 'map_correction_source', 'vgl_frequency',
                                                                'rpm_pulses_per_meter', 'rpm_calibration_path', 'rpm_gyro_topic')}))
+        actions.append(Node(package='atd_localization', executable='vgl_operator_trigger', output='screen'))
+
         def planning(context):
             if autonomous:
                 import json

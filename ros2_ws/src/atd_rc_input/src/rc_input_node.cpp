@@ -47,11 +47,17 @@ Profile load(const std::string & path)
   const auto root = YAML::LoadFile(path);
   keys(root, {"version", "debounce_ms", "roles"});
   if (number(root["version"]) != 1) {throw std::invalid_argument("unsupported profile version");}
-  keys(root["roles"], {"recording", "auxiliary_1", "auxiliary_2"});
+  const auto roles = root["roles"];
+  std::set<std::string> role_keys{"recording", "auxiliary_1", "auxiliary_2"};
+  for (const auto * optional : {"vgl_trigger", "record_mark"}) {
+    if (roles[optional].IsDefined()) {role_keys.insert(optional);}
+  }
+  keys(roles, role_keys);
   Profile result;
   result.debounce_ms = number(root["debounce_ms"]);
   for (size_t i = 0; i < role_names.size(); ++i) {
-    const auto value = root["roles"][role_names[i]];
+    const auto value = roles[role_names[i]];
+    if (!value.IsDefined()) {continue;}
     keys(value, {"channel", "low_threshold", "high_threshold", "inverted"});
     const auto inverted = value["inverted"];
     if (!inverted.IsScalar() || inverted.Tag() == "!" || inverted.Tag() == "tag:yaml.org,2002:str" ||
@@ -176,6 +182,7 @@ private:
       authority_channel_ : 0;
     input.rc_valid = message.rc_valid;
     const double stamp = message.header.stamp.sec + message.header.stamp.nanosec * 1e-9;
+    input.stamp_ns = static_cast<int64_t>(message.header.stamp.sec) * 1000000000LL + message.header.stamp.nanosec;
     const double source_age = now().seconds() - stamp;
     input.receipt_age_s = std::max(0.0, source_age);
     if (message.header.stamp.sec < 0 || message.header.stamp.nanosec >= 1000000000U ||
@@ -183,14 +190,15 @@ private:
     {
       input.rc_valid = false;
     }
-    const auto actions = core_.input(input, steady_now());
+    const auto events = core_.input(input, steady_now());
     // Only accepted advancing frames become source timestamps for observations.
     if (core_.accepted()) {input_stamp_ = stamp;}
-    for (auto action : actions) {
+    for (const auto & input_event : events) {
       atd_interfaces::msg::OperatorEvent event;
       event.header = message.header;
+      event.header.stamp = rclcpp::Time(input_event.stamp_ns);
       event.source = "propo";
-      event.action = action;
+      event.action = input_event.action;
       events_pub_->publish(event);
     }
   }

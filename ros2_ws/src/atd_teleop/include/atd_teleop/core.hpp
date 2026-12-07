@@ -41,19 +41,19 @@ struct Axis
 struct Profile
 {
   Axis steering, throttle;
-  int enable{-1}, record_start{-1}, record_stop{-1}, auto_enable{-1};
+  int enable{-1}, record_start{-1}, record_stop{-1}, auto_enable{-1}, vgl_trigger{-1};
   bool assigned() const {return steering.assigned() && throttle.assigned();}
   bool drive_requested(bool valid, bool enable_pressed) const
   {
     return valid && (enable < 0 || enable_pressed);
   }
-  bool events_assigned() const {return record_start >= 0 || record_stop >= 0;}
+  bool events_assigned() const {return record_start >= 0 || record_stop >= 0 || vgl_trigger >= 0;}
   bool usable() const {return assigned() || events_assigned();}
   void validate() const
   {
     steering.validate();
     throttle.validate();
-    const std::array<int, 4> buttons{enable, record_start, record_stop, auto_enable};
+    const std::array buttons{enable, record_start, record_stop, auto_enable, vgl_trigger};
     for (size_t i = 0; i < buttons.size(); ++i) {
       if (buttons[i] < -1 || buttons[i] >= 17) {throw std::invalid_argument("invalid button assignment");}
       for (size_t j = i + 1; j < buttons.size(); ++j) {
@@ -163,6 +163,7 @@ public:
       };
     if (pressed(profile_.record_start)) {events.push_back(1);}
     if (pressed(profile_.record_stop)) {events.push_back(2);}
+    if (pressed(profile_.vgl_trigger)) {events.push_back(3);}
     previous_buttons_ = buttons_;
     return events;
   }
@@ -193,7 +194,7 @@ public:
   {
     if (configuring_) {return "configuring";}
     if (!have_profile_) {return "profile_missing_or_invalid";}
-    if (!profile_.events_assigned()) {return "recording_buttons_are_unassigned";}
+    if (!profile_.events_assigned()) {return "event_buttons_are_unassigned";}
     return input_reason(now);
   }
 

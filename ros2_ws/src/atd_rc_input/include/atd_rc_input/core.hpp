@@ -4,13 +4,16 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <vector>
 
 namespace atd_rc_input
 {
-inline constexpr std::array<const char *, 3> role_names{"recording", "auxiliary_1", "auxiliary_2"};
+inline constexpr std::array role_names{"recording", "auxiliary_1", "auxiliary_2", "vgl_trigger", "record_mark"};
+inline constexpr size_t recording_role{0}, vgl_trigger_role{3}, record_mark_role{4};
+inline constexpr double record_mark_hold_s{1.0};
 inline constexpr size_t channel_count{16};
 inline constexpr int first_auxiliary_channel{3};
 enum class Position {unknown, low, high, middle, unassigned};
@@ -41,7 +44,7 @@ struct Binding
 struct Profile
 {
   int debounce_ms{100};
-  std::array<Binding, 3> roles{};
+  std::array<Binding, role_names.size()> roles{};
   void validate() const
   {
     if (debounce_ms < 0 || debounce_ms > 1000) {throw std::invalid_argument("invalid debounce_ms");}
@@ -64,11 +67,18 @@ struct Sample
   std::string instance_id, serial;
   uint32_t sequence{0}, sbus_frames{0}, sbus_age_ms{0};
   uint64_t board_us{0};
+  int64_t stamp_ns{0};
   uint8_t flags{0};
   bool sbus_fresh{false}, rc_valid{false};
   double receipt_age_s{0};  // Pico receiver receipt -> callback delay.
   std::array<uint16_t, channel_count> channels{};
   int authority_channel{3};
+};
+
+struct Event
+{
+  uint8_t action;
+  int64_t stamp_ns;
 };
 
 class Core
@@ -88,10 +98,10 @@ public:
     reset();
     return true;
   }
-  std::vector<uint8_t> input(const Sample & value, double now)
+  std::vector<Event> input(const Sample & value, double now)
   {
     accepted_ = false;
-    std::vector<uint8_t> events;
+    std::vector<Event> events;
     if (!std::isfinite(now) || !std::isfinite(value.receipt_age_s) || value.receipt_age_s < 0 ||
       value.authority_channel < 3 || value.authority_channel > static_cast<int>(channel_count) ||
       value.instance_id.empty() || value.serial.empty()) {invalidate(); return events;}
@@ -124,12 +134,30 @@ public:
       const auto position = b.position(value.channels[b.channel - 1]);
       auto & state = states_[i];
       if (position == Position::middle) {state.candidate = Position::unknown; continue;}
-      if (state.candidate != position) {state.candidate = position; state.since = now;}
+      if (state.candidate != position) {state.candidate = position; state.since = now; state.stamp_ns = value.stamp_ns;}
       if (now - state.since + 1e-9 < profile_.debounce_ms / 1000.0) {continue;}
       if (position != state.stable) {
         const bool baseline = state.stable == Position::unknown;
         state.stable = position;
-        if (!baseline && i == 0) {events.push_back(position == Position::high ? 1 : 2);}
+        if (!baseline && i == recording_role) {
+          events.push_back({position == Position::high ? uint8_t{1} : uint8_t{2}, value.stamp_ns});
+        }
+        if (!baseline && i == vgl_trigger_role && position == Position::high) {
+          events.push_back({3, value.stamp_ns});
+        }
+        if (i == record_mark_role) {
+          marker_.reset();
+          if (!baseline && position == Position::high) {
+            marker_ = Press{state.since, state.stamp_ns};
+            events.push_back({4, marker_->stamp_ns});
+          }
+        }
+      }
+      if (i == record_mark_role && position == Position::high && marker_ &&
+        now - marker_->since + 1e-9 >= record_mark_hold_s)
+      {
+        events.push_back({5, marker_->stamp_ns});
+        marker_.reset();
       }
     }
     return events;
@@ -178,12 +206,18 @@ private:
       return role.channel == sample_.authority_channel;
     });
   }
-  struct State {Position stable{Position::unknown}, candidate{Position::unknown}; double since{0};};
-  void reset() {states_ = {};}
+  struct State {
+    Position stable{Position::unknown}, candidate{Position::unknown};
+    double since{0};
+    int64_t stamp_ns{0};
+  };
+  struct Press {double since; int64_t stamp_ns;};
+  void reset() {states_ = {}; marker_.reset();}
   void invalidate() {have_sample_ = false; reset();}
   Profile profile_;
   Sample sample_;
-  std::array<State, 3> states_{};
+  std::array<State, role_names.size()> states_{};
+  std::optional<Press> marker_;
   double received_at_{0}, progress_at_{0};
   bool have_sample_{false}, profile_valid_{false}, configuring_{false}, accepted_{false};
 };

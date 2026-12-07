@@ -187,9 +187,9 @@ class TeleopRouteTests(unittest.TestCase):
             self.dispatch('/teleop/configure', 'POST', {'enabled': 1})
         self.clients['configure'].call_async.assert_not_called()
 
-    def test_recording_only_profile_can_resume_but_empty_or_enable_only_cannot(self):
+    def test_event_only_profile_can_resume_but_empty_or_enable_only_cannot(self):
         from atd_teleop_tools import profile as profiles
-        for role in ('record_start', 'record_stop'):
+        for role in ('record_start', 'record_stop', 'vgl_trigger'):
             with self.subTest(role=role):
                 self.profile = profiles.default_profile()
                 self.profile['buttons'][role] = 'cross'

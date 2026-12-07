@@ -144,6 +144,12 @@
 .candidate-table-wrap th { position: sticky; top: 0; background: #f3f7f1; color: #354f3e; font-weight: 600; }
 .realsense-monitor { margin-bottom: 16px; }
 .realsense-monitor .small-note { padding: 8px 16px; }
+.realsense-monitor .card-heading { gap: 8px; }
+.realsense-monitor h3 { white-space: nowrap; }
+.realsense-status { color: var(--muted); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.realsense-monitor table { min-width: 650px; table-layout: fixed; }
+.realsense-monitor td { overflow: hidden; text-overflow: ellipsis; }
+.realsense-monitor th:nth-child(4), .realsense-monitor th:nth-child(5) { width: 22%; }
 .realsense-monitor th:first-child { text-align: left; }
 .realsense-monitor tbody th { position: static; background: transparent; }
 @media (max-width: 900px) { .candidate-limits { grid-template-columns: minmax(0, 1fr); } }

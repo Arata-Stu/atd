@@ -111,6 +111,20 @@
 /* 通常表示と録画用表示で、同じ地図・観測値・時系列を使う。 */
 .live-toolbar, .live-view-switch, .live-view-buttons { display: flex; align-items: center; }
 .live-toolbar { flex-wrap: wrap; }
+.live-toolbar .live-connection { min-inline-size: 10em; }
+.live-toolbar .live-poll-toggle { min-inline-size: 10em; }
+.live-connection-note {
+  flex: none;
+  block-size: 1lh;
+  line-height: 1.5;
+  font-size: 11px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: #755538;
+}
+.live-page:not(.live-overview) .live-toolbar { margin-bottom: 4px; }
+.live-page:not(.live-overview) .live-connection-note { margin-bottom: 8px; }
 .live-view-switch { gap: 14px; flex-wrap: wrap; }
 .live-view-buttons { gap: 2px; padding: 2px; border: 1px solid var(--line); border-radius: 7px; background: #eef3ef; }
 .live-view-buttons button { padding: 5px 10px; white-space: nowrap; border: none; border-radius: 4px; background: transparent; color: #53675b; font: inherit; font-size: 12px; }
@@ -146,6 +160,7 @@
 .live-page.live-overview { display: flex; flex-direction: column; gap: 8px; padding: 12px 18px 58px; }
 .live-page.live-overview > .auto-drive-panel { margin: 0; }
 .live-overview > .inline-note, .live-overview .auto-notice { margin: 0; padding-block: 6px; }
+.live-overview .live-auto-notice { flex: none; line-height: 1.3; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-height: calc(1lh + 12px); }
 .gazebo-control-state { display: inline-block; min-inline-size: 9em; text-align: end; white-space: nowrap; }
 .gazebo-control-reason { min-block-size: calc(1lh + 12px); overflow-wrap: anywhere; }
 @media (max-width: 650px) {
@@ -219,7 +234,7 @@
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: baseline;
   gap: 2px 8px;
-  min-height: 25px;
+  min-height: 35px;
   padding: 4px 7px;
   background: #fff;
   border: 1px solid var(--line);
@@ -299,7 +314,9 @@
 .live-status-tile[data-state="recording"] dd::before { content: ''; display: inline-block; width: 7px; height: 7px; margin-right: 5px; vertical-align: .12em; border-radius: 50%; background: #ad4332; }
 
 @media (max-height: 650px) {
-  .live-page.live-jetson-monitor { padding-block: 5px; gap: 5px; }
+  .live-page.live-jetson-monitor { padding-block: 5px; gap: 3px; }
+  .live-jetson-monitor .live-auto-notice { min-height: 1lh; padding-block: 0; }
+  .live-jetson-monitor .live-status-tile { padding-block: 2px; min-height: 31px; }
   .live-jetson-monitor .auto-body { grid-template-rows: minmax(176px, 1fr); padding-block: 5px; }
   .live-jetson-monitor .auto-body:has(> .auto-details) { grid-template-rows: auto minmax(176px, 1fr); }
   .live-jetson-monitor .auto-drive-panel > .card-heading { min-height: 30px; padding-block: 4px; }

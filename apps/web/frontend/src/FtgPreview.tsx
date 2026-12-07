@@ -63,7 +63,7 @@ export function FtgPreview({data, connected, enabled, expired}: {
           <span><i className="ftg-legend-route"/>選択経路</span>
           <span><i className="ftg-legend-center"/>中央の目標点</span>
         </div>
-        {current && <p className="small-note">{current.frame} · 車体基準 · 左操舵が正</p>}
+        <p className="small-note">{current ? `${current.frame} · ` : ''}車体基準 · 左操舵が正</p>
       </div>
     </div>
   </section>;

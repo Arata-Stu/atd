@@ -19,20 +19,21 @@ const axes: PlotAxis[] = [
   {name:'スロットル', unit:'µs', keys:['command_esc','board_esc'], labels:['送信指令相当','ESC 報告']},
 ];
 
-function AutoPlot({data, axis, last}: {data: AutoObservation; axis: PlotAxis; last: boolean}) {
-  const end = data.now_s;
-  const lines = useMemo(() => axis.keys.map(key => autoSegments(data.history, key, end)), [axis, data.history, end]);
+function AutoPlot({data, axis, last}: {data: AutoObservation | null; axis: PlotAxis; last: boolean}) {
+  const end = data?.now_s ?? 0;
+  const history = data?.history;
+  const lines = useMemo(() => axis.keys.map(key => autoSegments(history ?? [], key, end)), [axis, history, end]);
   const speed = axis.unit === 'm/s';
   const points = lines.flat(2);
   const values = points.map(p => p[1]);
-  const maxSpeed = Math.max(.5, data.current?.max_speed_mps ?? 0, ...values.map(Math.abs));
+  const maxSpeed = Math.max(.5, data?.current?.max_speed_mps ?? 0, ...values.map(Math.abs));
   // 低速時の小さな PWM 差も読めるよう、中立を含む報告範囲に合わせる。
   const deviation = Math.max(0, ...values.map(v => Math.abs(v - 1500)));
   const pwmRange = Math.min(500, Math.ceil((deviation + 10) / 50) * 50);
   const high = speed ? Math.ceil(maxSpeed * 2) / 2 : 1500 + pwmRange;
   const low = speed ? (values.some(v => v < 0) ? -high : 0) : 1500 - pwmRange;
   return <LiveTrace name={axis.name} unit={axis.unit} labels={axis.labels} lines={lines} end={end}
-    low={low} high={high} last={last} stopTime={data.last_stop?.stamp_s}/>;
+    low={low} high={high} last={last} stopTime={data?.last_stop?.stamp_s}/>;
 }
 
 export function LiveTrace({name, unit, labels, lines, end, low, high, last, stopTime}: {
@@ -66,9 +67,10 @@ export function LiveTrace({name, unit, labels, lines, end, low, high, last, stop
   </figure>;
 }
 
-export function AutoDrivePanel({data, enabled, connected, requestStartedAt, capture, receivedAtMs, roundTripMs, captureMap, fallbackPlot, compact}: {
+export function AutoDrivePanel({data, enabled, connected, requestStartedAt, capture, receivedAtMs, roundTripMs, captureMap, fallbackPlot, compact, showAutoTelemetry}: {
   data?: AutoObservation | null; enabled: boolean; connected: boolean; requestStartedAt: number;
   capture: boolean; compact?: boolean; receivedAtMs?: number; roundTripMs?: number; captureMap: ReactNode; fallbackPlot: ReactNode;
+  showAutoTelemetry: boolean;
 }) {
   const [, refresh] = useState(0);
   // Jetson と Notebook の時計を比較せず、通信時間を含む経過の上限で現在値を判定する。
@@ -84,7 +86,7 @@ export function AutoDrivePanel({data, enabled, connected, requestStartedAt, capt
     const timer = setTimeout(() => refresh(t => t + 1), Math.ceil(refreshIn * 1000) + 1);
     return () => clearTimeout(timer);
   }, [refreshIn, data]);
-  const history = data?.publishers === 1 && !!data.session_id && data.history.length > 0;
+  const history = data?.publishers === 1 && data.session_id && data.history.length > 0 ? data : null;
   const stop = data?.publishers === 1 && data.session_id ? data.last_stop : null;
   const atStop = live.state?.state === 'latched_stop' || live.state?.state === 'braking';
   const stopMessage = (atStop || stop) && <div className={'auto-stop' + (atStop ? '' : ' past')} role="status">
@@ -105,10 +107,10 @@ export function AutoDrivePanel({data, enabled, connected, requestStartedAt, capt
       <div title="Pico 報告を Jetson が USB で受信してから、Notebook が応答を受け取るまでの時間の範囲">
         <dt>基板報告の経過（受信時）</dt><dd>{timing.boardAgeMs?.join('–') ?? '—'} <small>ms</small></dd></div>
     </dl>}
-    {issue && <p className="auto-notice" role="status">{issue}</p>}
+    <p className="auto-notice live-auto-notice" role="status" title={issue || undefined}>{issue}</p>
     {stopMessage}
     <div className="auto-body">
-      {(history || state) && <div className="auto-details">
+      {showAutoTelemetry && <div className="auto-details">
       {!compact && <dl className="auto-authority">
         <div><dt>プロポの操作権</dt><dd>{board ? (live.board ? '' : '前回 ') + switchPositions[board.ch3] : '未確認'} <small>{board?.rx_mode_us != null && board.rx_mode_us + ' µs'}</small></dd></div>
         <div><dt>現在の操作元</dt><dd>{board && !live.board && '前回 '}{controlSources[live.board ? live.source : source]}</dd></div>
@@ -134,10 +136,10 @@ export function AutoDrivePanel({data, enabled, connected, requestStartedAt, capt
       {state?.reason && !['driving','propo','braking','latched_stop'].includes(state.state) && <p className="auto-reason">{state.reason}</p>}
       </div>}
       {captureMap}
-      {history ? <div className="auto-timeline"><div className="auto-timeline-title"><h4>直近 {AUTO_HISTORY_S} 秒</h4>
-        <span>右端 {clockText(data.now_s)}</span>
-        {stop && stop.stamp_s >= data.now_s - AUTO_HISTORY_S && <span className="auto-stop-key">停止要求</span>}</div>
-        {axes.map((axis, i) => <AutoPlot key={axis.name} axis={axis} data={data} last={i === axes.length-1}/>)}</div> : fallbackPlot}
+      {showAutoTelemetry ? <div className="auto-timeline"><div className="auto-timeline-title"><h4>直近 {AUTO_HISTORY_S} 秒</h4>
+        <span>右端 {clockText(history?.now_s)}</span>
+        {history && stop && stop.stamp_s >= history.now_s - AUTO_HISTORY_S && <span className="auto-stop-key">停止要求</span>}</div>
+        {axes.map((axis, i) => <AutoPlot key={axis.name} axis={axis} data={history} last={i === axes.length-1}/>)}</div> : fallbackPlot}
     </div>
   </section>;
 }

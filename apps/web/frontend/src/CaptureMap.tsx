@@ -28,7 +28,7 @@ export function CaptureMap({status, reference, trail, enabled, expired, planExpi
   const loc = status?.localization;
   const mapIdentity = loc ?? groundTruth;
   const mismatch = mapIdentity && reference ? mapIssue(mapIdentity, reference) : '';
-  const doc = mapIdentity && reference && !mismatch ? reference.document : null;
+  const doc = reference && !mismatch ? reference.document : null;
   const tracking = !enabled ? '表示停止' : !status?.connected ? '未接続' : !loc ? '未受信'
     : expired || loc.stale ? '更新途絶' : trackingLabels[loc.state];
   const pose = doc && enabled && !expired ? trackingPose(status) : null;
@@ -36,7 +36,7 @@ export function CaptureMap({status, reference, trail, enabled, expired, planExpi
   const hasLine = !!doc && !!line && (doc.lines[line]?.points?.length ?? 0) >= 2;
   const path = hasLine && pose ? plan?.trajectory : undefined;
   const control = hasLine && pose && plan && !liveControlIssue(status, controlExpired) ? status?.control : null;
-  const mapId = mapIdentity?.map_id || status?.auto_drive?.current?.map_id;
+  const mapId = mapIdentity?.map_id || doc?.id || status?.auto_drive?.current?.map_id;
   const mapLabel = doc?.title && doc.title !== mapId ? `${doc.title} (${mapId})` : mapId;
   let issue = mismatch || error;
   if (!issue && enabled && status?.connected) {
@@ -52,7 +52,7 @@ export function CaptureMap({status, reference, trail, enabled, expired, planExpi
     <header className="capture-map-heading"><h4>走行地図と自己位置</h4><span>{tracking}</span></header>
     <p className="capture-map-id">{mapLabel || '地図未確認'} · {line ? LINE_NAMES[line] : 'ライン未確認'}</p>
     {doc && <MapCanvas doc={doc} autoFit referenceLine={hasLine ? line : null}
-      pose={pose} groundTruth={groundTruth} trail={pose ? trail : []} forwardPath={path} planPose={plan?.vehicle_pose}
+      pose={pose} groundTruth={groundTruth} trail={pose ? trail : []} forwardPath={path} planPose={mapIdentity ? plan?.vehicle_pose : undefined}
       controlTarget={controlOverlay(control, control?.vehicle_pose)}/>}
     {doc && <div className="capture-map-legend planning-legend">
       {line && hasLine && <ReferenceLineLegend raceline={line === 'raceline' ? doc.lines.raceline : undefined}>

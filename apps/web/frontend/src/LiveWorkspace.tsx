@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { api, availabilityText } from './api';
-import type { Cloud, LiveStatus, MapDocument, Parameter } from './workspace_types';
+import type { Cloud, LiveStatus, MapDocument, Parameter, RealSenseStatus } from './workspace_types';
 import type { Point } from './types';
 import { gazeboGroundTruth, mapIssue, streamId, trackingLabels, trackingPose } from './localization_view';
 import type { MapReference } from './localization_view';
@@ -40,6 +40,8 @@ interface LiveProps {
 }
 interface ParameterSnapshot { items: Parameter[]; identity: { instance_id: string } }
 type JetsonMonitor = 'auto' | 'map' | 'ftg' | 'vehicle';
+type ObservedMonitor = { view: Exclude<JetsonMonitor, 'auto'>; autoActive: boolean };
+type DisplayedMap = Pick<NonNullable<LiveStatus['localization']>, 'map_id' | 'hdmap_sha256' | 'map_sha256'>;
 
 export function LiveWorkspace(props: LiveProps) {
   const [target, setTarget] = useState<TuningTarget>(() => localStorage.getItem('atd.live.target') === 'gazebo' ? 'gazebo' : 'jetson');
@@ -56,6 +58,7 @@ function LiveSession({notify, capture, onCapture, target, selectTarget}: LivePro
   const source = gazebo ? 'Gazebo' : 'Jetson';
   const [view, setView] = useState<'monitor' | 'details'>('monitor');
   const [jetsonMonitor, setJetsonMonitor] = useState<JetsonMonitor>('auto');
+  const [observedMonitor, setObservedMonitor] = useState<ObservedMonitor | null>(null);
   const details = !capture && view === 'details';
   const compact = !gazebo && !capture && !details;
   const [status, setStatus] = useState<LiveStatus | null>(null), [error, setError] = useState(''), [enabled, setEnabled] = useState(true);
@@ -73,15 +76,18 @@ function LiveSession({notify, capture, onCapture, target, selectTarget}: LivePro
   const [expired, setExpired] = useState(false), [planExpired, setPlanExpired] = useState(false);
   const [controlExpired, setControlExpired] = useState(false), [speedExpired, setSpeedExpired] = useState(false);
   const [gtExpired, setGtExpired] = useState(true);
+  const [camera, setCamera] = useState<RealSenseStatus | null>(null);
   const [cameraExpired, setCameraExpired] = useState(true);
   const [ftgExpired, setFtgExpired] = useState(true);
   const [mapError, setMapError] = useState(''), [mapReload, setMapReload] = useState(0);
-  const mapIdentity = status?.localization ?? (gazebo && status?.connected && status.identity?.environment === 'gazebo'
-    ? status.gazebo?.ground_truth : null);
-  const selectedId = (details && mapId) || mapIdentity?.map_id || '';
+  const [instanceId, setInstanceId] = useState('');
+  const [displayedMap, setDisplayedMap] = useState<DisplayedMap | null>(null);
+  const [parameterNodes, setParameterNodes] = useState<string[]>([]);
+  const observedInstance = useRef('');
+  const selectedId = (details && mapId) || displayedMap?.map_id || '';
   const doc = reference?.document.id === selectedId ? reference.document : null;
-  const deployment = mapIdentity?.hdmap_sha256;
-  const visualMap = mapIdentity?.map_sha256;
+  const deployment = displayedMap?.hdmap_sha256;
+  const visualMap = displayedMap?.map_sha256;
   const [trail, setTrail] = useState<Point[]>([]);
   const poseStream = useRef('');
   const velocityStream = useRef(''), lastVelocityStamp = useRef<number | null>(null);
@@ -114,6 +120,24 @@ function LiveSession({notify, capture, onCapture, target, selectTarget}: LivePro
         }
         setRequestTiming({startedAt: start, receivedAtMs: Date.now(), roundTripMs: elapsed});
         setStatus(value); setError('');
+        const instance = value.connected ? value.identity?.instance_id : undefined;
+        if (instance && instance !== observedInstance.current) {
+          observedInstance.current = instance;
+          setInstanceId(instance);
+          setDisplayedMap(null);
+          setParameterNodes([]);
+          clearTimeout(cameraExpiry);
+          setCamera(null);
+          setCameraExpired(true);
+        }
+        const map = value.connected && (value.localization ?? (gazebo && value.identity?.environment === 'gazebo'
+          ? value.gazebo?.ground_truth : null));
+        if (map) {
+          const {map_id, hdmap_sha256, map_sha256} = map;
+          setDisplayedMap(previous => previous?.map_id === map_id && previous.hdmap_sha256 === hdmap_sha256 &&
+            previous.map_sha256 === map_sha256 ? previous : {map_id, hdmap_sha256, map_sha256});
+        }
+        if (value.connected && value.parameter_nodes?.length) setParameterNodes(value.parameter_nodes);
         if (value.gazebo || value.auto_drive?.publishers === 1) delay = 100;
         else if (value.ftg?.available) delay = 250;
         clearTimeout(expiry); clearTimeout(planExpiry); clearTimeout(controlExpiry); clearTimeout(speedExpiry);
@@ -131,8 +155,12 @@ function LiveSession({notify, capture, onCapture, target, selectTarget}: LivePro
         speedExpiry = expireAfter(value.speed_control?.remaining_s, setSpeedExpired);
         clearTimeout(gtExpiry);
         if (value.gazebo) gtExpiry = expireAfter(value.gazebo.ground_truth?.remaining_s, setGtExpired);
-        clearTimeout(cameraExpiry);
-        if (!gazebo) cameraExpiry = expireAfter(value.realsense?.remaining_s, setCameraExpired);
+        // A status poll may omit diagnostics before the last received sample expires.
+        if (!gazebo && value.connected && value.realsense?.streams.length) {
+          clearTimeout(cameraExpiry);
+          setCamera(value.realsense);
+          cameraExpiry = expireAfter(value.realsense.remaining_s, setCameraExpired);
+        }
         clearTimeout(ftgExpiry);
         if (!gazebo) ftgExpiry = expireAfter(value.ftg?.current?.remaining_s, setFtgExpired);
         const loc = value.localization;
@@ -198,7 +226,8 @@ function LiveSession({notify, capture, onCapture, target, selectTarget}: LivePro
     }
     catch (e) { notify((e as Error).message, true); } finally { setBusy(false); }
   }
-  const allowApply = enabled && status?.connected && parameterInstance === status.identity?.instance_id;
+  const allowApply = enabled && status?.connected && status.parameter_nodes?.includes(node) &&
+    parameterInstance === status.identity?.instance_id;
   async function applyParameter(parameter: Parameter) {
     if (!allowApply) return;
     setBusy(true);
@@ -237,8 +266,22 @@ function LiveSession({notify, capture, onCapture, target, selectTarget}: LivePro
   const mapControl = route.plan && displayedLine && route.line === displayedLine &&
     (doc?.lines[displayedLine]?.points?.length ?? 0) >= 2 ? controlFrame : null;
   const autoActive = (status?.auto_drive?.publishers ?? 0) > 0;
-  const monitor = jetsonMonitor !== 'auto' ? jetsonMonitor :
-    autoActive || mapIdentity ? 'map' : status?.ftg?.available ? 'ftg' : 'vehicle';
+  const nextMonitor = !gazebo && enabled && status?.connected
+    ? autoActive || status.localization ? 'map' : status.ftg?.available ? 'ftg' : 'vehicle'
+    : null;
+  useEffect(() => {
+    if (!nextMonitor || (observedMonitor?.view === nextMonitor && observedMonitor.autoActive === autoActive)) return;
+    const next: ObservedMonitor = {view: nextMonitor, autoActive};
+    if (!observedMonitor) { setObservedMonitor(next); return; }
+    // Keep the current layout until a changed publisher set persists across polls.
+    const timer = setTimeout(() => setObservedMonitor(next), 1500);
+    return () => clearTimeout(timer);
+  }, [nextMonitor, autoActive, observedMonitor]);
+  const monitor = jetsonMonitor !== 'auto' ? jetsonMonitor : observedMonitor?.view ?? 'vehicle';
+  const connectionMessage = enabled && (error || (status && !status.connected))
+    ? error || status?.message || availabilityText(status?.availability) ||
+      (gazebo ? 'Notebook で atd gazebo closed-loop --web を起動してください。' : '右上の「Jetson 接続設定」を確認してください。')
+    : '';
   const groundTruth = gazebo ? gazeboGroundTruth(status, doc ? reference : null, !enabled || gtExpired) : undefined;
   const captureMap = <CaptureMap status={status} reference={doc ? reference : null} trail={trail} groundTruth={groundTruth}
     enabled={enabled} expired={expired} planExpired={planExpired} controlExpired={controlExpired}
@@ -256,7 +299,10 @@ function LiveSession({notify, capture, onCapture, target, selectTarget}: LivePro
       label={plotMetric === 'linear' ? '車速' : '角速度'} unit={plotMetric === 'linear' ? 'm/s' : 'rad/s'}/>
   </div>;
   function togglePolling() {
-    if (!enabled) setStatus(null);
+    if (!enabled) {
+      setStatus(null);
+      setCameraExpired(true);
+    }
     setTrail([]);
     setEnabled(!enabled);
   }
@@ -277,25 +323,25 @@ function LiveSession({notify, capture, onCapture, target, selectTarget}: LivePro
         <option value="auto">自動選択</option><option value="map">地図走行</option><option value="ftg">FTG</option>
         <option value="vehicle">車両状態</option>
       </select></label>}
-      <span className={'connection-indicator ' + (enabled && status?.connected ? 'online' : '')}><i/>
+      <span className={'connection-indicator live-connection ' + (enabled && status?.connected ? 'online' : '')}><i/>
         {!enabled ? '表示を一時停止' : status?.connected ? '観測接続中' : '未接続'}</span>
       {gazebo && <GazeboVehicleControls key={operatorStatus?.instance ?? ''} status={operatorStatus}/>}
-      {!capture && hasDriveNode && <button className="button" disabled={!liveInstance} onClick={() => setTuningInstance(liveInstance || '')}>
+      {!capture && <button className="button" disabled={!liveInstance} onClick={() => setTuningInstance(liveInstance || '')}>
         <Icon name="settings" size={15}/>走行設定</button>}
-      <button className="button" onClick={togglePolling}>{enabled ? '表示を一時停止' : '表示を再開'}</button>
+      <button className="button live-poll-toggle" onClick={togglePolling}>{enabled ? '表示を一時停止' : '表示を再開'}</button>
       <button className="button" onClick={() => onCapture(!capture)}>{capture ? '通常表示に戻る' : '録画用表示'}</button>
     </div></div>
-    {enabled && (error || (!status?.connected && status)) && <div className="inline-note"><Icon name="info" size={17}/><span>{error || status?.message || availabilityText(status?.availability) || (gazebo ? 'Notebook で atd gazebo closed-loop --web を起動してください。' : 'Jetson の観測接続を確認してください。右上の「Jetson 接続設定」を確認してください。')}</span></div>}
+    <div className="live-connection-note" role="status" title={connectionMessage || undefined}>{connectionMessage}</div>
     {!gazebo && !details && <JetsonOverview data={status?.jetson_overview} auto={status?.auto_drive}
       connected={!!status?.connected} enabled={enabled} requestStart={requestTiming?.startedAt}/>}
-    {!gazebo && details && <RealSenseMonitor data={status?.realsense} expired={cameraExpired} enabled={enabled}/>}
+    {!gazebo && details && <RealSenseMonitor data={camera} expired={cameraExpired || !status?.connected} enabled={enabled}/>}
     {!details && gazebo && <GazeboDrivePanel data={status?.gazebo} enabled={enabled} captureMap={captureMap}/>}
     {!details && !gazebo && monitor === 'ftg' && <FtgPreview data={status?.ftg} connected={!!status?.connected}
       expired={ftgExpired} enabled={enabled}/>}
     {!details && !gazebo && monitor === 'vehicle' && <section className="content-card live-vehicle-only">{velocityPlot}</section>}
     {!details && !gazebo && monitor === 'map' && <AutoDrivePanel data={status?.auto_drive} connected={!!status?.connected} enabled={enabled}
       requestStartedAt={requestTiming?.startedAt ?? 0} capture={capture} receivedAtMs={requestTiming?.receivedAtMs}
-      roundTripMs={requestTiming?.roundTripMs} compact={compact}
+      roundTripMs={requestTiming?.roundTripMs} compact={compact} showAutoTelemetry={!!observedMonitor?.autoActive}
       captureMap={captureMap} fallbackPlot={velocityPlot}/>}
     {details && <>
     <div className="telemetry-grid"><div className="metric-card"><span>車速</span><strong>{freshVelocity ? freshVelocity.linear_mps.toFixed(2) : '—'}<small>m/s</small></strong><span className="metric-caption">{freshVelocity ? `受信 ${freshVelocity.age_s?.toFixed(1) ?? '—'} 秒前` : '新しい速度データなし'}</span></div><div className="metric-card"><span>自己位置 X / Y</span><strong className="coordinate-value">{freshPose ? `${freshPose.x.toFixed(2)} / ${freshPose.y.toFixed(2)}` : '— / —'}<small>m</small></strong><span className="metric-caption">{freshPose?.frame || '座標系未受信'}</span></div><div className="metric-card"><span>姿勢角</span><strong>{freshPose ? (freshPose.yaw * 180 / Math.PI).toFixed(1) : '—'}<small>°</small></strong><span className="metric-caption">{freshPose ? `${freshPose.frame} 座標系のYaw` : '座標系未受信'}</span></div><div className="metric-card"><span>自己位置の追跡状態</span><strong aria-live="polite">{tracking}</strong><span className="metric-caption">{loc ? loc.map_id : '地図 ID 未受信'}</span></div></div>
@@ -318,8 +364,9 @@ function LiveSession({notify, capture, onCapture, target, selectTarget}: LivePro
         <button className="button small" onClick={() => setMapReload(n => n + 1)}>地図を再読込</button></div>}
       {doc && displayedLine && !doc.lines[displayedLine]?.points?.length && <p className="inline-note">この地図には {LINE_NAMES[displayedLine]} が保存されていません。</p>}
       {loc && tracking !== '追跡中' && <p className="small-note">{expired ? '新しい状態の受信を待っています。' : loc.reason}</p>}</section>
-    <section className="content-card parameter-card"><div className="card-heading"><h3>パラメータ調整</h3><Icon name="settings" size={18}/></div><div className="parameter-body"><Field label="対象ノード"><select value={node} disabled={busy} onChange={e => { setNode(e.target.value); setParameters([]); setParameterInstance(''); }}><option value="">ノードを選択</option>{status?.parameter_nodes?.map(name => <option key={name} value={name}>{name}</option>)}</select></Field><button className="button full" disabled={!node || busy || !enabled || !status?.connected} onClick={() => void loadParameters()}><Icon name="refresh" size={15}/>現在値を取得</button>{!parameters.length && <p className="small-note">変更を許可されたパラメータだけを操作できます。値は明示的に適用します。</p>}<div className="parameter-list">{parameters.map(parameter => <div className="parameter-item" key={parameter.name}><div><strong>{parameter.name}</strong>{(parameter.read_only || !parameter.allowed) && <Tag>{parameter.read_only ? '読取専用' : '変更対象外'}</Tag>}</div>{parameter.description && <p>{parameter.description}</p>}<div className="parameter-input"><input aria-label={parameter.name} disabled={!allowApply || parameter.read_only || !parameter.allowed || busy} value={drafts[parameter.name] ?? ''} onChange={e => setDrafts({ ...drafts, [parameter.name]: e.target.value })}/><button className="button small" disabled={!allowApply || parameter.read_only || !parameter.allowed || busy || drafts[parameter.name] === (typeof parameter.value === 'string' ? parameter.value : JSON.stringify(parameter.value))} onClick={() => void applyParameter(parameter)}>適用</button></div></div>)}</div></div></section></div>
-    {!gazebo && !autoActive && <LiveSpeed status={status} expired={speedExpired || expired || planExpired} enabled={enabled}/>}
+    <section className="content-card parameter-card"><div className="card-heading"><h3>パラメータ調整</h3><Icon name="settings" size={18}/></div><div className="parameter-body"><Field label="対象ノード"><select value={node} disabled={busy} onChange={e => { setNode(e.target.value); setParameters([]); setParameterInstance(''); }}><option value="">ノードを選択</option>{node && !parameterNodes.includes(node) && <option value={node} disabled>{node}</option>}{parameterNodes.map(name => <option key={name} value={name}>{name}</option>)}</select></Field><button className="button full" disabled={!node || busy || !enabled || !status?.connected || !status.parameter_nodes?.includes(node)} onClick={() => void loadParameters()}><Icon name="refresh" size={15}/>現在値を取得</button>{!parameters.length && <p className="small-note">変更を許可されたパラメータだけを操作できます。値は明示的に適用します。</p>}<div className="parameter-list">{parameters.map(parameter => <div className="parameter-item" key={parameter.name}><div><strong>{parameter.name}</strong>{(parameter.read_only || !parameter.allowed) && <Tag>{parameter.read_only ? '読取専用' : '変更対象外'}</Tag>}</div>{parameter.description && <p>{parameter.description}</p>}<div className="parameter-input"><input aria-label={parameter.name} disabled={!allowApply || parameter.read_only || !parameter.allowed || busy} value={drafts[parameter.name] ?? ''} onChange={e => setDrafts({ ...drafts, [parameter.name]: e.target.value })}/><button className="button small" disabled={!allowApply || parameter.read_only || !parameter.allowed || busy || drafts[parameter.name] === (typeof parameter.value === 'string' ? parameter.value : JSON.stringify(parameter.value))} onClick={() => void applyParameter(parameter)}>適用</button></div></div>)}</div></div></section></div>
+    {!gazebo && !observedMonitor?.autoActive && <LiveSpeed status={status} instanceId={instanceId}
+      expired={speedExpired || expired || planExpired} enabled={enabled} canSave={enabled && !autoActive}/>}
     <section className="content-card">{velocityPlot}</section>
     </>}
     {tuningInstance && <DriveTuningDialog target={target} instanceId={tuningInstance} connected={liveInstance === tuningInstance}

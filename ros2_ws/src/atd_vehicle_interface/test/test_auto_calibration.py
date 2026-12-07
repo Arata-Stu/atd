@@ -78,3 +78,17 @@ def test_incomplete_ranges_wrong_polarity_and_unmeasured_brake_are_rejected():
     cal = AutoCalibration.from_document(profile() | dict(forward_throttle=partial), ff)
     with pytest.raises(ValueError):
         cal.commands(0., status(ff, calculated_raw=800.), max_speed_mps=.7)
+
+
+def test_map_drive_cap_still_uses_only_calibrated_forward_output():
+    doc = feedforward()
+    doc['points'][0]['speed_mps'] = doc['speed_min_mps'] = 1.41
+    doc['points'][1]['speed_mps'] = doc['speed_max_mps'] = 1.9
+    table = FeedforwardTable.from_document(doc)
+    cal = AutoCalibration.from_document(profile(), table)
+    ff = table.interpolate(1.5)
+    sample = status(table, target_speed_mps=1.5, feedforward_raw=ff, calculated_raw=table.raw[-1])
+    _, throttle = cal.commands(0., sample, max_speed_mps=1.5)
+    assert throttle == pytest.approx((992 - ff) * .001)
+    with pytest.raises(ValueError):
+        cal.commands(0., sample, max_speed_mps=1.51)

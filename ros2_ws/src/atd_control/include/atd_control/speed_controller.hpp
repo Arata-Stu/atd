@@ -15,6 +15,8 @@
 
 namespace atd_control
 {
+inline constexpr double kMapDriveMaxSpeedMps = 1.5;
+
 struct SpeedTable
 {
   std::string run_id, proposal;
@@ -101,7 +103,7 @@ struct SpeedPID
 
   void validate() const
   {
-    if (!(0. <= limit && limit <= 1.) ||
+    if (!(0. <= limit && limit <= kMapDriveMaxSpeedMps) ||
       !std::all_of(gains.begin(), gains.end(), [](double x) {return std::isfinite(x) && x >= 0.;}))
     {
       throw std::invalid_argument("前進速度上限または PID ゲインが不正です");

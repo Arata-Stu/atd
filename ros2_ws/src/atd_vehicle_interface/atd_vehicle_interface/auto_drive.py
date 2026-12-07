@@ -4,6 +4,7 @@ import math
 import re
 
 from atd_control.core import CONTROLLER, STANDSTILL_MPS
+from atd_control.speed import MAP_DRIVE_MAX_SPEED_MPS
 from .auto_status import DriveSpeeds, MAX_PENDING_FRAMES
 
 NS = 1_000_000_000
@@ -22,8 +23,8 @@ class AutoDriveGate:
     def __init__(self, map_id, line, max_speed_mps, calibration):
         if not map_id or line not in ('raceline', 'centerline', 'custom'):
             raise ValueError('地図 ID と保存済み走行ラインを選択してください')
-        if not math.isfinite(max_speed_mps) or not 0 < max_speed_mps <= 1.:
-            raise ValueError('低速前進の上限は 0 より大きく 1.0 m/s 以下で指定してください')
+        if not math.isfinite(max_speed_mps) or not 0 < max_speed_mps <= MAP_DRIVE_MAX_SPEED_MPS:
+            raise ValueError('地図走行の速度上限は 0 より大きく 1.5 m/s 以下で指定してください')
         self.map_id, self.line, self.max_speed = map_id, line, max_speed_mps
         self.speed_ceiling = max_speed_mps
         self.settings_stamp = 0

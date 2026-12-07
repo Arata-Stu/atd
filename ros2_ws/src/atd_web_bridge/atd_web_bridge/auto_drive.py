@@ -3,6 +3,8 @@ from collections import deque
 import sys
 from threading import RLock
 
+from atd_control.speed import MAP_DRIVE_MAX_SPEED_MPS
+
 from .drive_monitor import CDC0_TIMEOUT_S, ch3_position
 
 NS = 1_000_000_000
@@ -97,7 +99,7 @@ def _frame(data, wall_ns):
     state = data.get('state')
     if (state not in STATES or type(data.get('reason')) is not str or not _name(data.get('session_id'))
             or not _name(data.get('map_id')) or data.get('line') not in ('centerline', 'raceline', 'custom')
-            or not _number(data.get('max_speed_mps'), 0., 1.) or data['max_speed_mps'] == 0
+            or not _number(data.get('max_speed_mps'), 0., MAP_DRIVE_MAX_SPEED_MPS) or data['max_speed_mps'] == 0
             or data.get('active') is not (state == 'driving') or data.get('braking') is not (state == 'braking')):
         return None
     board = _pico(data.get('pico'), stamp)

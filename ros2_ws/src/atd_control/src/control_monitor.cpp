@@ -1,4 +1,5 @@
 #include "atd_control/pure_pursuit.hpp"
+#include "atd_control/speed_controller.hpp"
 #include "atd_vehicle_description/profile.hpp"
 
 #include <algorithm>
@@ -74,8 +75,8 @@ public:
     lookahead_.maximum = declare_parameter("max_lookahead_m", 1.5, fixed);
     lookahead_.validate();
     const auto limit = declare_parameter("max_target_speed_mps", 0., fixed);
-    if (!std::isfinite(limit) || limit < 0. || limit > 1.) {
-      throw std::invalid_argument("低速走行の速度上限は 0 超〜1.0 m/s、監視の制限なしは 0 を指定してください");
+    if (!std::isfinite(limit) || limit < 0. || limit > kMapDriveMaxSpeedMps) {
+      throw std::invalid_argument("地図走行の速度上限は 0 超〜1.5 m/s、監視の制限なしは 0 を指定してください");
     }
     low_speed_ = limit > 0.;
     const auto path = declare_parameter<std::string>("profile", "/data/results/runs/vehicle/layout.yaml", fixed);
@@ -140,7 +141,7 @@ private:
       const Lookahead cfg{
         number(data, "min_lookahead_m"), number(data, "lookahead_time_s"), number(data, "max_lookahead_m")};
       cfg.validate();
-      if (!known_line(line) || limit <= 0. || limit > 1. ||
+      if (!known_line(line) || limit <= 0. || limit > kMapDriveMaxSpeedMps ||
         number(data, "speed_kp") < 0. || number(data, "speed_ki") < 0. || number(data, "speed_kd") < 0.)
       {
         throw std::invalid_argument("走行設定が不正です");

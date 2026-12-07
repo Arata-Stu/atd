@@ -6,7 +6,7 @@ import math
 from pathlib import Path
 
 import yaml
-from atd_control.speed import FeedforwardTable
+from atd_control.speed import FeedforwardTable, MAP_DRIVE_MAX_SPEED_MPS
 
 
 def _number(value, lo, hi, field):
@@ -77,7 +77,7 @@ class AutoCalibration:
                 (speed_status.calibration_run_id, speed_status.proposal_sha256) !=
                 (self.table.run_id, self.table.proposal_sha256)):
             raise ValueError('速度制御が無効か、起動時に採用した FF 表と異なります')
-        limit = _number(max_speed_mps, 0., 1., '低速上限 [m/s]')
+        limit = _number(max_speed_mps, 0., MAP_DRIVE_MAX_SPEED_MPS, '地図走行の速度上限 [m/s]')
         if not 0 < speed_status.target_speed_mps <= limit:
             raise ValueError('前進目標速度が低速上限を超えたか停止目標です')
         expected_ff = self.table.interpolate(speed_status.target_speed_mps)

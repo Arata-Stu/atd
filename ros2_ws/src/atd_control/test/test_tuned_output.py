@@ -35,7 +35,7 @@ def test_revision_requires_verified_writer_and_fresh_matching_plan():
     send(stamp_ns=110)
     assert len(applied) == 1
     endpoints.pop()
-    send(max_speed_mps=1.5, stamp_ns=120)
+    send(max_speed_mps=1.51, stamp_ns=120)
     assert warnings and output.stamp_ns == 100
     for msg in (status(99), status(100), status(101, 'centerline')):
         output.publish(msg)

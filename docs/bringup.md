@@ -186,7 +186,7 @@ Notebook の別 bag 検証では同じ設定を画面で変更して、同じ時
    ./scripts/bringup.sh autonomous
    ```
 
-   対話画面で「地図走行 → プロポ」、地図、走行ラインを選ぶ。引数での指定例は `./scripts/bringup.sh autonomous joy_modes:=false map_id:=course_a line:=centerline max_speed_mps:=0.4`。既定は 0.5 m/s、設定できる上限は 1.0 m/s。速度目標を FF＋PID の計算前に制限し、前進スロットルもこの速度に対応する校正範囲に制限する。
+   対話画面で「地図走行 → プロポ」、地図、走行ラインを選ぶ。引数での指定例は `./scripts/bringup.sh autonomous joy_modes:=false map_id:=course_a line:=centerline max_speed_mps:=0.4`。速度上限の既定値と最大値は 1.5 m/s。使用する速度上限は FF 表の有効範囲内で指定する。速度目標を FF＋PID の計算前に制限し、前進スロットルもこの速度に対応する校正範囲に制限する。
 
 4. 追跡が成立して停車を確認したら 操作権スイッチ を Jetson 側に切り替える。切替後の同じ観測時刻・地図・追跡区間に対する自己位置、Pure Pursuit、FF＋PID の結果と、基板の中立出力がそろうと発進する。操作権スイッチ を手動側へ戻すと Pico 自身が受信機の CH1・CH2 に切り替える。Rev6 の手動側のスイッチ確定時間は 40 ms で、Jetson との往復を必要としない。
 5. 追跡喪失・観測の期限切れ・過速度では前進指令を取り消す。直前に正の速度と Pico の前進出力を確認済みなら、計測したブレーキを一続きで送り、中立にして HOST 出力を解除する。前進を確認できない場合は直接中立にする。USB 断では Pico の通信監視が HOST 出力を解除する。追跡が戻った後は、停車して 操作権スイッチ を手動側から Jetson 側へ入れ直す。

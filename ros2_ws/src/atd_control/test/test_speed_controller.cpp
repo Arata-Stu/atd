@@ -15,6 +15,9 @@ int main()
   const auto table = SpeedTable::from_json(doc);
   if (table.interpolate(1.) || table.bounds(.1)) {return 1;}
   SpeedPID pid;
+  pid.limit = 1.5;
+  pid.validate();
+  if (pid.limit_target(2.) != 1.5) {return 7;}
   pid.limit = .5;
   const auto first = pid.update(table, 1'000'000'000, pid.limit_target(1.5), .25);
   if (std::abs(first.feedforward - 890.) > 1e-9 || first.p != -10. ||

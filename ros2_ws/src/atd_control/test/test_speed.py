@@ -27,7 +27,8 @@ def test_low_speed_limit_applies_to_ff_and_pid_and_preserves_invalid_targets():
     assert limited_target(2., 0.) == 2. and limited_target(.2, .5) == .2
     for value in (float('nan'), float('inf'), -1.):
         assert not ctl.update(25_000_001, value, .4)['valid']
-    for value in (float('nan'), -1., 1.01):
+    assert limited_target(2., 1.5) == 1.5
+    for value in (float('nan'), -1., 1.51):
         with pytest.raises(ValueError):
             limited_target(.2, value)
 

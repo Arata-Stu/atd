@@ -163,10 +163,10 @@ public:
       const auto cap = overrides.find("max_speed_mps");
       rcl_interfaces::msg::FloatingPointRange limits;
       limits.from_value = calibration_->table.speeds.front();
-      limits.to_value = cap == overrides.end() ? .5 : cap->second.get<double>();
+      limits.to_value = cap == overrides.end() ? atd_control::kMapDriveMaxSpeedMps : cap->second.get<double>();
       if (limits.from_value <= limits.to_value) {tune.floating_point_range.push_back(limits);}
     }
-    ceiling_ = declare_parameter("max_speed_mps", .5, tune);
+    ceiling_ = declare_parameter("max_speed_mps", atd_control::kMapDriveMaxSpeedMps, tune);
     gate_.emplace(map_id_, initial_line_, ceiling_, *calibration_);
     if (tuning_enabled_) {
       configure_tuning(declare_parameter<std::string>("results_root", "/data/results", fixed));

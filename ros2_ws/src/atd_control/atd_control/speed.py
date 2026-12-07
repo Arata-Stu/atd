@@ -11,6 +11,7 @@ from .manual_inputs import PROPO_MAX_AGE_NS, manual_reading
 PID_MAX_GAP_NS = 500_000_000
 DRIVE_FEEDBACK_TTL_NS = 300_000_000
 DEFAULT_FEEDFORWARD_PATH = '/data/results/runs/vehicle/throttle_feedforward.json'
+MAP_DRIVE_MAX_SPEED_MPS = 1.5
 
 
 def _finite(value):
@@ -22,8 +23,8 @@ def _finite(value):
 
 def limited_target(target, limit):
     """0 は監視用の無制限。無効な目標を上限値に置き換えない。"""
-    if not _finite(limit) or not 0 <= limit <= 1.:
-        raise ValueError('低速走行の速度上限は 0 超〜1.0 m/s、監視の制限なしは 0 を指定してください')
+    if not _finite(limit) or not 0 <= limit <= MAP_DRIVE_MAX_SPEED_MPS:
+        raise ValueError('地図走行の速度上限は 0 超〜1.5 m/s、監視の制限なしは 0 を指定してください')
     return min(target, limit) if limit and _finite(target) else target
 
 

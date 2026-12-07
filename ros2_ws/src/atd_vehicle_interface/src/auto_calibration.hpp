@@ -122,7 +122,9 @@ struct AutoCalibration
     {
       throw std::invalid_argument("速度制御が無効か、起動時に採用した FF 表と異なります");
     }
-    if (!(0. <= limit && limit <= 1. && 0. < speed.target_speed_mps && speed.target_speed_mps <= limit)) {
+    if (!(0. <= limit && limit <= atd_control::kMapDriveMaxSpeedMps &&
+      0. < speed.target_speed_mps && speed.target_speed_mps <= limit))
+    {
       throw std::invalid_argument("前進目標速度が低速上限を超えたか停止目標です");
     }
     const auto ff = table.interpolate(speed.target_speed_mps);

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "atd_vehicle_interface/auto_board.hpp"
+#include "atd_control/speed_controller.hpp"
 
 #include <array>
 #include <cmath>
@@ -140,8 +141,8 @@ public:
     speed_ceiling(ceiling), calibration_(&calibration)
   {
     if (map_id.empty() || !drive_line(line)) {throw std::invalid_argument("地図 ID と保存済み走行ラインを選択してください");}
-    if (!(0. < ceiling && ceiling <= 1.)) {
-      throw std::invalid_argument("低速前進の上限は 0 より大きく 1.0 m/s 以下で指定してください");
+    if (!(0. < ceiling && ceiling <= atd_control::kMapDriveMaxSpeedMps)) {
+      throw std::invalid_argument("地図走行の速度上限は 0 より大きく 1.5 m/s 以下で指定してください");
     }
   }
 

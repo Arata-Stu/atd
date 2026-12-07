@@ -616,7 +616,7 @@ class CompositionTests(unittest.TestCase):
         arguments = {e.args[0]: e.default_value for e in entities if hasattr(e, 'default_value')}
         self.assertNotIn('joy_drive', arguments)
         self.assertEqual(arguments['joy_modes'], 'false')
-        self.assertEqual(arguments['max_speed_mps'], '0.5')
+        self.assertEqual(arguments['max_speed_mps'], '1.5')
         self.assertEqual(arguments['auto_calibration_path'], '/data/results/runs/vehicle/auto_drive.yaml')
         writer, = [e for e in entities if getattr(e, 'package', None) == 'atd_vehicle_interface']
         self.assertEqual(writer.executable, 'auto_drive')

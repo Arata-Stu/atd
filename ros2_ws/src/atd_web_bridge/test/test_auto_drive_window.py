@@ -21,7 +21,7 @@ def packet(stamp, state='driving'):
 
 def test_original_times_units_and_expiry_survive_heartbeats_and_paused_wall_clock():
     window = AutoDriveWindow()
-    data = packet(START)
+    data = dict(packet(START), max_speed_mps=1.5)
     window.receive(data, 'gid', START, 0)
     frame = window.current('gid', START, 0)['current']
     assert frame['speed']['estimated_mps'] == -.02

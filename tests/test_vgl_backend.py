@@ -1,5 +1,6 @@
 """VGL bundle・export・Jetson build の境界を CPU fixture / builder mocks で確認する。"""
 
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, redirect_stderr, redirect_stdout
 from copy import deepcopy
 import io
@@ -12,6 +13,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+from threading import Event
 from types import SimpleNamespace as NS
 import unittest
 from unittest.mock import patch
@@ -440,6 +442,60 @@ raise SystemExit(cli.main(sys.argv[1:]))
             reused = build_engine.build(self.results, 'asset1', 'export1', 'jetson', 'build1', logs)
         self.assertEqual(reused, output)
         again.assert_not_called()
+
+    def test_concurrent_same_build_waits_then_reuses_without_second_export(self):
+        self.make_bundle()
+        first_log = self.root / 'first-log'
+        second_log = self.root / 'second-log'
+        first_log.mkdir()
+        second_log.mkdir()
+        exporting, waiting, release = Event(), Event(), Event()
+        stack, builder = self.builder_stack()
+        run, flock = builder.side_effect, build_engine.fcntl.flock
+
+        def run_first(command):
+            exporting.set()
+            self.assertTrue(release.wait(5))
+            run(command)
+
+        def record_lock_attempt(file, operation):
+            if exporting.is_set():
+                waiting.set()
+            flock(file, operation)
+
+        builder.side_effect = run_first
+        args = (self.results, 'asset1', 'export1', 'jetson', 'build1')
+        with stack, patch.object(build_engine.fcntl, 'flock', side_effect=record_lock_attempt), \
+                ThreadPoolExecutor(max_workers=2) as executor:
+            first = executor.submit(build_engine.build, *args, first_log)
+            try:
+                self.assertTrue(exporting.wait(5))
+                second = executor.submit(build_engine.build, *args, second_log)
+                self.assertTrue(waiting.wait(5))
+            finally:
+                release.set()
+            self.assertEqual(first.result(timeout=5), second.result(timeout=5))
+        self.assertEqual(builder.call_count, 2)
+        self.assertFalse((second_log / 'build-plan.json').exists())
+
+    def test_legacy_builder_publishing_at_the_same_time_is_verified_and_reused(self):
+        self.make_bundle()
+        logs = self.root / 'logs'
+        logs.mkdir()
+        output = self.results / 'models/vgl/asset1/engines/jetson/build1'
+        verify = build_engine.verify_build
+
+        def publish_then_verify(path, bundle_path, hardware):
+            report = verify(path, bundle_path, hardware)
+            if path.name.startswith('.partial-'):
+                shutil.copytree(path, output)
+            return report
+
+        stack, _ = self.builder_stack()
+        with stack, patch.object(build_engine, 'verify_build', side_effect=publish_then_verify):
+            self.assertEqual(build_engine.build(self.results, 'asset1', 'export1', 'jetson', 'build1', logs), output)
+        self.assertFalse(list(output.parent.glob('.partial-*')))
+        self.assertFalse((logs / 'build-failed.json').exists())
 
     def test_changed_gpu_or_bundle_manifest_refuses_cache_without_executing_builder(self):
         source, output, logs, _ = self.build_fixture()

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 import ctypes
+import fcntl
 import importlib
 import json
 import os
@@ -241,21 +242,37 @@ def build(results: Path, asset_id: str, export_id: str, target_id: str, build_id
             raise ValueError('engine 保存先に symlink は使えません')
     output = target / validate_id(build_id)
     hardware = hardware_info()  # exporter を実行する前に GPU / TRT を確認。
+    target.mkdir(parents=True, exist_ok=True)
+    # 同じ build ID は先行処理の公開を待ち、検証済みならその出力を使う。
+    with (target / ('.build-' + output.name + '.lock')).open('a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        return _build_locked(bundle, output, log_dir, hardware)
+
+
+def _reuse_build(output: Path, bundle: Path, hardware: dict) -> Path:
+    report = verify_build(output, bundle, hardware)
+    if report.get('build_id') != output.name or report.get('target_id') != output.parent.name:
+        raise ValueError('記録された build ID または target ID が保存先と一致しません')
+    print('検証済み engine を再利用: ' + str(output), flush=True)
+    return output
+
+
+def _build_locked(bundle: Path, output: Path, log_dir: Path, hardware: dict) -> Path:
     if output.exists() or output.is_symlink():
-        verify_build(output, bundle, hardware)
-        print('検証済み engine を再利用: ' + str(output), flush=True)
-        return output
+        return _reuse_build(output, bundle, hardware)
+    manifest = validate_bundle(bundle)
+    asset_id, export_id = manifest['asset_id'], manifest['export_id']
+    target, build_id = output.parent, output.name
     prefix, _ = package_paths()
     binaries = prefix / 'bin/visual_mapping'
     for name in ('export_extractor_engine', 'export_lightglue_engine'):
         binary = binaries / name
         if not binary.is_file() or not os.access(binary, os.X_OK):
             raise ValueError('公式 builder を実行できません: ' + str(binary))
-    target.mkdir(parents=True, exist_ok=True)
     staging = target / ('.partial-' + build_id + '-' + uuid.uuid4().hex)
     staging.mkdir()
     report = {'schema_version': 1, 'asset_id': asset_id, 'export_id': export_id,
-              'target_id': target_id, 'build_id': build_id, 'created_at': utc_now(),
+              'target_id': target.name, 'build_id': build_id, 'created_at': utc_now(),
               'bundle_sha256': sha256(bundle / 'manifest.json'), 'hardware': hardware,
               'log_dir': str(log_dir), 'status': 'building'}
     try:
@@ -284,9 +301,17 @@ def build(results: Path, asset_id: str, export_id: str, target_id: str, build_id
         report.update(status='complete', completed_at=utc_now())
         write_json(staging / 'build.json', report)
         verify_build(staging, bundle, hardware)
-        if output.exists():
-            raise ValueError('同じ build ID が別プロセスで作成されました')
-        staging.rename(output)
+        try:
+            if output.exists() or output.is_symlink():
+                raise FileExistsError(output)
+            staging.rename(output)
+        except OSError:
+            if not output.exists() and not output.is_symlink():
+                raise
+            # 古い launcher が同時に公開した場合も、検証できた出力を使用する。
+            reused = _reuse_build(output, bundle, hardware)
+            shutil.rmtree(staging)
+            return reused
         print('vgl_model_dir: ' + str(output), flush=True)
         return output
     except BaseException as error:

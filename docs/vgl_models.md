@@ -81,7 +81,7 @@ Notebook の build 操作は、設定した Jetson 上の `scripts/vgl.sh build`
   --target-id jetson_orin_nano --build-id orin_v1
 ```
 
-ID は96文字以内の英数字・`.`・`_`・`-` を使い、先頭は英数字とする。同じ export / build ID の資産は上書きしない。`--dry-run` は設定読込み・Docker / SSH / SCP・保存を行わず、予定だけを表示する。
+ID は96文字以内の英数字・`.`・`_`・`-` を使い、先頭は英数字とする。同じ export / build ID の資産は上書きしない。同じ Jetson 用 build ID を同時に要求した場合は先行処理を待ち、完成済み engine が対象環境と一致して検証に通れば再利用する。`--dry-run` は設定読込み・Docker / SSH / SCP・保存を行わず、予定だけを表示する。
 
 ## export と既存 bundle の取り込み
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Keep the bench bridge available while the foreground runner owns the Jetson TTY."""
+"""Keep the bench bridge available while the foreground Jetson runner executes trials."""
 import json
 import signal
 import subprocess
@@ -28,8 +28,6 @@ def stop(child):
 
 
 def run():
-    if not sys.stdin.isatty() or not sys.stdout.isatty():
-        raise ValueError('Jetson の対話端末が必要です')
     options = {}
     for arg in sys.argv[1:]:
         key, sep, value = arg.partition(':=')
@@ -39,9 +37,11 @@ def run():
     source = options.get('stop_source', 'visual')
     if source not in ('visual', 'localization'):
         raise ValueError('stop_source は visual / localization から選択してください')
-    start_source = options.get('start_source', 'terminal')
+    start_source = options.get('start_source', 'ui')
     if start_source not in ('terminal', 'ui'):
         raise ValueError('start_source は terminal / ui から選択してください')
+    if start_source == 'terminal' and (not sys.stdin.isatty() or not sys.stdout.isatty()):
+        raise ValueError('start_source:=terminal には Jetson の対話端末が必要です')
     port = options.get('port')
     if port is None:
         from atd_esc_trials.board import discover_ports

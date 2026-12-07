@@ -616,6 +616,12 @@ class BridgeNode(ObservationNode):
                 if set(body) != {'id', 'instance_id', 'permit'}:
                     raise ValueError('試験 ID、接続先と端末の開始許可を指定してください')
                 return {'enabled': True, **self.esc_trials.request_ui_start(body['id'], body['permit'])}
+            if path == '/esc/confirm-stopped' and method == 'POST':
+                if not self.settings['esc_trials_enabled'] or body.get('instance_id') != self.identity['instance_id']:
+                    raise ValueError('現在の Jetson の試験セッションを確認してください')
+                if set(body) != {'id', 'instance_id', 'step_index'}:
+                    raise ValueError('試験と停止確認ステップを指定してください')
+                return {'enabled': True, **self.esc_trials.request_ui_stop_confirmation(body['id'], body['step_index'])}
             if path == '/esc/cancel' and method == 'POST':
                 return {'enabled': self.settings['esc_trials_enabled'], **self.esc_trials.cancel(body.get('id'))}
             if path == '/input/status' and method == 'GET':

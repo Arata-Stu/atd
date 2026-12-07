@@ -14,7 +14,7 @@ class VisualStop:
     def __exit__(self, *_):
         pass
 
-    def begin(self):
+    def begin(self, _index):
         # 過去の手順中の先行入力で次の停止確認を通過させない。
         termios.tcflush(sys.stdin.fileno(), termios.TCIFLUSH)
         print('制動を維持しています。車両の停止を目視したら STOP を入力してください。', flush=True)
@@ -26,6 +26,29 @@ class VisualStop:
                 raise RuntimeError('停止確認用の端末が閉じられました')
             if line.strip() == b'STOP':
                 return 'Jetson 端末で車両の停止を目視確認'
+        return None
+
+
+class UiVisualStop:
+    def __init__(self, store, key):
+        self.store, self.key = store, key
+        self.index = None
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        pass
+
+    def begin(self, index):
+        self.index = index
+
+    def evidence(self):
+        trial = self.store.status()['trial']
+        if (trial and trial['id'] == self.key and trial['status'] == 'running'
+                and trial['esc_state'] == 'wait_stopped' and trial.get('step_index') == self.index
+                and trial.get('ui_stopped_step') == self.index):
+            return 'Notebook の ESC 試験画面で車両の停止を目視確認'
         return None
 
 
@@ -76,7 +99,7 @@ class LocalizationStop:
         self.process.stdin.flush()
         return self._reply(.2)
 
-    def begin(self):
+    def begin(self, _index):
         self._request('begin')
 
     def evidence(self):

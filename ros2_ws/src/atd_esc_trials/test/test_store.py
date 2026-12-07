@@ -71,7 +71,7 @@ def test_abrupt_process_exit_never_resumes_previous_trial(tmp_path):
     assert store.prepare(PLAN)['trial']['id'] != key
 
 
-def test_ui_start_expiry_cancellation_and_runner_ownership(tmp_path, monkeypatch):
+def test_ui_start_cancellation_and_runner_ownership(tmp_path):
     runner, ui = TrialStore(tmp_path), TrialStore(tmp_path)
     key = ui.prepare(PLAN)['trial']['id']
     with runner.arm_ui_start(key) as permit:
@@ -80,12 +80,6 @@ def test_ui_start_expiry_cancellation_and_runner_ownership(tmp_path, monkeypatch
         assert ui.request_ui_start(key, permit)['trial']['status'] == 'queued'
         with pytest.raises(ValueError):
             ui.claim(key, permit=permit)
-        deadline = ui.status()['trial']['ui_start']['deadline']
-        with monkeypatch.context() as patch:
-            patch.setattr('atd_esc_trials.store.time.monotonic', lambda: deadline)
-            assert 'ui_start' not in ui.status()['trial']
-            with pytest.raises(ValueError):
-                runner.claim(key, permit=permit)
         ui.cancel(key)
         with pytest.raises(ValueError):
             runner.claim(key, permit=permit)

@@ -4,6 +4,7 @@ import pytest
 
 from atd_esc_trials.model import validate_steps
 from atd_esc_trials.runner import confirm_trial, execute, run_reserved, TrialCancelled
+from atd_esc_trials.stop import UiVisualStop
 from atd_esc_trials.store import TrialStore
 
 
@@ -62,7 +63,7 @@ class Observer:
         self.observe = observe
         self.began = False
 
-    def begin(self):
+    def begin(self, _index):
         self.began = True
 
     def evidence(self):
@@ -86,6 +87,37 @@ def test_forward_brake_stop_neutral_reverse_forward():
     assert [state for i, state in enumerate(states) if not i or states[i-1] != state] == [
         'forward', 'braking', 'wait_stopped', 'stopped_braking', 'neutral_after_stop', 'reverse', 'forward']
     assert any(event.get('stop_evidence') == '目視停止' for event in store.events)
+
+
+def test_ui_mode_uses_the_browser_without_a_terminal_confirmation(tmp_path, monkeypatch):
+    from atd_esc_trials import runner
+
+    ui = TrialStore(tmp_path)
+    trial = ui.prepare(plan())['trial']
+    monkeypatch.setattr(runner.sys.stdin, 'isatty', lambda: False)
+    monkeypatch.setattr(runner, 'confirm_trial', lambda *_: pytest.fail('UI mode must never read the terminal'))
+    original_wait = runner.wait_for_ui_start
+
+    def start_from_ui(store, key, permit):
+        assert key == trial['id'] and ui.status()['trial']['status'] == 'queued'
+        ui.request_ui_start(key, permit)
+        return original_wait(store, key, permit)
+
+    def simulate_execution(store, key, _port, stop, *, permit):
+        assert isinstance(stop, UiVisualStop)
+        store.claim(key, permit=permit, ui_visual_stop=True)
+        stop.begin(2)
+        assert stop.evidence() is None
+        store.update(key, step_index=2, esc_state='wait_stopped', pwm_observed=True, feedback_sequence=1)
+        ui.request_ui_stop_confirmation(key, 2)
+        assert '目視確認' in stop.evidence()
+        stop.begin(6)
+        assert stop.evidence() is None
+        return store.finish(key, 'succeeded')['trial']
+
+    monkeypatch.setattr(runner, 'wait_for_ui_start', start_from_ui)
+    monkeypatch.setattr(runner, 'run_reserved', simulate_execution)
+    assert runner.main(['--port', '/dev/mock', '--root', str(tmp_path), '--start-source', 'ui']) == 0
 
 
 @pytest.mark.parametrize('invalid', [

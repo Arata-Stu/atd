@@ -184,3 +184,8 @@ def esc_request_start(request: Request, body: dict):
 @router.post('/esc/cancel')
 def esc_cancel(request: Request, body: dict):
     return call(request, '/esc/cancel', 'POST', body)
+
+
+@router.post('/esc/confirm-stopped')
+def esc_confirm_stopped(request: Request, body: dict):
+    return call(request, '/esc/confirm-stopped', 'POST', body)

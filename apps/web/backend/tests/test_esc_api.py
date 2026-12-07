@@ -87,3 +87,32 @@ def test_ui_start_requires_local_permission_for_the_same_trial_and_bridge(sessio
         assert local.claim(key, permit=permit)['trial']['status'] == 'running'
         assert not client.post('/api' + path, json=body).is_success
         local.finish(key, 'succeeded')
+
+
+def test_ui_stop_confirmation_is_bound_to_the_running_step(session, monkeypatch):
+    client, node = session
+    plan = [{'action': 'forward', 'duration_s': 1., 'level': .1},
+            {'action': 'brake', 'duration_s': .2, 'level': .1},
+            {'action': 'wait_stopped', 'duration_s': 5.}]
+    key = node.esc_trials.prepare(plan)['trial']['id']
+    path = '/esc/confirm-stopped'
+    body = dict(id=key, instance_id='this-jetson', step_index=2)
+    assert repr(path) in REMOTE
+    assert not client.post('/api' + path, json=body).is_success
+    local = type(node.esc_trials)(node.esc_trials.root)
+    with local.arm_ui_start(key) as permit:
+        node.esc_trials.request_ui_start(key, permit)
+        local.claim(key, permit=permit, ui_visual_stop=True)
+        local.update(key, step_index=2, esc_state='wait_stopped', pwm_observed=False, feedback_sequence=1)
+        assert not client.post('/api' + path, json=body).is_success
+        latest = local.update(key, pwm_observed=True, feedback_sequence=2)['trial']
+        assert not client.post('/api' + path, json=dict(body, step_index=1)).is_success
+        with monkeypatch.context() as patch:
+            patch.setattr('atd_esc_trials.store.time.time', lambda: latest['feedback_at'] + 2)
+            assert not client.post('/api' + path, json=body).is_success
+        assert not client.post('/api' + path, json=dict(body, instance_id='old-jetson')).is_success
+        answer = client.post('/api' + path, json=body)
+        assert answer.json()['trial']['ui_stopped_step'] == 2
+        local.update(key, esc_state='stopped_braking')
+        assert not client.post('/api' + path, json=body).is_success
+        local.finish(key, 'succeeded')

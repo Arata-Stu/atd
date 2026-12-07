@@ -8,7 +8,7 @@ atd_bringup_profiles() {
         $'d455\tjetson\tatd_bringup\td455.launch.py\tカメラのみ（D455・車両TF）\tcamera' \
         $'manual\tjetson\tatd_bringup\tmanual.launch.py\t手動走行・地図用の記録\tcamera' \
         $'localization\tjetson\tatd_bringup\tlocalization.launch.py\t手動走行・自己位置確認\tmap' \
-        $'esc-trial\tjetson\tatd_bringup\tesc_trial_session\tESC 試験・手順受付と Jetson 端末での実行\ttrial' \
+        $'esc-trial\tjetson\tatd_bringup\tesc_trial_session\tESC 試験・Web UI で予約と開始\ttrial' \
         $'joy-drive\tjetson\tatd_bringup\tjoy_drive.launch.py\tDualSense手動（カメラなし）\tplain' \
         $'autonomous\tjetson\tatd_bringup\tautonomous.launch.py\t自動走行\tmap' \
         $'ftg\tjetson\tatd_bringup\tftg.launch.py\tFTG評価（左右IR・Depth、目標の計算のみ）\tplain' \

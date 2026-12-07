@@ -300,4 +300,4 @@ Docker の Web 用 Python は `docker/python/web/` の独立した uv project / 
 
 ## ESC 試験
 
-Studio の [ESC 試験](http://127.0.0.1:8766/#esc) で前進・制動・停止確認・中立・後退を順番に配置し、出力と時間を設定する。Jetson の試験用 bringup が起動すると予約できる。UI から開始する場合は Jetson で `atd bringup esc-trial start_source:=ui` を起動し、予約した手順を端末で確認して `ARM` を入力する。Notebook の「試験を開始」を押し、基板報告 PWM、指令、推定 ESC 状態と履歴を確認する。[準備・操作手順](../../docs/bringup.md#タミヤ-esc-の手順試験)
+Studio の [ESC 試験](http://127.0.0.1:8766/#esc) で前進・制動・停止確認・中立・後退を順番に配置し、出力と時間を設定する。Jetson で `atd bringup esc-trial` を起動すると、Notebook で予約内容を確認して「試験を開始」を押せる。目視モードでは実車の駆動輪が停止したことを確認して UI の「車両の停止を確認」を押す。基板報告 PWM、指令、推定 ESC 状態と履歴も同じ画面で確認できる。[準備・操作手順](../../docs/bringup.md#タミヤ-esc-の手順試験)

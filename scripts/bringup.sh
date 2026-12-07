@@ -15,7 +15,7 @@ usage() {
   localization  地図と参照ラインを選び、手動走行中の自己位置・前方軌道・操舵計算・速度 FF＋PID を監視
   autonomous    対話メニューで地図走行／FTG評価を選択。地図走行ではプロポ／DualSenseと走行ラインを選択
   ftg           左右IR・Depthで地図なしFTGの目標を計算（車両出力なし）
-  esc-trial  ESC 試験用 bridge と Jetson の実行端末（start_source:=terminal|ui、stop_source:=visual|localization、port:=/dev/serial/by-id/...-if00）
+  esc-trial  ESC 試験用 bridge と Jetson の実行処理（既定 start_source:=ui、stop_source:=visual）
   gazebo     Notebook で Gazebo の /clock と左右画像を使ったステレオ Visual Odometry（use_sim_time:=true）
   --configure D455設定TUIを明示して開く（対話端末専用）
   --list     現在の起動構成を表示
@@ -170,7 +170,6 @@ if [[ "$task_setup" == simulation ]]; then
         ros2 launch "$task_package" "$task_launch")
     if ! $task_clock_set; then task_command+=(use_sim_time:=true); fi
 elif [[ "$task_setup" == trial ]]; then
-    if ! $task_dry_run && [[ ! -t 0 || ! -t 1 ]]; then fail 'ESC 試験は Jetson の対話端末で起動してください'; fi
     task_command+=(ros run -- ros2 run "$task_package" "$task_launch")
 elif [[ "$task_setup" == map ]]; then
     task_has_map=false

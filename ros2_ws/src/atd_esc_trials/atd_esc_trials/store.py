@@ -11,9 +11,6 @@ import uuid
 
 from .model import validate_steps
 
-UI_START_WINDOW_S = 60
-
-
 class TrialStore:
     def __init__(self, root=None):
         self.root = Path(root or '/data/results/runs/esc_trials')
@@ -72,7 +69,7 @@ class TrialStore:
             if lease:
                 with lease:
                     trial.pop('ui_start')
-                    trial['message'] = 'Jetson 端末の開始許可が失効しました。予約を取り消してから再予約してください'
+                    trial['message'] = 'Jetson の試験セッションが終了しました。予約を取り消してから再予約してください'
                     self._record(trial)
         if trial['status'] in ('running', 'cancel_requested') and self.claimed_id != key:
             lease = self._lease()
@@ -84,16 +81,17 @@ class TrialStore:
                     self._record(trial)
         return trial
 
+    @staticmethod
+    def _feedback_fresh(trial):
+        reported = trial.get('feedback_at')
+        return reported is not None and 0 <= time.time() - reported <= .75
+
     def status(self):
         with self._lock():
             trial = self._current()
-            if trial and trial.get('ui_start') and time.monotonic() >= trial['ui_start']['deadline']:
-                trial.pop('ui_start')
             if trial and trial['status'] in ('running', 'cancel_requested'):
                 # The bridge may still answer while the terminal process is suspended.
-                reported = trial.get('feedback_at')
-                age = time.time() - reported if reported is not None else None
-                trial['feedback_stale'] = age is None or not 0 <= age <= .75
+                trial['feedback_stale'] = not self._feedback_fresh(trial)
             return {'trial': trial}
 
     def prepare(self, steps):
@@ -104,7 +102,7 @@ class TrialStore:
                 raise ValueError('予約中または実行中の試験があります')
             trial = dict(id=uuid.uuid4().hex, created_at=time.time(), status='queued',
                          steps=normalized, step_index=None, esc_state='unknown', throttle=None,
-                         pwm_us=None, message='Jetson 端末での開始確認を待っています')
+                         pwm_us=None, message='Jetson の試験セッションで手順を確認しています')
             self._record(trial)
             self._save(self.root / 'latest.json', trial['id'])
             return {'trial': trial}
@@ -117,7 +115,7 @@ class TrialStore:
 
     @contextlib.contextmanager
     def arm_ui_start(self, key):
-        """Only the local runner may grant a short, single-trial start permit."""
+        """Bind UI start to a reserved trial and a live Jetson runner."""
         with self._lock():
             trial = self._require(key)
             if trial['status'] != 'queued' or self.lease is not None:
@@ -127,8 +125,8 @@ class TrialStore:
                 raise ValueError('別の実行プロセスが起動中です')
             permit = uuid.uuid4().hex
             try:
-                trial.update(ui_start=dict(permit=permit, deadline=time.monotonic() + UI_START_WINDOW_S, requested=False),
-                             message='Jetson 端末で承認済み。UI の試験開始を待っています')
+                trial.update(ui_start=dict(permit=permit, requested=False),
+                             message='Notebook の「試験を開始」を待っています')
                 self._record(trial)
             except BaseException:
                 lease.close()
@@ -142,7 +140,7 @@ class TrialStore:
                     try:
                         trial = self._current()
                         if trial and trial['id'] == key and trial.pop('ui_start', None):
-                            trial['message'] = '開始許可が失効しました。予約を取り消してから再予約してください'
+                            trial['message'] = 'Jetson の試験セッションが終了しました。予約を取り消してから再予約してください'
                             self._record(trial)
                     finally:
                         self.lease.close()
@@ -152,16 +150,28 @@ class TrialStore:
         with self._lock():
             trial = self._require(key)
             armed = trial.get('ui_start')
-            if (trial['status'] != 'queued' or not armed or permit != armed['permit']
-                    or time.monotonic() >= armed['deadline']):
-                raise ValueError('Jetson 端末で有効な開始許可を確認できません')
+            if trial['status'] != 'queued' or not armed or permit != armed['permit']:
+                raise ValueError('Jetson の有効な試験セッションを確認できません')
             if not armed['requested']:
                 armed['requested'] = True
                 trial['message'] = 'Jetson が開始要求を受け付けました'
                 self._record(trial)
             return {'trial': trial}
 
-    def claim(self, key, *, permit=None):
+    def request_ui_stop_confirmation(self, key, step_index):
+        with self._lock():
+            trial = self._require(key)
+            if (trial['status'] != 'running' or not trial.get('ui_visual_stop')
+                    or type(step_index) is not int or step_index != trial.get('step_index')
+                    or trial['esc_state'] != 'wait_stopped' or trial.get('pwm_observed') is not True
+                    or not self._feedback_fresh(trial)):
+                raise ValueError('現在の停止確認ステップと新しい基板出力の報告を確認してください')
+            if trial.get('ui_stopped_step') != step_index:
+                trial['ui_stopped_step'] = step_index
+                self._record(trial)
+            return {'trial': trial}
+
+    def claim(self, key, *, permit=None, ui_visual_stop=False):
         with self._lock():
             trial = self._require(key)
             if trial['status'] != 'queued':
@@ -174,13 +184,12 @@ class TrialStore:
                     raise ValueError('別の実行プロセスが起動中です')
             else:
                 armed = trial.get('ui_start')
-                if (self.armed_id != key or not armed or permit != armed['permit']
-                        or not armed['requested'] or time.monotonic() >= armed['deadline']):
+                if self.armed_id != key or not armed or permit != armed['permit'] or not armed['requested']:
                     raise ValueError('有効な UI 開始要求がありません')
                 lease = self.lease
             try:
                 trial.pop('ui_start', None)
-                trial.update(status='running', message='Jetson 端末で開始を確認しました')
+                trial.update(status='running', ui_visual_stop=ui_visual_stop, message='Jetson で試験を開始しました')
                 self._record(trial)
             except BaseException:
                 if permit is None:
@@ -205,7 +214,8 @@ class TrialStore:
     def _owned(self, key, fields):
         if self.claimed_id != key or self.lease is None:
             raise ValueError('この端末は試験の実行者ではありません')
-        if {'id', 'status', 'steps', 'created_at', 'updated_at', 'state_history', 'ui_start'} & fields.keys():
+        if {'id', 'status', 'steps', 'created_at', 'updated_at', 'state_history',
+                'ui_start', 'ui_visual_stop', 'ui_stopped_step'} & fields.keys():
             raise ValueError('試験の識別情報・手順は変更できません')
         return self._require(key)
 

@@ -9,9 +9,11 @@ import { Icon } from './ui';
 import './esc_trial.css';
 
 const timeFormat = new Intl.DateTimeFormat('ja-JP', {hour: '2-digit', minute: '2-digit', second: '2-digit', fractionalSecondDigits: 3, hour12: false});
+type TrialAction = 'prepare' | 'request-start' | 'confirm-stopped' | 'cancel';
 
-function TrialMonitor({trial, fresh, busy, canStart, onStart, onCancel}: {
-  trial: EscTrial | null; fresh: boolean; busy: string; canStart: boolean; onStart: () => void; onCancel: () => void;
+function TrialMonitor({trial, fresh, busy, canStart, canConfirmStop, onStart, onConfirmStop, onCancel}: {
+  trial: EscTrial | null; fresh: boolean; busy: TrialAction | ''; canStart: boolean; canConfirmStop: boolean;
+  onStart: () => void; onConfirmStop: () => void; onCancel: () => void;
 }) {
   const index = trial?.step_index ?? null;
   const current = fresh && trial?.feedback_stale !== true;
@@ -24,8 +26,8 @@ function TrialMonitor({trial, fresh, busy, canStart, onStart, onCancel}: {
       {!trial ? <p>{fresh ? '予約されている試験はありません。' : 'Jetson から試験状態を取得すると、ここに表示します。'}</p> : <>
         <p className="esc-trial-id">試験 ID <code>{trial.id}</code></p>
         {fresh && trial.status === 'queued' && (trial.ui_start
-          ? <p>{trial.ui_start.requested ? 'Jetson が開始要求を処理しています。' : 'この手順は Jetson 端末で承認済みです。'}</p>
-          : <p>Jetson の試験端末で手順を確認して、UI 開始モードなら <code>ARM</code>、通常モードなら試験 ID を入力します。</p>)}
+          ? <p>{trial.ui_start.requested ? 'Jetson が開始要求を処理しています。' : '「試験を開始」を押すと、Jetson が予約した手順を実行します。'}</p>
+          : <p>UI 開始モードでは開始ボタンが表示されます。端末モードでは Jetson 端末に試験 ID を入力します。</p>)}
         <dl className="esc-readings">
           <div><dt>{ACTIVE_TRIAL.has(trial.status) ? '実行ステップ' : '最終ステップ'}</dt><dd>{fresh && step && index !== null ? (index + 1) + ' / ' + trial.steps.length + ' · ' + ACTIONS[step.action] : '—'}</dd></div>
           <div><dt>推定 ESC 状態</dt><dd>{current && stateName || '—'}</dd></div>
@@ -35,9 +37,15 @@ function TrialMonitor({trial, fresh, busy, canStart, onStart, onCancel}: {
         </dl>
         {fresh && trial.feedback_stale === true && <p className="small-note">基板の新しい出力報告を待っています。</p>}
         {fresh && trial.message && <p className={trial.status === 'failed' ? 'inline-note' : 'esc-message'} role={trial.status === 'failed' ? 'alert' : 'status'}>{trial.message}</p>}
-        {fresh && step?.action === 'wait_stopped' && trial.status === 'running' && <p className="small-note">目視確認モードでは、駆動輪の停止を確認して Jetson 端末に <code>STOP</code> を入力します。</p>}
+        {fresh && step?.action === 'wait_stopped' && trial.status === 'running' &&
+          (trial.ui_visual_stop ? <>
+            <p className="small-note">実車を目視し、駆動輪が止まってから押してください。</p>
+            <button type="button" className="button primary" disabled={!canConfirmStop} onClick={onConfirmStop}>
+              {busy === 'confirm-stopped' || trial.ui_stopped_step === index ? '停止確認を送信済み' : '車両の停止を確認'}
+            </button>
+          </> : <p className="small-note">端末の目視確認モードでは、停止を確認したら Jetson 端末に <code>STOP</code> を入力します。</p>)}
         {trial.stop_evidence && <p className="small-note">直近の停止確認 · {trial.stop_evidence}</p>}
-        <details className="esc-submitted-steps"><summary>予約した手順（{trial.steps.length} ステップ）</summary>
+        <details className="esc-submitted-steps" open={trial.status === 'queued'}><summary>予約した手順（{trial.steps.length} ステップ）</summary>
           <ol>{trial.steps.map((s, i) => <li key={i} aria-current={fresh && i === index ? 'step' : undefined}>
             <strong>{ACTIONS[s.action]}</strong> · {stepCommand(s)} · {s.action === 'wait_stopped' ? '最大 ' : ''}{s.duration_s} 秒</li>)}</ol>
         </details>
@@ -68,10 +76,10 @@ export function EscTrialWorkspace() {
   const nextKey = useRef(rows.length);
   const [status, setStatus] = useState<EscStatus | null>(null), [received, setReceived] = useState(0);
   const [statusError, setStatusError] = useState(''), [actionError, setActionError] = useState('');
-  const [busy, setBusy] = useState<'prepare' | 'request-start' | 'cancel' | ''>('');
+  const [busy, setBusy] = useState<TrialAction | ''>('');
   const [now, setNow] = useState(Date.now);
   const sequence = useRef(0);
-  const sending = useRef<{action: 'prepare' | 'request-start' | 'cancel'; abort: AbortController} | null>(null);
+  const sending = useRef<{action: TrialAction; abort: AbortController} | null>(null);
   useEffect(() => {
     let mounted = true, timer: ReturnType<typeof setTimeout>;
     async function poll() {
@@ -97,6 +105,9 @@ export function EscTrialWorkspace() {
   const canPrepare = fresh && status?.enabled && !!instance && !busy && !issue && !(trial && ACTIVE_TRIAL.has(trial.status));
   const canStart = !!(fresh && status?.enabled && instance && !busy && trial?.status === 'queued' &&
     trial.ui_start && !trial.ui_start.requested);
+  const canConfirmStop = !!(fresh && status?.enabled && instance && !busy && trial?.status === 'running' &&
+    trial.ui_visual_stop && trial.esc_state === 'wait_stopped' && trial.pwm_observed === true &&
+    trial.feedback_stale === false && trial.step_index !== null && trial.ui_stopped_step !== trial.step_index);
 
   function update(key: number, change: Partial<DraftStep>) {
     setRows(current => current.map(row => row.key === key ? {...row, ...change} : row)); setActionError('');
@@ -108,8 +119,9 @@ export function EscTrialWorkspace() {
       return next;
     }); setActionError('');
   }
-  async function send(action: 'prepare' | 'request-start' | 'cancel') {
-    if (sending.current && !(action === 'cancel' && sending.current.action === 'request-start')) return;
+  async function send(action: TrialAction) {
+    const pending = sending.current?.action;
+    if (pending && !(action === 'cancel' && (pending === 'request-start' || pending === 'confirm-stopped'))) return;
     let body;
     if (action === 'prepare') {
       if (!canPrepare) return;
@@ -117,6 +129,9 @@ export function EscTrialWorkspace() {
     } else if (action === 'request-start') {
       if (!canStart || !trial?.ui_start) return;
       body = {id: trial.id, instance_id: instance, permit: trial.ui_start.permit};
+    } else if (action === 'confirm-stopped') {
+      if (!canConfirmStop || !trial) return;
+      body = {id: trial.id, instance_id: instance, step_index: trial.step_index};
     } else {
       if (!trial || !ACTIVE_TRIAL.has(trial.status)) return;
       body = {id: trial.id};
@@ -145,7 +160,7 @@ export function EscTrialWorkspace() {
     <div className="page-intro"><div><h2>ESC 試験</h2><p>スロットルの手順を予約し、Jetson が実行する試験を監視します。</p></div>
       <span className={'connection-indicator ' + (fresh ? 'online' : '')}><i/>{fresh ? status?.identity?.hostname || 'Jetson 接続中' : statusError ? 'Jetson 未接続' : 'Jetson 接続を確認中'}</span></div>
     {statusError && <div className="inline-note" role="alert">{statusError}　接続先は右上の「Jetson 接続設定」で設定します。</div>}
-    {fresh && !status?.enabled && <div className="inline-note" role="status">UI から開始するには Jetson で <code>./scripts/bringup.sh esc-trial start_source:=ui</code> を起動してください。</div>}
+    {fresh && !status?.enabled && <div className="inline-note" role="status">Jetson で <code>./scripts/bringup.sh esc-trial</code> を起動すると、ここで予約・開始できます。</div>}
     {fresh && status?.enabled && !instance && <div className="inline-note">接続先の Jetson を識別できません。接続を確認してください。</div>}
     <div className="esc-columns">
       <section className="content-card" aria-label="試験手順の編集">
@@ -191,8 +206,9 @@ export function EscTrialWorkspace() {
           {issue && invalidIndex === null && <p className="inline-note" role="status">{issue}</p>}
         </form>
       </section>
-      <TrialMonitor trial={trial} fresh={fresh} busy={busy} canStart={canStart}
-        onStart={() => void send('request-start')} onCancel={() => void send('cancel')}/>
+      <TrialMonitor trial={trial} fresh={fresh} busy={busy} canStart={canStart} canConfirmStop={canConfirmStop}
+        onStart={() => void send('request-start')} onConfirmStop={() => void send('confirm-stopped')}
+        onCancel={() => void send('cancel')}/>
     </div>
     {actionError && <p className="inline-note" role="alert">{actionError}</p>}
   </div>;

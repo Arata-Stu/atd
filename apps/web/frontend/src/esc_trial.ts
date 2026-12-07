@@ -22,6 +22,8 @@ export interface EscTrial extends EscObservation {
   id: string; steps: TrialStep[]; state_history?: (EscObservation & {updated_at: number})[];
   requested_pwm_us?: number | null; pwm_observed?: boolean | null; feedback_stale?: boolean; stop_evidence?: string;
   ui_start?: {permit: string; requested: boolean};
+  ui_visual_stop?: boolean;
+  ui_stopped_step?: number;
 }
 export interface EscStatus {
   connected?: boolean; enabled: boolean; identity?: VehicleIdentity; availability?: unknown; message?: string; trial: EscTrial | null;

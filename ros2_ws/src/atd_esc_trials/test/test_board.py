@@ -167,7 +167,7 @@ class ConfirmStopped:
     def __exit__(self, *_):
         pass
 
-    def begin(self):
+    def begin(self, _index):
         pass
 
     def evidence(self):

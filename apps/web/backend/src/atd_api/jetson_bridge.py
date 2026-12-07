@@ -53,7 +53,7 @@ allowed = {
     '/vehicle/rpm-calibration': ('GET', 'POST'),
     '/recording/status': ('GET',),
     '/esc/status': ('GET',), '/esc/prepare': ('POST',), '/esc/cancel': ('POST',),
-    '/esc/request-start': ('POST',),
+    '/esc/request-start': ('POST',), '/esc/confirm-stopped': ('POST',),
 }
 if path not in allowed or request['method'] not in allowed[path]:
     raise ValueError('Unsupported bridge operation')

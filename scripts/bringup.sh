@@ -15,7 +15,7 @@ usage() {
   localization  地図と参照ラインを選び、手動走行中の自己位置・前方軌道・操舵計算・速度 FF＋PID を監視
   autonomous    対話メニューで地図走行／FTG評価を選択。地図走行ではプロポ／DualSenseと走行ラインを選択
   ftg           左右IR・Depthで地図なしFTGの目標を計算（車両出力なし）
-  esc-trial  ESC 試験用 bridge と Jetson の実行端末（port:=/dev/serial/by-id/...-if00、stop_source:=visual|localization）
+  esc-trial  ESC 試験用 bridge と Jetson の実行端末（start_source:=terminal|ui、stop_source:=visual|localization、port:=/dev/serial/by-id/...-if00）
   gazebo     Notebook で Gazebo の /clock と左右画像を使ったステレオ Visual Odometry（use_sim_time:=true）
   --configure D455設定TUIを明示して開く（対話端末専用）
   --list     現在の起動構成を表示

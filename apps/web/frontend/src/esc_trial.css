@@ -3,11 +3,17 @@
 .esc-columns { display: grid; gap: 16px; grid-template-columns: minmax(0, 1.55fr) minmax(235px, 1fr); align-items: start; }
 .esc-card-body { padding: 18px; }
 .esc-step-note, .esc-card-body p { color: #4b6256; line-height: 1.65; font-size: 12px; }
+.esc-action-help { font-size: 12px; color: #4b6256; }
+.esc-action-help dt { font-weight: 650; }
+.esc-action-help dd { margin: 0 0 6px; }
 .esc-page code { font-family: ui-monospace, monospace; overflow-wrap: anywhere; }
 .esc-step-header, .esc-steps li { display: grid; grid-template-columns: 26px minmax(86px, 1.4fr) minmax(48px, .7fr) minmax(53px, .8fr) 100px; gap: 5px; align-items: center; }
 .esc-step-header { margin-top: 14px; font-size: 11px; color: #52685b; }
 .esc-steps { list-style: none; padding: 0; margin: 4px 0 12px; }
 .esc-steps li { padding: 8px 0; border-bottom: 1px solid var(--line); }
+.esc-steps .esc-invalid-step { background: #fbf5e8; }
+.esc-steps :is(.esc-step-issue, .esc-step-transition) { grid-column: 2 / -1; margin: 0; }
+.esc-steps .esc-step-issue { color: #835319; }
 .esc-steps input, .esc-steps select { padding: 7px 5px; font-size: 12px; }
 .esc-step-no, .esc-fixed-command { font-size: 11px; color: #50665b; }
 .esc-duration small { display: block; color: #605f45; font-size: 10px; margin-top: 2px; }

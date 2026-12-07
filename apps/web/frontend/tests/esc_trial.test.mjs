@@ -12,10 +12,28 @@ test('編集手順を順序通り送り、制動・後退の強度は正で送�
 });
 
 test('動作を変更した際に以前の強度をニュートラル／停止確認のリクエストへ持ち込まない', () => {
-  const draft = rows().slice(0, 1);
-  for (const action of ['neutral', 'wait_stopped']) {
-    assert.deepEqual(trialPlan([{...draft[0], action, level: 'invalid'}]).steps, [{action, duration_s: 1}]);
-  }
+  const [forward, brake, wait, neutral] = rows();
+  assert.deepEqual(trialPlan([{...neutral, level: 'invalid'}]).steps, [EXAMPLE_STEPS[3]]);
+  assert.deepEqual(trialPlan([forward, brake, {...wait, level: 'invalid'}]).steps, EXAMPLE_STEPS.slice(0, 3));
+});
+
+test('後退には停止確認の後のニュートラルが必要で、原因の行を表示できる', () => {
+  const [forward, brake, wait, neutral, reverse] = rows();
+  const initialNeutral = trialPlan([neutral, reverse]);
+  assert.equal(initialNeutral.invalidIndex, 1);
+  assert.match(initialNeutral.issue, /前進 → 制動 → 停止確認 → ニュートラル/);
+  const missingNeutral = trialPlan([forward, brake, wait, reverse]);
+  assert.equal(missingNeutral.invalidIndex, 3);
+  assert.match(missingNeutral.issue, /直前にニュートラル/);
+  const stoppedAfterNeutral = trialPlan([forward, brake, neutral, wait]);
+  assert.equal(stoppedAfterNeutral.invalidIndex, 3);
+  assert.match(stoppedAfterNeutral.issue, /制動の直後/);
+  assert.match(trialPlan([brake]).issue, /制動の前に前進/);
+  assert.deepEqual(trialPlan(rows()).states, [
+    'forward', 'braking', 'stopped_braking', 'neutral_after_stop', 'reverse', 'neutral',
+  ]);
+  assert.equal(trialPlan([forward, brake, wait, neutral]).issue, '');
+  assert.equal(trialPlan([forward, brake, wait, neutral, neutral, reverse, reverse]).issue, '');
 });
 
 test('未入力、有限範囲外、空・過剰な手順を確定しない', () => {

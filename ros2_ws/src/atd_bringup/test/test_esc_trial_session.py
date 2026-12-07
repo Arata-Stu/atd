@@ -10,7 +10,8 @@ import pytest
 
 
 @pytest.mark.parametrize('other_bridge', [False, True])
-def test_foreground_runner_requires_own_bridge_and_runs_each_id_once(monkeypatch, other_bridge):
+@pytest.mark.parametrize('ui_start', [False, True])
+def test_foreground_runner_requires_own_bridge_and_runs_each_id_once(monkeypatch, other_bridge, ui_start):
     calls = []
     bridge = Mock(pid=123)
     runner = Mock(returncode=0)
@@ -46,7 +47,8 @@ def test_foreground_runner_requires_own_bridge_and_runs_each_id_once(monkeypatch
         monkeypatch.setitem(sys.modules, name, module)
     path = Path(__file__).resolve().parents[1] / 'scripts/esc_trial_session'
     entry = runpy.run_path(str(path))
-    monkeypatch.setattr(sys, 'argv', [str(path), 'port:=/dev/board', 'stop_source:=visual'])
+    monkeypatch.setattr(sys, 'argv', [str(path), 'port:=/dev/board', 'stop_source:=visual',
+                                      *(['start_source:=ui'] if ui_start else [])])
     monkeypatch.setattr(sys.stdin, 'isatty', lambda: True)
     monkeypatch.setattr(sys.stdout, 'isatty', lambda: True)
     monkeypatch.setattr(entry['subprocess'], 'Popen', spawn)
@@ -60,4 +62,4 @@ def test_foreground_runner_requires_own_bridge_and_runs_each_id_once(monkeypatch
     else:
         assert len(calls) == 2
         assert calls[1] == (['/install/lib/atd_esc_trials/run_trial', '--port', '/dev/board',
-                             '--stop-source', 'visual'], {})
+                             '--stop-source', 'visual', *(['--start-source', 'ui'] if ui_start else [])], {})

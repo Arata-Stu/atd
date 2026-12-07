@@ -69,3 +69,50 @@ def test_abrupt_process_exit_never_resumes_previous_trial(tmp_path):
     assert store.status()['trial']['status'] == 'failed'
     assert store.status()['trial']['esc_state'] == 'unknown'
     assert store.prepare(PLAN)['trial']['id'] != key
+
+
+def test_ui_start_expiry_cancellation_and_runner_ownership(tmp_path, monkeypatch):
+    runner, ui = TrialStore(tmp_path), TrialStore(tmp_path)
+    key = ui.prepare(PLAN)['trial']['id']
+    with runner.arm_ui_start(key) as permit:
+        with pytest.raises(ValueError):
+            runner.claim(key, permit=permit)
+        assert ui.request_ui_start(key, permit)['trial']['status'] == 'queued'
+        with pytest.raises(ValueError):
+            ui.claim(key, permit=permit)
+        deadline = ui.status()['trial']['ui_start']['deadline']
+        with monkeypatch.context() as patch:
+            patch.setattr('atd_esc_trials.store.time.monotonic', lambda: deadline)
+            assert 'ui_start' not in ui.status()['trial']
+            with pytest.raises(ValueError):
+                runner.claim(key, permit=permit)
+        ui.cancel(key)
+        with pytest.raises(ValueError):
+            runner.claim(key, permit=permit)
+    next_key = ui.prepare(PLAN)['trial']['id']
+    with runner.arm_ui_start(next_key) as next_permit:
+        assert next_permit != permit
+        with pytest.raises(ValueError):
+            ui.request_ui_start(next_key, permit)
+    assert 'ui_start' not in ui.status()['trial']
+    assert runner.claim(next_key)['trial']['status'] == 'running'
+    runner.finish(next_key, 'succeeded')
+
+
+def test_abrupt_exit_revokes_ui_start_even_with_an_accepted_request(tmp_path):
+    from pathlib import Path
+    import atd_esc_trials.store as module
+
+    ui = TrialStore(tmp_path)
+    key = ui.prepare(PLAN)['trial']['id']
+    env = dict(os.environ, PYTHONPATH=str(Path(module.__file__).resolve().parents[1]))
+    permit = subprocess.check_output(
+        [sys.executable, '-c', 'import os,sys; from atd_esc_trials.store import TrialStore\n'
+         'r=TrialStore(sys.argv[1]); key=sys.argv[2]\n'
+         'with r.arm_ui_start(key) as permit:\n'
+         '    r.request_ui_start(key, permit); print(permit, flush=True); os._exit(0)\n',
+         str(tmp_path), key], env=env, text=True).strip()
+    trial = ui.status()['trial']
+    assert trial['status'] == 'queued' and 'ui_start' not in trial
+    with pytest.raises(ValueError):
+        ui.request_ui_start(key, permit)

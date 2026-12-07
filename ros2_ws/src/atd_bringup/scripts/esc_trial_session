@@ -33,12 +33,15 @@ def run():
     options = {}
     for arg in sys.argv[1:]:
         key, sep, value = arg.partition(':=')
-        if not sep or key not in ('port', 'stop_source') or key in options or not value:
-            raise ValueError('port:=制御ポート、stop_source:=visual|localization を指定できます')
+        if not sep or key not in ('port', 'stop_source', 'start_source') or key in options or not value:
+            raise ValueError('port:=制御ポート、stop_source:=visual|localization、start_source:=terminal|ui を指定できます')
         options[key] = value
     source = options.get('stop_source', 'visual')
     if source not in ('visual', 'localization'):
         raise ValueError('stop_source は visual / localization から選択してください')
+    start_source = options.get('start_source', 'terminal')
+    if start_source not in ('terminal', 'ui'):
+        raise ValueError('start_source は terminal / ui から選択してください')
     port = options.get('port')
     if port is None:
         from atd_esc_trials.board import discover_ports
@@ -49,6 +52,8 @@ def run():
 
     bridge_cmd = [executable('atd_web_bridge', 'web_bridge'), '--ros-args', '-p', 'esc_trials_enabled:=true']
     runner_cmd = [executable('atd_esc_trials', 'run_trial'), '--port', port, '--stop-source', source]
+    if start_source == 'ui':
+        runner_cmd.extend(['--start-source', start_source])
     store = TrialStore()
     bridge = subprocess.Popen(bridge_cmd, stdin=subprocess.DEVNULL, start_new_session=True)
     runner = None

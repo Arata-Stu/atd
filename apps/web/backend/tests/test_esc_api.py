@@ -9,15 +9,15 @@ from fastapi.testclient import TestClient
 import pytest
 
 from atd_api import live_input
-from atd_api.jetson_bridge import BridgeUnavailable
+from atd_api.jetson_bridge import BridgeUnavailable, REMOTE
 
 
 @pytest.fixture
 def session(tmp_path, monkeypatch):
     pytest.importorskip('yaml', reason='Jetson bridge の依存がある環境で結合検証する')
     src = Path(__file__).resolve().parents[4] / 'ros2_ws/src'
-    for package in ('atd_esc_trials', 'atd_joy', 'atd_teleop', 'atd_rc_input',
-                    'atd_vehicle_description', 'atd_web_bridge'):
+    for package in ('atd_control', 'atd_esc_trials', 'atd_joy', 'atd_localization', 'atd_teleop',
+                    'atd_rc_input', 'atd_vehicle_description', 'atd_web_bridge'):
         monkeypatch.syspath_prepend(str(src / package))
     from atd_esc_trials.store import TrialStore
     path = src / 'atd_web_bridge/test/test_teleop_routes.py'
@@ -60,3 +60,30 @@ def test_remote_edits_only_queue_local_plan(session):
             node.dispatch('/esc/' + route, 'POST', {})
     assert client.post('/api/esc/cancel', json={'id':trial['id']}).json()['trial']['status'] == 'cancelled'
     assert client.get('/api/esc/status').json()['trial']['state_history'][-1]['status'] == 'cancelled'
+
+
+def test_ui_start_requires_local_permission_for_the_same_trial_and_bridge(session):
+    client, node = session
+    payload = {'steps': [{'action': 'forward', 'duration_s': .4, 'level': .1}], 'instance_id': 'this-jetson'}
+    key = client.post('/api/esc/prepare', json=payload).json()['trial']['id']
+    path = '/esc/request-start'
+    assert repr(path) in REMOTE
+    body = dict(id=key, instance_id='this-jetson', permit='unknown')
+    assert not client.post('/api' + path, json=body).is_success
+    local = type(node.esc_trials)(node.esc_trials.root)
+    with local.arm_ui_start(key) as permit:
+        approved = client.get('/api/esc/status').json()['trial']
+        assert approved['ui_start']['permit'] == permit and not approved['ui_start']['requested']
+        assert not client.post('/api' + path, json=body).is_success
+        body['permit'] = permit
+        assert not client.post('/api' + path, json=dict(body, instance_id='old-jetson')).is_success
+        assert not client.post('/api' + path, json=dict(body, steps=[])).is_success
+        node.settings['esc_trials_enabled'] = False
+        assert not client.post('/api' + path, json=body).is_success
+        node.settings['esc_trials_enabled'] = True
+        reply = client.post('/api' + path, json=body)
+        assert reply.json()['trial']['status'] == 'queued'
+        assert reply.json()['trial']['ui_start']['requested']
+        assert local.claim(key, permit=permit)['trial']['status'] == 'running'
+        assert not client.post('/api' + path, json=body).is_success
+        local.finish(key, 'succeeded')

@@ -176,6 +176,11 @@ def esc_prepare(request: Request, body: dict):
     return call(request, '/esc/prepare', 'POST', body)
 
 
+@router.post('/esc/request-start')
+def esc_request_start(request: Request, body: dict):
+    return call(request, '/esc/request-start', 'POST', body)
+
+
 @router.post('/esc/cancel')
 def esc_cancel(request: Request, body: dict):
     return call(request, '/esc/cancel', 'POST', body)

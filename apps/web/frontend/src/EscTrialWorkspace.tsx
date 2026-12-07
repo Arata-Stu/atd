@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { api, availabilityText } from './api';
 import {
-  ACTIONS, ACTIVE_TRIAL, EXAMPLE_STEPS, STATE_LABELS, TRIAL_LABELS,
+  ACTIONS, ACTION_HELP, ACTIVE_TRIAL, EXAMPLE_STEPS, STATE_LABELS, TRIAL_LABELS,
   draftStep, needsLevel, signedThrottle, stepCommand, trialPlan,
 } from './esc_trial';
 import type { DraftStep, EscAction, EscStatus, EscTrial } from './esc_trial';
@@ -10,8 +10,8 @@ import './esc_trial.css';
 
 const timeFormat = new Intl.DateTimeFormat('ja-JP', {hour: '2-digit', minute: '2-digit', second: '2-digit', fractionalSecondDigits: 3, hour12: false});
 
-function TrialMonitor({trial, fresh, cancelling, onCancel}: {
-  trial: EscTrial | null; fresh: boolean; cancelling: boolean; onCancel: () => void;
+function TrialMonitor({trial, fresh, busy, canStart, onStart, onCancel}: {
+  trial: EscTrial | null; fresh: boolean; busy: string; canStart: boolean; onStart: () => void; onCancel: () => void;
 }) {
   const index = trial?.step_index ?? null;
   const current = fresh && trial?.feedback_stale !== true;
@@ -23,7 +23,9 @@ function TrialMonitor({trial, fresh, cancelling, onCancel}: {
     <div className="esc-card-body">
       {!trial ? <p>{fresh ? '予約されている試験はありません。' : 'Jetson から試験状態を取得すると、ここに表示します。'}</p> : <>
         <p className="esc-trial-id">試験 ID <code>{trial.id}</code></p>
-        {fresh && trial.status === 'queued' && <p>Jetson の試験端末で手順を確認し、この ID を入力して開始します。</p>}
+        {fresh && trial.status === 'queued' && (trial.ui_start
+          ? <p>{trial.ui_start.requested ? 'Jetson が開始要求を処理しています。' : 'この手順は Jetson 端末で承認済みです。'}</p>
+          : <p>Jetson の試験端末で手順を確認して、UI 開始モードなら <code>ARM</code>、通常モードなら試験 ID を入力します。</p>)}
         <dl className="esc-readings">
           <div><dt>{ACTIVE_TRIAL.has(trial.status) ? '実行ステップ' : '最終ステップ'}</dt><dd>{fresh && step && index !== null ? (index + 1) + ' / ' + trial.steps.length + ' · ' + ACTIONS[step.action] : '—'}</dd></div>
           <div><dt>推定 ESC 状態</dt><dd>{current && stateName || '—'}</dd></div>
@@ -49,8 +51,13 @@ function TrialMonitor({trial, fresh, cancelling, onCancel}: {
               <td>{event.pwm_us ?? '—'}</td></tr>)}</tbody>
           </table></div>
         </section>}
-        {ACTIVE_TRIAL.has(trial.status) && <button className="button esc-cancel" disabled={cancelling || trial.status === 'cancel_requested'} onClick={onCancel}>
-          {cancelling || trial.status === 'cancel_requested' ? '中止を要求中…' : 'この試験を中止'}</button>}
+        <div className="button-row wrapping">
+          {fresh && trial.status === 'queued' && trial.ui_start && <button type="button" className="button primary" disabled={!canStart} onClick={onStart}>
+            {busy === 'request-start' || trial.ui_start.requested ? '開始を要求中…' : '試験を開始'}</button>}
+          {ACTIVE_TRIAL.has(trial.status) && <button type="button" className="button esc-cancel"
+            disabled={busy === 'prepare' || busy === 'cancel' || trial.status === 'cancel_requested'} onClick={onCancel}>
+            {busy === 'cancel' || trial.status === 'cancel_requested' ? '中止を要求中…' : 'この試験を中止'}</button>}
+        </div>
       </>}
     </div>
   </section>;
@@ -61,9 +68,10 @@ export function EscTrialWorkspace() {
   const nextKey = useRef(rows.length);
   const [status, setStatus] = useState<EscStatus | null>(null), [received, setReceived] = useState(0);
   const [statusError, setStatusError] = useState(''), [actionError, setActionError] = useState('');
-  const [busy, setBusy] = useState<'prepare' | 'cancel' | ''>('');
+  const [busy, setBusy] = useState<'prepare' | 'request-start' | 'cancel' | ''>('');
   const [now, setNow] = useState(Date.now);
-  const sequence = useRef(0), sending = useRef(false);
+  const sequence = useRef(0);
+  const sending = useRef<{action: 'prepare' | 'request-start' | 'cancel'; abort: AbortController} | null>(null);
   useEffect(() => {
     let mounted = true, timer: ReturnType<typeof setTimeout>;
     async function poll() {
@@ -85,8 +93,10 @@ export function EscTrialWorkspace() {
   }, []);
   const fresh = !!received && !statusError && now >= received && now - received < 4000;
   const trial = status?.trial ?? null, instance = status?.identity?.instance_id;
-  const {steps, issue} = trialPlan(rows);
+  const {steps, issue, invalidIndex, states} = trialPlan(rows);
   const canPrepare = fresh && status?.enabled && !!instance && !busy && !issue && !(trial && ACTIVE_TRIAL.has(trial.status));
+  const canStart = !!(fresh && status?.enabled && instance && !busy && trial?.status === 'queued' &&
+    trial.ui_start && !trial.ui_start.requested);
 
   function update(key: number, change: Partial<DraftStep>) {
     setRows(current => current.map(row => row.key === key ? {...row, ...change} : row)); setActionError('');
@@ -98,36 +108,63 @@ export function EscTrialWorkspace() {
       return next;
     }); setActionError('');
   }
-  async function send(action: 'prepare' | 'cancel') {
-    if (sending.current || (action === 'prepare' ? !canPrepare : !trial || !ACTIVE_TRIAL.has(trial.status))) return;
-    sending.current = true; ++sequence.current;
+  async function send(action: 'prepare' | 'request-start' | 'cancel') {
+    if (sending.current && !(action === 'cancel' && sending.current.action === 'request-start')) return;
+    let body;
+    if (action === 'prepare') {
+      if (!canPrepare) return;
+      body = {instance_id: instance, steps};
+    } else if (action === 'request-start') {
+      if (!canStart || !trial?.ui_start) return;
+      body = {id: trial.id, instance_id: instance, permit: trial.ui_start.permit};
+    } else {
+      if (!trial || !ACTIVE_TRIAL.has(trial.status)) return;
+      body = {id: trial.id};
+    }
+    sending.current?.abort.abort();
+    const operation = {action, abort: new AbortController()};
+    sending.current = operation; ++sequence.current;
     setBusy(action); setActionError('');
     try {
-      const body = action === 'prepare' ? {instance_id: instance, steps} : {id: trial!.id};
-      const next = await api<EscStatus>('esc/' + action, body);
+      const next = await api<EscStatus>('esc/' + action, body, 'POST', operation.abort.signal);
+      if (sending.current !== operation) return;
       if (next.connected === false) throw new Error(next.message || availabilityText(next.availability) || 'Jetson に接続できません。');
       setStatus(current => ({...current, ...next})); setStatusError(''); setReceived(Date.now()); setNow(Date.now());
     } catch (e) {
+      if (sending.current !== operation) return;
       setActionError((e as Error).message);
       setReceived(0);
-    } finally { ++sequence.current; sending.current = false; setBusy(''); }
+    } finally {
+      if (sending.current === operation) {
+        ++sequence.current; sending.current = null; setBusy('');
+      }
+    }
   }
 
   return <div className="content-page esc-page">
-    <div className="page-intro"><div><h2>ESC 試験</h2><p>スロットルの手順を Jetson に予約し、端末から開始した試験を監視します。</p></div>
+    <div className="page-intro"><div><h2>ESC 試験</h2><p>スロットルの手順を予約し、Jetson が実行する試験を監視します。</p></div>
       <span className={'connection-indicator ' + (fresh ? 'online' : '')}><i/>{fresh ? status?.identity?.hostname || 'Jetson 接続中' : statusError ? 'Jetson 未接続' : 'Jetson 接続を確認中'}</span></div>
     {statusError && <div className="inline-note" role="alert">{statusError}　接続先は右上の「Jetson 接続設定」で設定します。</div>}
-    {fresh && !status?.enabled && <div className="inline-note" role="status">試験モードが無効です。Jetson で <code>./scripts/bringup.sh esc-trial</code> を起動してください。</div>}
+    {fresh && !status?.enabled && <div className="inline-note" role="status">UI から開始するには Jetson で <code>./scripts/bringup.sh esc-trial start_source:=ui</code> を起動してください。</div>}
     {fresh && status?.enabled && !instance && <div className="inline-note">接続先の Jetson を識別できません。接続を確認してください。</div>}
     <div className="esc-columns">
       <section className="content-card" aria-label="試験手順の編集">
         <header className="card-heading"><h3>試験手順</h3></header>
         <form className="esc-card-body" onSubmit={e => { e.preventDefault(); void send('prepare'); }}>
-          <p className="esc-step-note">強度は正規化値です。前進には正、制動と後退には負のスロットル指令を送ります。停止確認中は制動を維持します。</p>
+          <p className="esc-step-note"><strong>制動だけを試す順序</strong>　前進 → 制動 → 停止確認 → ニュートラル</p>
+          <p className="esc-step-note"><strong>後退も試す場合</strong>　停止確認後のニュートラルに続けて、後退 → ニュートラル</p>
+          <details className="esc-action-help">
+            <summary>動作と時間欄の意味</summary>
+            <dl>{(Object.keys(ACTIONS) as EscAction[]).map(action => <div key={action}>
+              <dt>{ACTIONS[action]}</dt><dd>{ACTION_HELP[action]}</dd>
+            </div>)}</dl>
+            <p>強度は正規化値です。前進は正、制動と後退は負の指令になります。</p>
+          </details>
           <div className="esc-step-header" aria-hidden="true"><span>順序</span><span>動作</span><span>強度</span><span>時間 [s]</span></div>
-          <ol className="esc-steps">{rows.map((row, i) => <li key={row.key}>
+          <ol className="esc-steps">{rows.map((row, i) => <li key={row.key} className={invalidIndex === i ? 'esc-invalid-step' : undefined}>
             <span className="esc-step-no">{i + 1}</span>
-            <select aria-label={'ステップ ' + (i + 1) + ' の動作'} value={row.action}
+            <select aria-label={'ステップ ' + (i + 1) + ' の動作'}
+              aria-describedby={invalidIndex === i ? 'esc-step-issue-' + row.key : undefined} value={row.action}
               onChange={e => { const action = e.target.value as EscAction; update(row.key, {action}); }}>
               {(Object.entries(ACTIONS) as [EscAction, string][]).map(([value, text]) => <option key={value} value={value}>{text}</option>)}
             </select>
@@ -143,16 +180,19 @@ export function EscTrialWorkspace() {
               <button className="button small" type="button" disabled={i === rows.length - 1} aria-label={'ステップ ' + (i + 1) + ' を下へ'} onClick={() => move(i, 1)}>↓</button>
               <button className="button small" type="button" aria-label={'ステップ ' + (i + 1) + ' を削除'} onClick={() => { setRows(current => current.filter(r => r.key !== row.key)); setActionError(''); }}>削除</button>
             </div>
+            {invalidIndex === i ? <p id={'esc-step-issue-' + row.key} className="esc-step-issue" role="status">{issue}</p> :
+              states[i] === 'neutral_after_stop' && <p className="esc-step-transition">停止確認が成立すれば、この後に後退できます。</p>}
           </li>)}</ol>
           <div className="esc-form-actions"><button className="button" type="button" disabled={rows.length >= 128} onClick={() => {
             const newRow = draftStep(nextKey.current++, {action: 'neutral', duration_s: .5});
             setRows(current => [...current, newRow]); setActionError('');
           }}><Icon name="plus" size={14}/>ステップを追加</button>
             <button className="button primary" type="submit" disabled={!canPrepare}><Icon name="upload" size={15}/>{busy === 'prepare' ? '予約中…' : '手順を予約'}</button></div>
-          {issue && <p className="inline-note" role="status">{issue}</p>}
+          {issue && invalidIndex === null && <p className="inline-note" role="status">{issue}</p>}
         </form>
       </section>
-      <TrialMonitor trial={trial} fresh={fresh} cancelling={!!busy} onCancel={() => void send('cancel')}/>
+      <TrialMonitor trial={trial} fresh={fresh} busy={busy} canStart={canStart}
+        onStart={() => void send('request-start')} onCancel={() => void send('cancel')}/>
     </div>
     {actionError && <p className="inline-note" role="alert">{actionError}</p>}
   </div>;

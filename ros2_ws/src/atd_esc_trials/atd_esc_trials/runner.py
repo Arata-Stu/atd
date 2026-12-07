@@ -9,7 +9,7 @@ import time
 from .board import Board
 from .model import EscState, validate_steps
 from .stop import LocalizationStop, VisualStop
-from .store import TrialStore
+from .store import TrialStore, UI_START_WINDOW_S
 
 
 class TrialCancelled(RuntimeError):
@@ -87,8 +87,8 @@ def execute(store, key, steps, board, stop, *, clock=time.monotonic, sleep=time.
         board.command(0.0, False)
 
 
-def run_reserved(store, key, port, stop, *, board_factory=Board):
-    trial = store.claim(key)['trial']
+def run_reserved(store, key, port, stop, *, board_factory=Board, permit=None):
+    trial = store.claim(key, permit=permit)['trial']
     try:
         steps = validate_steps(trial['steps'])
         with stop:
@@ -105,14 +105,26 @@ def run_reserved(store, key, port, stop, *, board_factory=Board):
                         requested_pwm_us=None, pwm_observed=None, message=message)['trial']
 
 
-def confirm_trial(store, key, stream):
-    print('開始する試験 ID を入力してください > ', end='', flush=True)
+def confirm_trial(store, key, stream, *, ui_start=False):
+    prompt = 'この手順を UI から開始できるようにするには ARM を入力 > ' if ui_start else '開始する試験 ID を入力してください > '
+    print(prompt, end='', flush=True)
     while True:
         trial = store.status()['trial']
         if not trial or trial['id'] != key or trial['status'] != 'queued':
             return False
         if select.select([stream], [], [], 0.2)[0]:
-            return stream.readline().strip() == key
+            return stream.readline().strip() == ('ARM' if ui_start else key)
+
+
+def wait_for_ui_start(store, key, permit):
+    while True:
+        trial = store.status()['trial']
+        armed = trial.get('ui_start') if trial and trial['id'] == key and trial['status'] == 'queued' else None
+        if not armed or armed['permit'] != permit or time.monotonic() >= armed['deadline']:
+            return False
+        if armed['requested']:
+            return True
+        time.sleep(.1)
 
 
 def main(argv=None):
@@ -121,6 +133,8 @@ def main(argv=None):
     parser.add_argument('--root', help='Jetson の試験保存先')
     parser.add_argument('--stop-source', choices=('visual', 'localization'), default='visual',
                         help='停止確認の方法。既定は車両を目視して STOP を入力')
+    parser.add_argument('--start-source', choices=('terminal', 'ui'), default='terminal',
+                        help='ui は Jetson 端末で手順を承認した後に Web UI から開始')
     args = parser.parse_args(argv)
     if not sys.stdin.isatty():
         parser.exit(2, '開始確認には Jetson の対話端末が必要です\n')
@@ -137,7 +151,8 @@ def main(argv=None):
             print(f"  {index:2d}. {step['action']}{level}　{seconds} {step['duration_s']:g} 秒")
         print('車両の静止、ESC の中立、プロポの HOST 許可を確認してください。Ctrl+C で中止できます。')
         termios.tcflush(sys.stdin.fileno(), termios.TCIFLUSH)
-        if not confirm_trial(store, trial['id'], sys.stdin):
+        ui_start = args.start_source == 'ui'
+        if not confirm_trial(store, trial['id'], sys.stdin, ui_start=ui_start):
             print('試験は開始していません')
             return 1
         stop = VisualStop() if args.stop_source == 'visual' else LocalizationStop()
@@ -146,7 +161,16 @@ def main(argv=None):
             raise TrialCancelled('試験を中止しました')
         signal.signal(signal.SIGTERM, terminate)
         try:
-            result = run_reserved(store, trial['id'], args.port, stop)
+            if ui_start:
+                with store.arm_ui_start(trial['id']) as permit:
+                    print(f'{UI_START_WINDOW_S} 秒以内に Notebook の ESC 試験画面で「試験を開始」を押してください。'
+                          'Ctrl+C で取り消せます。', flush=True)
+                    if not wait_for_ui_start(store, trial['id'], permit):
+                        print('試験は開始していません')
+                        return 1
+                    result = run_reserved(store, trial['id'], args.port, stop, permit=permit)
+            else:
+                result = run_reserved(store, trial['id'], args.port, stop)
         finally:
             signal.signal(signal.SIGTERM, previous)
         print(result['message'])

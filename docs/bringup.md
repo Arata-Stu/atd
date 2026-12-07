@@ -20,7 +20,7 @@
 | `autonomous` | 低速・前進限定の自動走行。プロポ／DualSenseの切替操作を選択 | `atd_bringup autonomous.launch.py` |
 | `ftg` | 地図なしFTGの実機センサー評価。車両はプロポで手動操作 | `atd_bringup ftg.launch.py` |
 | `d455` | D455 と車体static TF | `atd_bringup d455.launch.py` |
-| `esc-trial` | ESC 試験用 bridge と端末での手順実行 | `atd_bringup esc_trial_session` |
+| `esc-trial` | ESC 試験用 bridge と Jetson での手順実行 | `atd_bringup esc_trial_session` |
 | `input` | Joy・Pico入力、役割処理、入力記録待機、jtop、bridge | `atd_bringup input.launch.py` |
 | `bridge` | 観測・設定bridgeのみ | `atd_web_bridge bridge.launch.py` |
 | `gazebo` | Notebook で Gazebo の左右画像・CameraInfo・TF を使い、`/clock` に同期して cuVSLAM のステレオ VO を実行 | `atd_bringup gazebo.launch.py` |
@@ -215,6 +215,10 @@ Notebook の Docker 内で `atd-web` を起動し、「ライブ」を開くと�
 4. 試験中は UI でステップ、符号付き指令、基板報告の ESC パルス幅 [µs]、推定 ESC 状態を確認する。UI の中止は Jetson への要求。Jetson 端末の Ctrl-C でも試験を中止できる。プロポに切り替えると Pico が手動操作を引き継ぐ。試験終了時は HOST 出力を解除する。試験ごとの手順・結果は Jetson の `/data/results/runs/esc_trials/<id>.json`、時系列は同名の `.jsonl` に残る。
 
 各手順は、保持時間内に Pico から指令と一致する新しい PWM 報告を受けて次へ進む。状態報告は 20 Hz のため、ごく短い指令は基板で出力されても観測できない場合がある。その場合は未確認として試験を終了し、時間を延長して後退へ移ることはない。
+
+UI から開始する場合は、Jetson で `./scripts/bringup.sh esc-trial start_source:=ui` を起動する。Notebook で予約したら Jetson 端末でその手順と対象ポートを確認し、`ARM` を入力する。Notebook の「試験を開始」はその手順に限り60秒間有効になる。Jetson が操作権と中立を確認して実行する。許可が切れた場合は予約を取り消して再予約する。目視の停止確認は Jetson 端末で `STOP` を入力する。
+
+制動だけを試すときは「前進 → 制動 → 停止確認 → ニュートラル」。停止確認中も直前の制動を維持し、時間欄の値は確認の期限になる。停止確認を挟まずにニュートラルへ移ると、ESC 試験の手順上は停止未確認のままになる。後退は停止確認後のニュートラルに続けて指定する。UI は手順の不整合を予約前に該当行へ表示する。
 
 既定の目視試験はカメラ・地図・Joy を使わない。実車の自己位置推定が別途稼働している場合は `./scripts/bringup.sh esc-trial stop_source:=localization` で速度による停止確認を選べる。D455・車両 TF と `atd_localization/localization.launch.py` を同じ Jetson で起動しておく。試験セッションが Web bridge を起動するため、同じポートの bridge は一つにする。停止推定には同じ追跡区間の新しい車体速度・ヨーレートを使う。駆動輪を浮かせた場合は車体が動かず、車輪だけが回転するため、停止確認は目視を選ぶ。
 

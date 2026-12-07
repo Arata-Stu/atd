@@ -78,6 +78,8 @@ export function CalibrationWorkspace({ jobs, onTransfer, onLog, onOpenMap }: {
   const [selectedRun, setSelectedRun] = useState(''), [submitted, setSubmitted] = useState<Job | null>(null);
   const [revision, setRevision] = useState(0), [submitting, setSubmitting] = useState(false);
   const [recordsError, setRecordsError] = useState(''), [optionsError, setOptionsError] = useState(''), [startError, setStartError] = useState('');
+  const [kartTable, setKartTable] = useState<'idle' | 'saving' | 'saved'>('idle');
+  const [kartTableError, setKartTableError] = useState('');
   const calibrationJobs = jobs.filter(item => item.action === 'calibration');
   const recordResource = 'record:' + bag;
   const lastJob = bag ? calibrationJobs.find(item => item.resources?.includes(recordResource)) : calibrationJobs[0];
@@ -129,6 +131,18 @@ export function CalibrationWorkspace({ jobs, onTransfer, onLog, onOpenMap }: {
     finally { setSubmitting(false); }
   }
 
+  async function adoptKartTable() {
+    setKartTable('saving');
+    setKartTableError('');
+    try {
+      await api('speed/tables/kart-throttle-test', {});
+      setKartTable('saved');
+    } catch (error) {
+      setKartTableError((error as Error).message);
+      setKartTable('idle');
+    }
+  }
+
   return <div className="content-page calibration-page">
     <div className="page-intro"><div><h2>手動走行の車両校正</h2><p>ステレオ VO で後輪軸中央の運動を推定し、プロポ入力と IMU に重ねて応答を調べます。</p></div>
       <button className="button" onClick={() => { setOptions(null); setRevision(value => value + 1); }}><Icon name="refresh" size={16}/>一覧を更新</button>
@@ -173,6 +187,15 @@ export function CalibrationWorkspace({ jobs, onTransfer, onLog, onOpenMap }: {
       </section>
       {job && <JobProgress job={job} onLog={onLog}/>}
     </div>
+    <section className="content-card calibration-history"><div className="card-heading"><h3>旧 kart の暫定速度 FF 表</h3></div>
+      <div className="calibration-card-body">
+        <p className="calibration-pose-note">2026-10-23 の throttle_test（1.41–4.74 m/s）。同じモーターと PWM スケールを前提に、Rev6 既定の CH2 raw に換算した表です。</p>
+        <button type="button" className="button" disabled={kartTable !== 'idle'} onClick={() => void adoptKartTable()}>
+          {kartTable === 'saved' ? 'Notebook に保存済み' : kartTable === 'saving' ? '保存中…' : '旧 kart の表を速度比較に追加'}
+        </button>
+        {kartTableError && <p className="inline-note" role="alert">{kartTableError}</p>}
+      </div>
+    </section>
     <section className="content-card calibration-history"><div className="card-heading"><h3>解析結果</h3></div>
       <div className="calibration-card-body">{runs.length > 0 && <Field label="保存済みの解析"><select value={run?.id ?? ''} onChange={e => setSelectedRun(e.target.value)}>
           {!run && <option value="">履歴から選択してください</option>}

@@ -52,6 +52,27 @@ ROOT = '/api/calibration/runs/trial/'
 MAP = '/api/maps/course'
 
 
+def test_kart_table_is_opt_in_reusable_and_keeps_its_measured_speed_range(api):
+    from atd_api.planning_replay import _core
+    from atd_api.speed_tables import load_table
+
+    assert api.get('/api/speed/tables').json()['items'] == []
+    endpoint = '/api/speed/tables/kart-throttle-test'
+    adopted = api.post(endpoint)
+    assert adopted.status_code == 200, adopted.text
+    assert api.post(endpoint).json() == adopted.json()
+    summary = adopted.json()['table']
+    assert api.get('/api/speed/tables').json()['items'] == [summary]
+    doc = load_table(api.app.state.store, summary['proposal_sha256'])
+    assert doc['source']['provisional'] is True
+    assert len(doc['points']) == 12
+    assert doc['points'][0] == dict(speed_mps=1.41, throttle_raw=910)
+    assert doc['points'][-1] == dict(speed_mps=4.74, throttle_raw=684)
+    table = _core('atd_control', 'speed').FeedforwardTable.from_document(doc)
+    assert table.interpolate(1.0) is None and table.forward_raw_bounds(1.0) is None
+    assert table.interpolate(3.05) == 828
+
+
 def test_reviewed_speed_table_is_reusable_and_bound_to_its_source(api, monkeypatch):
     import json
     from atd_api import jetson_bridge, live_input

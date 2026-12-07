@@ -21,7 +21,7 @@ export function useSpeedTables() {
   return {data, error, refresh: () => setVersion(n => n + 1)};
 }
 export function TableSelect({tables, value, onChange}: {tables: SpeedTable[]; value: string; onChange: (id: string) => void}) {
-  return <label className="speed-table-choice">校正済み FF 表
+  return <label className="speed-table-choice">速度 FF 表
     <select value={value} onChange={e => onChange(e.target.value)}>
       <option value="">表を選択</option>
       {tables.map(t => <option key={t.proposal_sha256} value={t.proposal_sha256}>

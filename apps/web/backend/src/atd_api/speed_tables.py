@@ -16,6 +16,8 @@ from .store import atomic_json, confined, read_json
 router = APIRouter()
 TABLES = Path('runs/vehicle/feedforward')
 HASH = r'^[0-9a-f]{64}$'
+KART_SPEEDS = (1.41, 1.90, 2.27, 2.67, 3.05, 3.35, 3.69, 3.83, 4.14, 4.34, 4.63, 4.74)
+KART_THROTTLE = (.100, .125, .150, .175, .200, .225, .250, .275, .300, .325, .350, .375)
 
 
 class TableSelection(BaseModel):
@@ -52,6 +54,19 @@ def _summary(doc):
     return {k: doc[k] for k in ('run_id', 'bag', 'proposal_sha256', 'speed_min_mps', 'speed_max_mps', 'direction')}
 
 
+def _save_table(store, doc):
+    _core('atd_control', 'speed').FeedforwardTable.from_document(doc)
+    key = doc['proposal_sha256']
+    path = confined(store.result_root, TABLES / (key + '.json'), exists=False)
+    with store.lock(path):
+        if path.exists():
+            if load_table(store, key) != doc:
+                raise ValueError('同じ校正結果 ID に異なるスロットル表が保存されています')
+        else:
+            atomic_json(path, dict(table=doc, table_sha256=_digest(doc)))
+    return dict(table=_summary(doc))
+
+
 @router.get('/speed/tables')
 def tables(request: Request):
     store = request.app.state.store
@@ -72,15 +87,25 @@ def adopt(request: Request, body: Adoption):
     doc = feedforward_document(store, body.run_id, body.proposal_sha256)
     # 詳細な走行証跡は校正結果に保持し、監視 node には補間に必要な点と出典を渡す。
     doc['points'] = [{k: p[k] for k in ('speed_mps', 'throttle_raw')} for p in doc['points']]
-    _core('atd_control', 'speed').FeedforwardTable.from_document(doc)
-    path = confined(store.result_root, TABLES / (body.proposal_sha256 + '.json'), exists=False)
-    with store.lock(path):
-        if path.exists():
-            if load_table(store, body.proposal_sha256) != doc:
-                raise ValueError('同じ校正結果 ID に異なるスロットル表が保存されています')
-        else:
-            atomic_json(path, dict(table=doc, table_sha256=_digest(doc)))
-    return dict(table=_summary(doc))
+    return _save_table(store, doc)
+
+
+@router.post('/speed/tables/kart-throttle-test')
+def adopt_kart_throttle_test(request: Request):
+    # 同一 PWM スケールを前提に、Rev6 既定の中立 992・前進端 172 へ換算する。
+    points = [dict(speed_mps=speed, throttle_raw=round(992 - (992 - 172) * throttle))
+              for speed, throttle in zip(KART_SPEEDS, KART_THROTTLE, strict=True)]
+    doc = dict(schema='atd.throttle_feedforward.v1', run_id='旧 kart 暫定', bag='2026-10-23 throttle_test',
+               usable=True, input_unit='m/s', output_unit='sbus_raw_ch2', direction='decreasing',
+               interpolation='linear', extrapolation='none', speed_min_mps=points[0]['speed_mps'],
+               speed_max_mps=points[-1]['speed_mps'], points=points,
+               source=dict(kind='kart_throttle_test', provisional=True,
+                           revision='8e2db761c45a21fe2dac59226e7760d83b3a2059',
+                           file='ros2_ws/src/kart_bringup/config/control/speed_controller.yaml',
+                           speed_measurement='camera_pose_horizontal_speed_median',
+                           normalized_throttle=list(KART_THROTTLE), sbus_neutral_raw=992, sbus_forward_raw=172))
+    doc['proposal_sha256'] = _digest(doc)
+    return _save_table(request.app.state.store, doc)
 
 
 @router.put('/live/speed-table')

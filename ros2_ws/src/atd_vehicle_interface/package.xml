@@ -1,7 +1,7 @@
 <?xml version="1.0"?>
 <package format="3">
   <name>atd_vehicle_interface</name><version>0.1.0</version>
-  <description>JPBB Rev6 Pico telemetry, RC channels, CH3-selected manual and low-speed autonomous drive.</description>
+  <description>JPBB Rev6 Pico telemetry, RC channels, RC-switch-selected manual and low-speed autonomous drive.</description>
   <maintainer email="carbuncle01@users.noreply.github.com">carbuncle01</maintainer>
   <license>Apache-2.0</license>
   <buildtool_depend>ament_cmake_auto</buildtool_depend>

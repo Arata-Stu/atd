@@ -17,7 +17,7 @@ _STATUS_FIELDS = ('sequence', 'rx_steer_us', 'rx_throttle_us', 'rx_mode_us', 'se
                   'esc_us', 'vbec_mv', 'selector', 'active_path', 'fault_bits')
 # S は 50ms 周期。指令 timeout (200ms) より先にホスト側でもセッションを失効させる。
 _FRESH_S = .15
-_MODE_UNKNOWN = 1 << 3  # Rev6, CH3 中間位置
+_MODE_UNKNOWN = 1 << 3  # Rev6, 操作権スイッチの中間位置
 
 
 def _serial(tty_device):
@@ -173,7 +173,7 @@ class _ControlPort:
 
 
 def _host_selected(sample):
-    # Rev6 は受信機未検出時も selector=1 を返す。この場合 CH1〜3 は 0。
+    # Rev6 は受信機未検出時も selector=1 を返す。この場合、操舵・スロットル・操作権の受信値はすべて 0。
     return (sample['selector'] == 1 and sample['fault_bits'] == 0
             and 1700 <= sample['rx_mode_us'] <= 2000
             and all(1000 <= sample[k] <= 2000 for k in ('rx_steer_us', 'rx_throttle_us')))
@@ -323,7 +323,7 @@ class ManualBoard(_ControlPort):
                     channels = (sample['rx_mode_us'], sample['rx_steer_us'], sample['rx_throttle_us'])
                     if sample['fault_bits'] not in (0, _MODE_UNKNOWN) or not all(1000 <= v <= 2000 for v in channels):
                         raise RuntimeError('プロポの受信が無効か、Pico が異常を報告しました')
-                    self.disarm()  # 通常の CH3 切替では CDC0 の受信を続ける。
+                    self.disarm()  # 通常の操作権切替では CDC0 の受信を続ける。
                 if self._phase == 'active' and path != 2:
                     raise RuntimeError('Pico の HOST 経路が解除されました')
                 if self._phase == 'arming' and path == 2:
@@ -346,7 +346,7 @@ class ManualBoard(_ControlPort):
             return False
         if (self._phase != 'idle' or not sample or sample['active_path'] != 0
                 or sample['servo_us'] != 1500 or sample['esc_us'] != 1500):
-            raise RuntimeError('CH3 の HOST 許可と Pico の中立待機を確認してください')
+            raise RuntimeError('操作権スイッチの HOST 許可と Pico の中立待機を確認してください')
         self._phase = 'arming'
         try:
             self._write(0., True)

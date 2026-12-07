@@ -39,7 +39,7 @@ class JetsonAdapterTests(unittest.TestCase):
             self.assertEqual(run.call_count, 1)
 
     def test_remote_allows_role_configuration_but_never_driving_routes(self):
-        for path, method in (('/teleop/status', 'GET'), ('/teleop/profile', 'GET'),
+        for path, method in (('/setup/progress', 'GET'), ('/teleop/status', 'GET'), ('/teleop/profile', 'GET'),
                              ('/teleop/profile', 'PUT'), ('/teleop/configure', 'POST'),
                              ('/teleop/reload', 'POST'), ('/propo/status', 'GET'),
                              ('/propo/profile', 'GET'), ('/propo/profile', 'PUT'),
@@ -56,7 +56,7 @@ class JetsonAdapterTests(unittest.TestCase):
                 target = opener.return_value.open.call_args.args[0]
                 self.assertEqual(target.full_url, 'http://127.0.0.1:8790' + path)
                 self.assertEqual(target.method, method)
-        for path, method in (('/teleop/command', 'POST'), ('/teleop/status', 'PUT'), ('/teleop/reload', 'GET'),
+        for path, method in (('/setup/progress', 'POST'), ('/teleop/command', 'POST'), ('/teleop/status', 'PUT'), ('/teleop/reload', 'GET'),
                              ('/propo/command', 'POST'), ('/propo/bootsel', 'POST'),
                              ('/propo/status', 'PUT'), ('/propo/reload', 'GET'),
                              ('/vehicle/apply', 'POST'), ('/vehicle/restart', 'POST'), ('/vehicle/status', 'PUT'),

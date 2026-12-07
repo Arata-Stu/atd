@@ -41,7 +41,7 @@ Notebook の ATD Studio「ライブ → 走行モニター」で、Jetson の表
 
 ## DualSense で手動走行する
 
-操作権スイッチの既定は新しい firmware で CH5、従来版で CH3。Pico への書き込みで設定を反映し、コントローラ画面のプロポ欄で確認する。操舵トリムを Pico にまとめる場合も同じビルド設定を使う。[操作権と手動操舵の設定](../ros2_ws/src/atd_vehicle_interface/firmware/pico_rev6/README.md#操作権と手動操舵の設定)
+標準車両ではプロポの CH5 で操作権を切り替える。従来版の firmware は CH3 を使う。使用中の基板のチャンネルは、Notebook の「コントローラ → プロポ」で確認できる。操舵トリムを Pico にまとめる場合も同じビルド設定を使う。[操作権と手動操舵の設定](../ros2_ws/src/atd_vehicle_interface/firmware/pico_rev6/README.md#操作権と手動操舵の設定)
 
 1. Jetson に Rev6 Pico を USB 接続し、Jetson ホストで `./scripts/bluetooth.sh` を実行して DualSense に接続する。初回は駆動輪を浮かせ、プロポの操作権スイッチ をプロポ側、スロットルを中立にする。[DualSense のペアリング手順](setup/jetson.md#dualsense)
 2. Jetson ホストで上記の build 後、`./scripts/bringup.sh joy-drive` を実行する。初回の軸設定には Notebook の「コントローラ」で物理配置と「操作の役割」を保存し、全入力を離して「操作要求を再開」を使う。たとえば操舵は左スティック、スロットルは R2 から L2 を引く割り当てにできる。

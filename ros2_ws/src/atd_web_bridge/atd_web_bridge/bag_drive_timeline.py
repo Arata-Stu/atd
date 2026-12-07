@@ -5,26 +5,31 @@ from importlib import import_module
 from numbers import Integral
 from pathlib import Path
 import sqlite3
+import struct
 from tempfile import TemporaryDirectory
 
-from .drive_monitor import CDC0_TIMEOUT_S, CDC1_DEFAULT_TIMEOUT_S, JOY_TIMEOUT_S, feedback_sample, joy_sample, _path
+import yaml
+
+from .drive_monitor import (CDC0_TIMEOUT_S, CDC1_DEFAULT_TIMEOUT_S, JOY_TIMEOUT_S, feedback_sample,
+                            joy_sample, reported_authority_channels, _path)
 from .bag_motion import BagMotion, MOTION_TYPES, STEREO_TYPES
 
 
 JOY = '/teleop/command'
 CDC0 = '/vehicle/joy_drive/status'
 CDC1 = '/vehicle/pico/telemetry'
+PICO_STATUS = '/vehicle/pico/status'
 TYPES = {JOY: 'DriveCommand', CDC0: 'JoyDriveStatus', CDC1: 'PicoTelemetry'}
-ROS_TYPES = {**{topic: 'atd_interfaces/msg/' + name for topic, name in TYPES.items()}, **MOTION_TYPES}
+ROS_TYPES = {**{topic: 'atd_interfaces/msg/' + name for topic, name in TYPES.items()},
+             PICO_STATUS: 'std_msgs/msg/String', **MOTION_TYPES}
 NANO = 1_000_000_000
 TTL = {JOY: round(NANO * JOY_TIMEOUT_S), CDC0: round(NANO * CDC0_TIMEOUT_S),
        CDC1: round(NANO * CDC1_DEFAULT_TIMEOUT_S)}
-BOARD_FIELDS = ('ch3', 'control_source', 'rx_mode_us', 'ch3_raw', 'servo_us', 'esc_us', 'source', 'pwm_enabled')
+BOARD_FIELDS = ('ch3', 'control_source', 'rx_mode_us', 'servo_us', 'esc_us', 'source', 'pwm_enabled')
+CHANNELS = struct.Struct('<16H')
 
 
 def inspect(bag):
-    import yaml
-
     metadata = bag / 'metadata.yaml'
     if metadata.is_symlink():
         raise ValueError('metadata.yaml の symlink は読み込めません')
@@ -91,11 +96,23 @@ def decode(topic, msg):
     if (msg.header.frame_id != 'pico' or not serial or not msg.instance_id
             or msg.active_path not in (0, 1, 2, 3) or len(msg.channels) != 16):
         return None, (), serial
-    raw = int(msg.channels[2])
-    rc_valid = (msg.rc_valid and msg.sbus_fresh and not msg.sbus_flags & 12 and 0 <= raw <= 2047)
-    value = ('unknown', _path(msg.active_path, msg.fault_bits), None, raw if rc_valid else None,
-             None, None, 'cdc1', None)
+    value = ('unknown', _path(msg.active_path, msg.fault_bits), None, None, None, 'cdc1', None)
     return value, (serial, msg.instance_id, msg.sequence_number), serial
+
+
+def collect_authority(settings, msg):
+    if msg is None:
+        return
+    try:
+        status = yaml.load(msg.data, Loader=getattr(yaml, 'CSafeLoader', yaml.SafeLoader))
+    except (TypeError, ValueError, yaml.YAMLError):
+        return
+    if not isinstance(status, dict) or status.get('streaming') is not True:
+        return
+    serial, instance = status.get('serial'), status.get('instance_id')
+    if isinstance(serial, str) and serial and isinstance(instance, str) and instance:
+        session = serial.casefold(), instance
+        settings.setdefault(session, set()).update(reported_authority_channels(status))
 
 
 class Stream:
@@ -156,9 +173,9 @@ class Intervals:
             self.pending = None
 
 
-def write_boards(rows, output, propo, end):
+def write_boards(rows, output, propo, end, authority_channels):
     # 新鮮な CDC0 はプロポ走行中・切替確認中も優先する。
-    # CDC1 には経路と CH3 raw のみがあり、別個体の値は引き継がない。
+    # CDC1 の操作権 raw は同じ接続の設定で解釈し、別個体の値は引き継がない。
     active = {}
     previous = 0
     last_feedback = None
@@ -184,8 +201,14 @@ def write_boards(rows, output, propo, end):
 
     for t, topic, expiry, serial, *values in rows:
         emit(t)
-        *fields, raw, raw_expiry = values
-        active[topic] = (expiry, serial, tuple(fields))
+        *fields, raw, raw_expiry, instance, channels = values
+        channel = authority_channels.get((serial, instance)) if topic == CDC1 else None
+        authority_raw = None
+        if channel is not None and channels is not None:
+            sample = CHANNELS.unpack(channels)[channel - 1]
+            if sample <= 2047:
+                authority_raw = sample
+        active[topic] = (expiry, serial, (*fields, channel, authority_raw))
         if topic == CDC1:
             rc_raw, rc_expiry = raw, raw_expiry
         if topic == CDC0 and expiry > t:
@@ -207,12 +230,13 @@ def build_index(db, start, duration, topics, messages, stereo_ready=False):
         CREATE TABLE joy(t INTEGER PRIMARY KEY, until_ns INTEGER NOT NULL, steering REAL NOT NULL, throttle REAL NOT NULL);
         CREATE TABLE propo(t INTEGER PRIMARY KEY, until_ns INTEGER NOT NULL, throttle_raw INTEGER NOT NULL);
         CREATE TABLE board(t INTEGER PRIMARY KEY, until_ns INTEGER NOT NULL, ch3 TEXT, control_source TEXT,
-                           rx_mode_us INTEGER, ch3_raw INTEGER, servo_us INTEGER, esc_us INTEGER, source TEXT,
-                           pwm_enabled INTEGER);
+                           rx_mode_us INTEGER, servo_us INTEGER, esc_us INTEGER, source TEXT, pwm_enabled INTEGER,
+                           authority_channel INTEGER, ch3_raw INTEGER);
         CREATE TEMP TABLE inputs(t INTEGER PRIMARY KEY, until_ns INTEGER, steering REAL, throttle REAL);
         CREATE TEMP TABLE signals(t INTEGER, topic TEXT, until_ns INTEGER, serial TEXT, ch3 TEXT,
-                           control_source TEXT, rx_mode_us INTEGER, ch3_raw INTEGER, servo_us INTEGER,
+                           control_source TEXT, rx_mode_us INTEGER, servo_us INTEGER,
                            esc_us INTEGER, source TEXT, pwm_enabled INTEGER, raw INTEGER, raw_expiry INTEGER,
+                           instance TEXT, channels BLOB,
                            PRIMARY KEY (t,topic)) WITHOUT ROWID;
     ''')
     streams = {topic: Stream(topic, start) for topic in topics if topic in TYPES}
@@ -220,6 +244,7 @@ def build_index(db, start, duration, topics, messages, stereo_ready=False):
     end = duration + 1
     motion = BagMotion(db, start, end)
     last_receipt = {}
+    settings = {}
     for topic, msg, receipt in messages:
         seen[topic] += 1
         if msg is None:
@@ -227,6 +252,9 @@ def build_index(db, start, duration, topics, messages, stereo_ready=False):
         if type(receipt) is not int or not start <= receipt <= start + duration or receipt < last_receipt.get(topic, 0):
             raise ValueError(f'{topic} の記録時刻が区間外か逆行しています')
         last_receipt[topic] = receipt
+        if topic == PICO_STATUS:
+            collect_authority(settings, msg)
+            continue
         if topic in MOTION_TYPES:
             motion.read(topic, msg, receipt)
             continue
@@ -238,16 +266,21 @@ def build_index(db, start, duration, topics, messages, stereo_ready=False):
         if topic == JOY:
             db.execute('INSERT OR REPLACE INTO inputs VALUES (?,?,?,?)', (t, expiry, *(value or (None, None))))
         else:
-            raw, raw_expiry = None, 0
-            if topic == CDC1 and value and value[1] == 'propo' and value[3] is not None:
-                age = getattr(msg, 'sbus_age_ms', None)
-                ch2 = msg.channels[1]
-                if (getattr(msg, 'power_ready', False) and type(age) is int and 0 <= age < 50
-                        and isinstance(ch2, Integral) and 0 <= ch2 <= 2047):
-                    raw = int(ch2)
-                    raw_expiry = expiry - TTL[CDC1] + (50 - age) * 1_000_000
-            db.execute('INSERT OR REPLACE INTO signals VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
-                       (t, topic, expiry, serial, *(value or (None,) * len(BOARD_FIELDS)), raw, raw_expiry))
+            raw, raw_expiry, instance, channels = None, 0, None, None
+            if topic == CDC1 and value:
+                instance = msg.instance_id
+                if msg.rc_valid and msg.sbus_fresh and not msg.sbus_flags & 12:
+                    # 同じ接続の設定が後から記録される場合も、bag は一度だけ読み出す。
+                    channels = CHANNELS.pack(*msg.channels)
+                    age = getattr(msg, 'sbus_age_ms', None)
+                    ch2 = msg.channels[1]
+                    if (value[1] == 'propo' and getattr(msg, 'power_ready', False) and type(age) is int and 0 <= age < 50
+                            and isinstance(ch2, Integral) and 0 <= ch2 <= 2047):
+                        raw = int(ch2)
+                        raw_expiry = expiry - TTL[CDC1] + (50 - age) * 1_000_000
+            db.execute('INSERT OR REPLACE INTO signals VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+                       (t, topic, expiry, serial, *(value or (None,) * len(BOARD_FIELDS)),
+                        raw, raw_expiry, instance, channels))
     motion.finish(topics)
     db.execute('INSERT INTO bag VALUES (?,?,?)', (start, duration, int(stereo_ready and motion.has_stereo_transforms())))
     for topic, (count, reason) in topics.items():
@@ -262,7 +295,9 @@ def build_index(db, start, duration, topics, messages, stereo_ready=False):
         if steering is not None:
             joy.add(t, min(expiry, following if following is not None else end), (steering, throttle))
     joy.flush()
-    write_boards(db.execute('SELECT * FROM signals ORDER BY t,topic'), Intervals(db, 'board'), Intervals(db, 'propo'), end)
+    authority_channels = {session: next(iter(channels)) for session, channels in settings.items() if len(channels) == 1}
+    write_boards(db.execute('SELECT * FROM signals ORDER BY t,topic'), Intervals(db, 'board'),
+                 Intervals(db, 'propo'), end, authority_channels)
     db.execute('CREATE UNIQUE INDEX joy_end ON joy(until_ns)')
     db.execute('CREATE UNIQUE INDEX board_end ON board(until_ns)')
     db.commit()

@@ -18,9 +18,11 @@ export function TransferProgress({ job }: { job?: Job }) {
   const rate = progress?.bytes_per_second;
   const percentage = total > 0 ? Math.min(100, Math.floor(done / total * 100)) : 0;
   const remaining = phase === 'copying' && rate && rate > 0 && total > done ? Math.ceil((total - done) / rate) : null;
+  const phaseLabel = phase === 'copying' ? '転送中' : phase === 'verifying' ? job.message || '転送済み・照合中'
+    : phase === 'preparing' && job.message ? job.message : '準備中';
   return <div className="transfer-progress">
     <div className="transfer-progress-line">
-      <strong>{job.cancel_requested ? '停止要求中' : phase === 'verifying' ? '転送済み・照合中' : phase === 'copying' ? '転送中' : '準備中'}</strong>
+      <strong>{job.cancel_requested ? '停止要求中' : phaseLabel}</strong>
       {batch && <span>{batch.index} / {batch.count} 件目 · {batch.target}</span>}
     </div>
     {total > 0 && <>

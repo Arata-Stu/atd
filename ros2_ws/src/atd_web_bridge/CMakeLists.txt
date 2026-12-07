@@ -10,6 +10,8 @@ install(DIRECTORY launch config DESTINATION share/${PROJECT_NAME})
 install(FILES README.md DESTINATION share/${PROJECT_NAME})
 if(BUILD_TESTING)
   find_package(ament_cmake_pytest REQUIRED)
+  ament_add_pytest_test(setup_progress test/test_setup_progress.py
+    APPEND_ENV PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}:${CMAKE_CURRENT_SOURCE_DIR}/../atd_vehicle_description:${CMAKE_CURRENT_SOURCE_DIR}/../atd_vehicle_interface:${CMAKE_CURRENT_SOURCE_DIR}/../atd_control)
   ament_add_pytest_test(bag_drive_timeline test/test_bag_drive_timeline.py
     APPEND_ENV PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}:${CMAKE_CURRENT_SOURCE_DIR}/../atd_vehicle_calibration)
   ament_add_pytest_test(stereo_bag_diagnostics test/test_stereo_bag_diagnostics.py

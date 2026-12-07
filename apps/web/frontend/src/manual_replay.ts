@@ -8,7 +8,7 @@ export interface PropoSpan extends Span { throttle_raw: number }
 export interface BoardSpan extends Span {
   source: ManualDriveBoard['source']; ch3: ManualDriveBoard['ch3'];
   control_source: ManualDriveBoard['control_source']; rx_mode_us: number | null;
-  ch3_raw: number | null; pwm_enabled: boolean | null; servo_us: number | null; esc_us: number | null;
+  authority_channel: number | null; ch3_raw: number | null; pwm_enabled: boolean | null; servo_us: number | null; esc_us: number | null;
 }
 export interface DriveWindow extends Span {
   bag: string; duration_s: number; joy: JoySpan[]; board: BoardSpan[];

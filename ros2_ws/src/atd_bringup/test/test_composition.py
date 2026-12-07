@@ -644,6 +644,9 @@ class CompositionTests(unittest.TestCase):
             self.assertIs(controller[key], params[key].args[0])
         self.assertIs(controller['max_target_speed_mps'], params['max_speed_mps'].args[0])
         self.assertIs(controller['feedforward_path'], params['feedforward_path'].args[0])
+        bridge = included['/share/atd_web_bridge/launch/input.launch.py']
+        self.assertIs(bridge['feedforward_path'], controller['feedforward_path'])
+        self.assertIs(bridge['auto_calibration_path'], params['auto_calibration_path'].args[0])
         # Explicit map_id/line on the CLI bypasses the chooser. Validate the saved line before the writer starts.
         context = {**arguments, 'map_id': 'course_a', 'line': 'custom'}
         planning = next(e.function for e in entities if hasattr(e, 'function'))

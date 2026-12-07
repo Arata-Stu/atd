@@ -22,9 +22,8 @@ def _file(path):
     return path
 
 
-def validate_runtime_layout(cuvgl_map, config_dir, model_dir, expected_onnx_sha256):
-    """Do not publish or advertise a layout that the collector must reject."""
-    cuvgl_map, config_dir, model_dir = map(_directory, (cuvgl_map, config_dir, model_dir))
+def validate_map_layout(cuvgl_map, config_dir):
+    cuvgl_map, config_dir = map(_directory, (cuvgl_map, config_dir))
     _file(_directory(cuvgl_map / 'keyframes') / 'frames_meta.json')
     _file(cuvgl_map / 'bow_index.pb')
     vocabulary = _directory(cuvgl_map / 'vocabulary')
@@ -41,6 +40,12 @@ def validate_runtime_layout(cuvgl_map, config_dir, model_dir, expected_onnx_sha2
         raise ValueError('VGL vocabulary の非空ファイルがありません')
     for name in CONFIG_FILES:
         _file(config_dir / name)
+
+
+def validate_runtime_layout(cuvgl_map, config_dir, model_dir, expected_onnx_sha256):
+    """Do not publish or advertise a layout that the collector must reject."""
+    validate_map_layout(cuvgl_map, config_dir)
+    model_dir = _directory(model_dir)
     models = _directory(model_dir / 'aliked_lightglue')
     onnx = _file(models / 'aliked.onnx')
     with onnx.open('rb') as stream:

@@ -115,6 +115,8 @@ class BridgeNode(ObservationNode):
             'rc_node': '/atd_rc_input_node', 'rc_profile_path': '/data/results/runs/input/propo.yaml',
             'vehicle_status_topic': '/vehicle/layout/status',
             'vehicle_profile_path': '/data/results/runs/vehicle/layout.yaml',
+            'auto_calibration_path': '/data/results/runs/vehicle/auto_drive.yaml',
+            'feedforward_path': '/data/results/runs/vehicle/throttle_feedforward.json',
             'recording_status_topic': '/recording/status',
             'realsense_diagnostics_topic': '/diagnostics',
             'jetson_diagnostics_topic': '/system/jetson/diagnostics',
@@ -539,6 +541,11 @@ class BridgeNode(ObservationNode):
             if (tuning_vehicle or path.startswith(('/teleop/', '/propo/', '/vehicle/'))) and method in ('PUT', 'POST'):
                 if type(body.get('instance_id')) is not str or body['instance_id'] != self.identity['instance_id']:
                     raise ValueError('Jetson bridge の接続先が変更されています。状態と設定を再取得してください')
+            if path == '/setup/progress' and method == 'GET':
+                from .setup_progress import jetson_checks
+                return jetson_checks(vehicle_profile=self.settings['vehicle_profile_path'],
+                                     auto_calibration_path=self.settings['auto_calibration_path'],
+                                     feedforward_path=self.settings['feedforward_path'])
             if path == '/live/status' and method == 'GET':
                 now = self.get_clock().now().nanoseconds * 1e-9
                 live = live_observations(self.cache, self.count_publishers(self.settings['localization_topic']), now)

@@ -117,7 +117,8 @@ class SetupScriptTests(unittest.TestCase):
         (self.bin / "id").write_text('#!/bin/sh\n[ "$1" = -u ] || exit 1\nprintf "1000\\n"\n')
         (self.bin / "id").chmod(0o755)
         for relative, tool in (("scripts/setup/host.sh", "host"), ("scripts/dev.sh", "dev"),
-                               ("scripts/webui.sh", "webui"), ("scripts/atd", "launcher")):
+                               ("scripts/webui.sh", "webui"), ("scripts/atd", "launcher"),
+                               ("scripts/tools/setup-status.sh", "setup-status")):
             executable = self.project / relative
             executable.parent.mkdir(exist_ok=True)
             executable.write_text(
@@ -361,6 +362,16 @@ class SetupScriptTests(unittest.TestCase):
         self.reset_calls()
         result = self.invoke("--host", "jetson", "--action", "web")
         self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(self.calls(), [])
+
+    def test_status_uses_the_selected_host_without_running_setup(self):
+        result = self.invoke("--action", "status", "--host", "jetson")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.calls("setup-status")[0]["args"], ["--host", "jetson"])
+        self.assertEqual(len(self.calls()), 1)
+        self.reset_calls()
+        result = self.invoke("--action", "status", "--dry-run")
+        self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.calls(), [])
 
     def test_workspace_dry_run_does_not_source_local_configuration(self):

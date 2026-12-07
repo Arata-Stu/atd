@@ -40,6 +40,18 @@ def ch3_position(pulse):
     return 'jetson' if pulse >= 1700 else 'middle'
 
 
+def reported_authority_channels(status):
+    """同じ基板・接続の明示値を集める。複数値は設定の矛盾を表す。"""
+    values = [status.get('authority_channel')]
+    telemetry = status.get('telemetry')
+    if isinstance(telemetry, dict):
+        if (not status.get('instance_id') or not status.get('serial') or
+                telemetry.get('instance_id') != status['instance_id'] or telemetry.get('serial') != status['serial']):
+            return set()
+        values.append(telemetry.get('authority_channel'))
+    return {channel for channel in values if type(channel) is int and 3 <= channel <= 16}
+
+
 def feedback_sample(msg, info):
     data = dict(_sample(msg, info), serial=msg.serial)
     if not msg.has_report:
@@ -53,7 +65,7 @@ def feedback_sample(msg, info):
     ch3 = ch3_position(pulse)
     enabled = not bool(msg.fault_bits & 1)
     joy_active = msg.joy_active and msg.selector == 1 and (ch3 == 'jetson' or pulse is None)
-    return dict(data, source='cdc0', ch3=ch3, rx_mode_us=pulse, ch3_raw=None,
+    return dict(data, source='cdc0', ch3=ch3, rx_mode_us=pulse, ch3_raw=None, authority_channel=None,
                 active_path=msg.active_path, control_source=_path(msg.active_path, msg.fault_bits, joy_active),
                 fault_bits=msg.fault_bits, pwm_enabled=enabled, servo_us=msg.servo_us if enabled else None,
                 esc_us=msg.esc_us if enabled else None, reason='', driver_reason=msg.reason)
@@ -101,10 +113,11 @@ def _cdc1_board(cache, gid, serial, now, last_report):
     if (last_report and last_report['serial'].casefold() == t['serial'].casefold()
             and stamp <= last_report['stamp'] <= now):
         return None
-    channel = t.get('authority_channel', 3)
-    raw = t['channels'][channel - 1] if type(channel) is int and 3 <= channel <= 16 and t['rc_valid'] else None
+    channels = reported_authority_channels(board)
+    channel = channels.pop() if len(channels) == 1 else None
+    raw = t['channels'][channel - 1] if channel is not None and t['rc_valid'] else None
     return dict(source='cdc1', serial=t['serial'], stamp=stamp, age_s=age, ch3='unknown', rx_mode_us=None,
-                ch3_raw=raw, active_path=path, control_source=_path(path, faults),
+                authority_channel=channel, ch3_raw=raw, active_path=path, control_source=_path(path, faults),
                 fault_bits=faults, pwm_enabled=None, servo_us=None, esc_us=None)
 
 

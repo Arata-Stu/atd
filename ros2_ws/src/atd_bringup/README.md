@@ -1,6 +1,6 @@
 # atd_bringup
 
-Jetson 内でセンサ・入力・車両 I/O を起動する。`joy-drive` と `manual` は CH3 でプロポ／DualSense を切り替え、記録 manager は Joy・プロポの開始操作を待つ。
+Jetson 内でセンサ・入力・車両 I/O を起動する。`joy-drive` と `manual` は 操作権スイッチ（標準車両は CH5）でプロポ／DualSense を切り替え、記録 manager は Joy・プロポの開始操作を待つ。
 
 | launch | 内容 |
 | --- | --- |
@@ -10,7 +10,7 @@ Jetson 内でセンサ・入力・車両 I/O を起動する。`joy-drive` と `
 | `d455.launch.py` | `atd_sensors/d455.launch.py` + `atd_vehicle_description/vehicle.launch.py`。bridgeなし |
 | `localization.launch.py` | D455・車両 TF・入力一式に自己位置推定、planner、`atd_control` を加える。手動走行中の姿勢・前方軌道・計算舵角と、速度 FF＋PID、プロポ CH2、DualSense の正規化スロットルを監視する |
 | `joy_drive.launch.py` | カメラなしの入力一式と `joy_drive`。プロポ許可時の DualSense 手動走行 |
-| `autonomous.launch.py` | D455・自己位置・planner・Pure Pursuit・FF＋PID と専用 `auto_drive`。計算した指令を CH3 の許可中に Pico へ送り、追跡喪失時は停止を要求する。[校正と起動](../../../docs/bringup.md#低速前進の自動走行) |
+| `autonomous.launch.py` | D455・自己位置・planner・Pure Pursuit・FF＋PID と専用 `auto_drive`。計算した指令を 操作権スイッチが HOST の間に Pico へ送り、追跡喪失時は停止を要求する。[校正と起動](../../../docs/bringup.md#低速前進の自動走行) |
 | `manual.launch.py` | `d455` の内容と入力一式・`joy_drive`。bridge は1つ |
 | `input.launch.py` | 入力・役割処理、記録待機、bridge と Jetson ハードウェア診断 |
 

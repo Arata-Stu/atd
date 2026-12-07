@@ -135,8 +135,21 @@ def test_older_bag_independent_channels_and_last_instant(history):
     window = api.get(URL + '/window', params=dict(bag=BAG, start_s=0, end_s=.5)).json()
     row, = window['board']
     assert not window['joy'] and row['start_s'] == .5 < row['end_s']
-    assert (row['rx_mode_us'], row['ch3_raw'], row['servo_us'], row['esc_us']) == (None, 992, None, None)
+    assert (row['rx_mode_us'], row['authority_channel'], row['ch3_raw'], row['servo_us'], row['esc_us']) == (None,) * 5
     assert row['control_source'] == 'host' and row['pwm_enabled'] is None
+
+
+def test_window_returns_the_recorded_authority_channel_for_its_session(history):
+    api, store, timeline = history
+    telemetry = SimpleNamespace(header=header('pico', .1), serial='PICO', instance_id='s', sequence_number=1,
+                                channels=[992, 992, 172, 992, 1811] + [992] * 11, active_path=2, fault_bits=0,
+                                rc_valid=True, sbus_fresh=True, sbus_flags=0)
+    settings = SimpleNamespace(data='serial: PICO\ninstance_id: s\nstreaming: true\nauthority_channel: 5')
+    extract(store, timeline, {timeline.CDC1: (1, ''), timeline.PICO_STATUS: (1, '')}, [
+        (timeline.CDC1, telemetry, START + NS // 10), (timeline.PICO_STATUS, settings, START + NS // 5)])
+    response = api.get(URL + '/window', params=dict(bag=BAG, start_s=0, end_s=.3))
+    row, = response.json()['board']
+    assert (row['authority_channel'], row['ch3_raw'], row['control_source']) == (5, 1811, 'host')
 
 
 def test_confined_paths_and_concurrent_requests(history, monkeypatch):

@@ -2,6 +2,7 @@
 export interface ManualDriveBoard {
   source: 'cdc0' | 'cdc1'; serial: string; stamp: number; age_s: number;
   ch3: 'propo' | 'jetson' | 'middle' | 'unknown'; rx_mode_us: number | null; ch3_raw: number | null;
+  authority_channel: number | null;
   active_path: number; control_source: 'propo' | 'dualsense' | 'host' | 'standby' | 'fault' | 'unknown';
   pwm_enabled: boolean | null; servo_us: number | null; esc_us: number | null; fault_bits: number;
 }
@@ -32,7 +33,9 @@ export function driveReadout(observation: ManualDriveObservation | undefined | n
   const board = observation?.board, joy = observation?.joy;
   const reported = board?.source === 'cdc0';
   const ch3Pulse = reported ? pulse(board.rx_mode_us) : null;
-  const ch3Raw = board?.source === 'cdc1' && inRange(board.ch3_raw, 0, 2047) && Number.isInteger(board.ch3_raw)
+  const authorityChannel = board?.source === 'cdc1' && inRange(board.authority_channel, 3, 16)
+    && Number.isInteger(board.authority_channel) ? board.authority_channel : null;
+  const ch3Raw = board && authorityChannel !== null && inRange(board.ch3_raw, 0, 2047) && Number.isInteger(board.ch3_raw)
     ? board.ch3_raw : null;
   let ch3 = '未確認';
   if (ch3Pulse !== null && board) {
@@ -55,7 +58,7 @@ export function driveReadout(observation: ManualDriveObservation | undefined | n
   const steering = inRange(joy?.steering, -1, 1) ? joy.steering : null;
   const throttle = inRange(joy?.throttle, -1, 1) ? joy.throttle : null;
   return {
-    ch3, ch3Pulse, ch3Raw, route, steering, throttle,
+    ch3, ch3Pulse, ch3Raw, authorityChannel, route, steering, throttle,
     servo: outputEnabled ? pulse(board.servo_us) : null,
     esc: outputEnabled ? pulse(board.esc_us) : null,
   };

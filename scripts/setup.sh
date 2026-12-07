@@ -7,9 +7,10 @@ usage() {
 使い方: scripts/setup.sh [--host notebook|pc|jetson] [--action ACTION] [--dry-run]
 
 引数なし: fzf の対話メニュー（未導入時は番号選択）
-ACTION: menu, check, tools, launcher, docker, runtime, isaac, storage, workspace, devices,
+ACTION: menu, check, status, tools, launcher, docker, runtime, isaac, storage, workspace, devices,
         jtop, verify, build, start, web, all
   check       ホスト・GPU・Docker 等の状態を表示
+  status      セットアップの進捗と次の作業を表示（atd setup-status）
   tools       ホストの基本ツール・fzf と Jetson の uv を準備し、atd コマンドを登録
   launcher    この checkout の atd コマンドを ~/.local/bin/atd に登録
   docker      Docker を準備（既存導入は維持）
@@ -68,7 +69,7 @@ while (($#)); do
 done
 if [[ "$task_host" = notebook ]]; then task_host=pc; fi
 case "$task_host" in ""|pc|jetson) ;; *) fail '--host は notebook、pc または jetson を指定してください'; exit 1 ;; esac
-case "$task_action" in menu|check|tools|launcher|docker|runtime|isaac|storage|workspace|devices|jtop|verify|build|start|web|all) ;;
+case "$task_action" in menu|check|status|tools|launcher|docker|runtime|isaac|storage|workspace|devices|jtop|verify|build|start|web|all) ;;
     *) fail "不明な action: $task_action"; exit 1 ;;
 esac
 
@@ -289,11 +290,12 @@ run_action() {
     local task_selected="$1" task_step
     local -a task_dev_command
     printf '\n--- %s ---\n' "$task_selected"
-    if ! $task_dry_run && [[ "$task_selected" != check && "$(id -u)" = 0 ]]; then
+    if ! $task_dry_run && [[ "$task_selected" != check && "$task_selected" != status && "$(id -u)" = 0 ]]; then
         fail 'setup.sh 全体を sudo で起動せず、通常ユーザーから実行してください'
         return 1
     fi
     case "$task_selected" in
+        status) run_command bash "${task_project_dir}/scripts/tools/setup-status.sh" --host "$task_host" ;;
         check)
             run_command bash "${task_project_dir}/scripts/setup/host.sh" --host "$task_host" --action check || return $?
             show_workspace
@@ -344,7 +346,7 @@ choose_action() {
     else
         task_choices+=$'\njtop\tホストの jtop を Docker と同じ固定版で準備'
     fi
-    task_choices+=$'\nlauncher\tatd コマンドをホームに登録\nquit\t終了'
+    task_choices+=$'\nlauncher\tatd コマンドをホームに登録\nstatus\tセットアップの進捗と次の作業を確認\nquit\t終了'
     if command -v fzf >/dev/null 2>&1; then
         task_choice="$(printf '%s\n' "$task_choices" | fzf --delimiter=$'\t' --with-nth=2 \
             --height=75% --border --prompt='ATD setup > ' --header="${task_host}: 実行する操作を選択")" || return 1

@@ -27,7 +27,9 @@ test('physical CH3 selection and active route may differ while the Pico switches
 });
 
 test('CDC1 can report routing even when output feedback and CH3 pulse are missing', () => {
-  const row = driveReadout({board:{...board, source:'cdc1', ch3_raw:172}, joy:null});
+  const row = driveReadout({board:{...board, source:'cdc1', ch3_raw:172, authority_channel:5}, joy:null});
+  assert.equal(row.authorityChannel, 5);
+  assert.equal(driveReadout({board:{...board, source:'cdc1', ch3_raw:172}}).ch3Raw, null);
   assert.equal(row.route, 'プロポ'); assert.equal(row.ch3Raw, 172); assert.equal(row.ch3Pulse, null);
   assert.equal(row.ch3, '未確認'); assert.equal(row.servo, null); assert.equal(row.esc, null);
   assert.equal(row.steering, null); assert.equal(row.throttle, null);

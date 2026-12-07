@@ -12,6 +12,7 @@ import tempfile
 import time
 
 from atd_processing.geometry import points, corridor, validate_raceline_limits
+from .connection import DEFAULT_CONNECTION, connection
 
 
 def identifier(value):
@@ -184,20 +185,14 @@ class Store:
 
     def connection(self):
         path = self.state_root / 'connection.json'
-        data_root = '/home/atd/workspaces/atd/data'
-        default = dict(host='', user='atd', port=22, bridge_port=8790,
-                       record_root=f'{data_root}/record/rosbags', map_root=f'{data_root}/results/maps')
-        return dict(default, **read_json(path)) if path.is_file() else default
+        return dict(DEFAULT_CONNECTION, **read_json(path)) if path.is_file() else DEFAULT_CONNECTION.copy()
 
     def save_connection(self, data):
         allowed = {'host', 'user', 'port', 'record_root', 'map_root', 'bridge_port'}
         if set(data) - allowed:
             raise ValueError('接続設定に未知の項目があります')
         value = dict(self.connection(), **data)
-        from .transfers import connection
         connection(value)
-        if type(value['bridge_port']) is not int or not 1024 <= value['bridge_port'] <= 65535:
-            raise ValueError('bridge port は1024〜65535で指定してください')
         with self.lock('connection'):
             atomic_json(self.state_root / 'connection.json', value)
         return value

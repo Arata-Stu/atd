@@ -85,7 +85,8 @@ export function PropoSettingsPanel({ notify, onDirty }: {
   const last = !telemetry && previous && now >= previous.receivedAt && now - previous.receivedAt < PREVIOUS_TELEMETRY_MS
     && (!bridgeId || bridgeId === previous.bridgeId) && (!boardId || boardId === previous.boardId) ? previous : undefined;
   const displayedTelemetry = telemetry ?? last?.telemetry;
-  const authority = displayedTelemetry ? displayedTelemetry.authority_channel ?? 3 : undefined;
+  const reportedChannel = displayedTelemetry?.authority_channel;
+  const authority = reportedChannel !== undefined && PROPO_CHANNELS.includes(reportedChannel) ? reportedChannel : undefined;
   const channels = authority === undefined ? savedChannels : PROPO_CHANNELS.filter(ch => ch !== authority);
   const issue = profile ? propoProfileIssue(profile, channels) : '';
   const applied = saved && matching && inputFresh && status?.input?.profile_valid === true

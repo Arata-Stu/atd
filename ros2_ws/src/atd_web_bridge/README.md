@@ -31,7 +31,7 @@ node は `/atd_web_bridge`、入口は `web_bridge`。CMake / ament_cmake_auto /
 | /atd/gazebo/pursuit_status | atd_interfaces/msg/ControlStatus | Gazebo 接続時の `control`。仮想車両の操舵を計算した画像時刻の後輪軸姿勢と先読み点を map 座標 [m] で返す。待機・失効・停止時は点を無効にする。 |
 | /atd/gazebo/vehicle_hold | std_msgs/msg/String (JSON) | 模擬車両が位置を保持しているか、車速 [m/s] とシミュレーション時刻を受け取る。Web での再開は、この車両から新しい停車確認を受信すると操作できる。 |
 | /control/speed_status | atd_interfaces/msg/SpeedControlStatus | `speed_control` に目標・推定速度、計算 CH2、プロポ手動 CH2、正規化された DualSense 入力、操作経路と直近 5 秒の履歴を返す |
-| /vehicle/auto_drive/status | std_msgs/msg/String (JSON) | 低速自動走行で、CH3・操作元、実際の送信指令と基板報告 PWM、速度、停止理由をライブ画面へ返す。速度の元時刻、USB 送信時刻、基板報告の受信時刻を保つ |
+| /vehicle/auto_drive/status | std_msgs/msg/String (JSON) | 低速自動走行で、操作権スイッチ・操作元、実際の送信指令と基板報告 PWM、速度、停止理由をライブ画面へ返す。速度の元時刻、USB 送信時刻、基板報告の受信時刻を保つ |
 | /localization/odometry | nav_msgs/msg/Odometry | poseとvelocity。速度はchild_frame_id |
 | /localization/pose | geometry_msgs/msg/PoseStamped | pose。上記と併用時は最後の受信を採用 |
 | /vehicle/velocity | geometry_msgs/msg/TwistStamped | velocity |
@@ -40,7 +40,7 @@ node は `/atd_web_bridge`、入口は `web_bridge`。CMake / ament_cmake_auto /
 | /joy/status | std_msgs/msg/String | YAMLの接続・設定・機器世代 |
 | /teleop/status | std_msgs/msg/String | YAMLの操作出力可否・設定モード・反映済み役割設定 |
 | /teleop/command | atd_interfaces/msg/DriveCommand | 元の Joy 時刻を持つ操舵・スロットルの観測値 |
-| /vehicle/joy_drive/status | atd_interfaces/msg/JoyDriveStatus | 手動走行 node が CDC0 で受信した CH3・操作経路・サーボ／ESC の PWM と Joy 運転状態 |
+| /vehicle/joy_drive/status | atd_interfaces/msg/JoyDriveStatus | 手動走行 node が CDC0 で受信した操作権スイッチの位置・操作経路・サーボ／ESC の PWM と Joy 運転状態 |
 | /vehicle/pico/status | std_msgs/msg/String | YAMLのUSB接続・受信状態・元の受信時刻を持つ基板telemetry |
 | /rc/status | std_msgs/msg/String | YAMLのプロポ役割・設定モード・反映済み設定・入力世代 |
 
@@ -52,7 +52,7 @@ Jetson の `/live/status` は、`jetson_overview` に Bluetooth コントロー�
 
 pose は x/y/z/yaw/frame/stamp/age_s/stale、velocity は linear_mps/angular_rps/linear/frame/stamp/age_s/stale。input は bridge接続と device_connected/ready を分離し、status/raw の世代不一致・古さを成功と扱わない。Joy ready は車両の安全・停止確認ではない。
 
-`GET /input/status` の `drive_monitor` は、割り当て後の DualSense 入力を `joy`、CH3・操作元・出力 PWM を `board` に返す。入力と基板の元時刻を個別に検査し、CDC0 の報告があるときはサーボと ESC のパルス幅を µs で返す。電源異常でパルス出力が無効のときは両方とも null。監視用の CDC1 だけでも、受信できた CH3 の S.BUS raw 値と Pico の操作経路を表示できる。CDC1 には出力パルス幅が含まれず、HOST を操作している機器も識別できない。
+`GET /input/status` の `drive_monitor` は、割り当て後の DualSense 入力を `joy`、操作権スイッチ・操作元・出力 PWM を `board` に返す。入力と基板の元時刻を個別に検査し、CDC0 の報告があるときはサーボと ESC のパルス幅を µs で返す。電源異常でパルス出力が無効のときは両方とも null。監視用の CDC1 だけでも、基板が報告した操作権チャンネルの S.BUS raw 値と Pico の操作経路を表示できる。CDC1 には出力パルス幅が含まれず、HOST を操作している機器も識別できない。
 
 プロポ用は `GET /propo/status`、`GET/PUT /propo/profile`、`POST /propo/reload`、`POST /propo/configure`。Notebook API は `/api` を付ける。`status` は `{board, input, ready, rc_valid, input_current, configuring, availability}` を返す。Notebook adapter が付ける最上位 `connected` は bridge への接続、`board.connected` は Pico の USB 接続、`board.streaming` は新鮮な telemetry の受信を表す。未受信は null のままとし、CH を 0 で埋めない。telemetry の元 `stamp` を保持し、receiver の `age_s` に bridge での経過時間を加算する。定期的な状態再配信だけで古い信号を新鮮に扱わず、Pico・役割 node の世代と serial が一致しない入力も利用可能とは表示しない。`rc_valid` は受信時点の RC 有効判定を telemetry の期限内だけ表示する観測値で、イベント出力時の厳密な鮮度判定は RC node が行う。
 
@@ -84,7 +84,7 @@ Joy profile は物理入力配置専用。新鮮な設定モード状態とprofi
 
 Teleop profile も、新鮮な teleop 設定モード状態、profile_path 一致、revision 一致を要求して atomic 保存する。保存したファイルと node の反映済み設定を比較して `applied` を返し、保存だけで反映済みとは表示しない。UI は設定開始（`enabled: true`）、保存、再読込、入力を離して操作出力再開（`enabled: false`）の順に行う。保存内容が node に反映されていない場合は再開を拒否する。再開時の入力解放判定は teleop node が行う。service の失敗や timeout 後は観測状態を失効させ、新しい状態を受け取ってから次の設定操作を受け付ける。操作出力の再開は車両の走行許可を意味しない。
 
-Propo profile は `recording`・`auxiliary_1`・`auxiliary_2` の役割を CH4〜CH16 または未割り当て（0）へ設定する。6chに限定せず、10chプロポにも同じprofile v1を使う。初期値は全て未割り当て、Pico の操舵 CH1・スロットル CH2・操作権切替 CH3 は変更しない。各役割の raw low/high 閾値・反転と共通 debounce を保存する。応答には `roles`・`channels`・`fixed_roles` を含め、UIはこの候補から設定する。PWM相当µsはUI内での監視用換算で、APIは元の全16ch rawを保持する。変更要求は teleop と同じく bridge の `instance_id` に結び付ける。設定開始、revision を付けた保存、再読込、イベント出力再開を別操作とし、`applied` は保存内容・反映済み設定・path と新鮮な RC node 状態を比較する。設定モード中の保存は Pico 未接続でも可能だが、再開には反映済み設定と同じ Pico の新鮮で正常な RC 入力が必要。再開時は RC node が入力を再検査し、スイッチの基準位置を取り直す。Pico の走行制御や firmware の CH 設定は変更しない。
+Propo profile は `recording`・`auxiliary_1`・`auxiliary_2` の役割を 操作権を除く CH3〜CH16 または未割り当て（0）へ設定する。6chに限定せず、10chプロポにも同じprofile v1を使う。初期値は全て未割り当て、Pico の操舵 CH1・スロットル CH2・操作権チャンネル（標準車両は CH5） は変更しない。各役割の raw low/high 閾値・反転と共通 debounce を保存する。応答には `roles`・`channels`・`fixed_roles` を含め、UIはこの候補から設定する。PWM相当µsはUI内での監視用換算で、APIは元の全16ch rawを保持する。変更要求は teleop と同じく bridge の `instance_id` に結び付ける。設定開始、revision を付けた保存、再読込、イベント出力再開を別操作とし、`applied` は保存内容・反映済み設定・path と新鮮な RC node 状態を比較する。設定モード中の保存は Pico 未接続でも可能だが、再開には反映済み設定と同じ Pico の新鮮で正常な RC 入力が必要。再開時は RC node が入力を再検査し、スイッチの基準位置を取り直す。Pico の走行制御や firmware の CH 設定は変更しない。
 
 消費する service は対象 node の `list_parameters` / `describe_parameters` / `get_parameters` / `set_parameters_atomically`（rcl_interfaces/srv）、および atd_joy / atd_teleop / atd_rc_input の configure（std_srvs/srv/SetBool）/reload_profile（std_srvs/srv/Trigger）。bridge 自身の提供ROS serviceは標準parameter serviceだけ。
 
@@ -104,7 +104,7 @@ Propo profile は `recording`・`auxiliary_1`・`auxiliary_2` の役割を CH4�
 | planning_topic | /planning/status | 前方軌道の入力 |
 | control_topic | /control/status | 操舵計算の監視入力 |
 | speed_control_topic | /control/speed_status | 速度・スロットル比較の監視入力 |
-| auto_drive_topic | /vehicle/auto_drive/status | CH3・操作元、送信指令・基板出力、停止理由の監視入力 |
+| auto_drive_topic | /vehicle/auto_drive/status | 操作権スイッチ・操作元、送信指令・基板出力、停止理由の監視入力 |
 | odometry_topic | /localization/odometry | Odometry入力 |
 | pose_topic | /localization/pose | PoseStamped入力 |
 | velocity_topic | /vehicle/velocity | TwistStamped入力 |

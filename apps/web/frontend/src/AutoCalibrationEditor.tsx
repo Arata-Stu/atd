@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { api } from './api';
 import { TableSelect, TablesNotice, useSpeedTables } from './SpeedComparison';
@@ -56,6 +56,12 @@ function PointRows({title, description, rows, labels, onChange, minRows, ranges,
 }
 
 export function AutoCalibrationEditor({measuredWheelbase}: {measuredWheelbase?: string}) {
+  const section = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (new URLSearchParams(window.location.hash.split('?')[1]).get('view') === 'auto-drive') {
+      section.current?.scrollIntoView({block: 'start'});
+    }
+  }, []);
   const [draft, setDraft] = useState(readDraft);
   const [yaml, setYaml] = useState(''), [error, setError] = useState(''), [busy, setBusy] = useState(false);
   const [radius, setRadius] = useState(''), [wheelbase, setWheelbase] = useState<string | null>(null);
@@ -105,7 +111,7 @@ export function AutoCalibrationEditor({measuredWheelbase}: {measuredWheelbase?: 
     catch { setError('コピーできませんでした。YAML のダウンロードを使ってください。'); }
   }
 
-  return <section className="content-card calibration-history auto-calibration-editor" aria-labelledby="auto-calibration-heading">
+  return <section ref={section} className="content-card calibration-history auto-calibration-editor" aria-labelledby="auto-calibration-heading">
     <div className="card-heading"><h3 id="auto-calibration-heading">自動走行の出力校正</h3></div>
     <form className="calibration-card-body" onSubmit={preview}>
       <p>同じ車両で測った入力と出力の対応から <code>auto_drive.yaml</code> を作成します。</p>

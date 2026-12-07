@@ -22,7 +22,7 @@ NS = 1_000_000_000
 MAX_WINDOW_S = 30
 TOPICS = {
     '/teleop/command': 'DualSense の操舵・スロットル',
-    '/vehicle/joy_drive/status': 'Pico CDC0 の CH3 選択・操作元・サーボ／ESC PWM',
+    '/vehicle/joy_drive/status': 'Pico CDC0 の操作権スイッチ・操作元・サーボ／ESC PWM',
     '/vehicle/pico/telemetry': 'Pico CDC1 のテレメトリ',
 }
 
@@ -243,7 +243,7 @@ def execute(store, task, payload):
                 db.execute('SELECT t,until_ns,accel_mps2 FROM imu LIMIT 0')
                 db.execute('SELECT t,until_ns,throttle_raw FROM propo LIMIT 0')
                 db.execute('SELECT t,until_ns,steering,throttle FROM joy LIMIT 0')
-                db.execute('SELECT t,until_ns,ch3,control_source,rx_mode_us,ch3_raw,servo_us,esc_us,source,pwm_enabled '
+                db.execute('SELECT t,until_ns,ch3,control_source,rx_mode_us,authority_channel,ch3_raw,servo_us,esc_us,source,pwm_enabled '
                            'FROM board LIMIT 0')
         except sqlite3.Error as error:
             raise ValueError('時系列の抽出形式を読み取れません。Notebook コンテナで '
@@ -288,7 +288,7 @@ def window(request: Request, bag: str, start_s: float = Query(ge=0, allow_inf_na
         stop = end + int(end == duration)
         db.row_factory = sqlite3.Row
         joy = _rows(db, 'joy', 'steering,throttle', start, stop)
-        board = _rows(db, 'board', 'ch3,control_source,rx_mode_us,ch3_raw,servo_us,esc_us,source,pwm_enabled',
+        board = _rows(db, 'board', 'ch3,control_source,rx_mode_us,authority_channel,ch3_raw,servo_us,esc_us,source,pwm_enabled',
                       start, stop)
         imu = _rows(db, 'imu', 'accel_mps2', start, stop)
         propo = _rows(db, 'propo', 'throttle_raw', start, stop)

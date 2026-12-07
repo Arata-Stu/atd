@@ -23,6 +23,25 @@ ROS、RealSense SDK / driver、ATD の共通依存、DDS 設定はコンテナ�
 イベントカメラ関連の依存は導入しない。
 Notebook と Jetson は driver / BSP と CLI の apt suite が異なるため、それぞれの手順を使う。`aarch64` の一般 PC を Jetson として扱わない。
 
+## 進捗と次の作業
+
+Notebook・Jetson のホストまたは Docker 内で `atd setup-status` を実行する。登録前は checkout 直下の `./scripts/atd setup-status` を使う。ホストでは Docker の診断を行い、開発コンテナが稼働中ならその中の設定・成果物も調べる。Docker 内ではそのホストの進捗を確認できる。
+
+両機を一緒に見るには、Notebook の ATD Studio で「セットアップ」を開く。**完了**は該当する設定・データを確認できた項目、**要対応**は不足や内容の不整合が見つかった項目、**未確認**は接続や読取りができず状態を判定できない項目を表す。各欄の「次の作業」から設定先へ進み、保存後に「再確認」を押す。[セットアップ画面](http://127.0.0.1:8766/#setup)
+
+| 対象 | 確認するもの | 次に作業する場所 |
+| --- | --- | --- |
+| Jetson・車両 TF | `layout.yaml` の実測ホイールベース、カメラの取付位置と姿勢の6値、取付 TF の有効化 | 「車両設定」で保存し、bringup の再起動後に適用状態を確認する。[車両配置と TF](../vehicle_layout.md) |
+| Jetson・前進速度 | `throttle_feedforward.json` の校正表に、実車の速度上限 1.5 m/s 以下で使える範囲があるか | 「車両校正」で採用した表を「ライブ」で Jetson に適用する。[速度フィードフォワード表](../vehicle_calibration.md#6-別の走行で確かめる) |
+| Jetson・出力校正 | `auto_drive.yaml` の操舵・前進スロットル・制動の実測値、FF 表と一致する CH2 の方向、両方に共通する入力範囲 | 「車両校正」で YAML を作成し、Jetson に配置する。既定の3ファイルは `/data/results/runs/vehicle/` にある。[出力校正の手順](../vehicle_calibration.md#7-低速自動走行用の出力を校正する) |
+| Notebook・地図準備 | Jetson の接続先、元 bag、cuVSLAM 地図、VGL 地図、取得した点群、速度付きライン | 「データ転送」で bag を受信し、「地図とライン」で同じ地図の準備を進める。複数あるときは準備が最も進んだ NVIDIA 保存地図の ID が表示される。 |
+
+Jetson の欄を UI で読むには、Jetson で `atd build --packages-up-to atd_bringup` を実行し、更新した観測 bridge を起動する。`manual` などで使用中の場合は停車後にその bringup を再起動する。bridge だけを起動するには `atd bringup bridge` を使う。Notebook の画面は Docker 内で `atd-web prepare` 後に `atd-web` で開く。Jetson へ接続できないときも Notebook の進捗は確認できる。
+
+Jetson の保存先を変更している場合、UI は起動中の bridge に渡したパスを確認する。CLI は既定の保存先を使うため、変更した項目は `atd setup-status --vehicle-profile /path/to/layout.yaml --feedforward-path /path/to/ff.json --auto-calibration-path /path/to/auto_drive.yaml` のようにコンテナ内の絶対パスを指定する。
+
+地図を車載機で使う段階では、対象の地図を Jetson へ転送し、実車で TF の適用・自己位置の追跡・制動を確認する。[低速前進の自動走行](../bringup.md#低速前進の自動走行)
+
 ## 初回の進め方
 
 1. メニューで現状を診断し、不足するホスト準備を順に実行する。
@@ -60,6 +79,7 @@ Notebook・Jetson の開発コンテナでは `atd-shell` への再入室後か�
 
 | action | 用途 |
 | --- | --- |
+| `status` | ホスト・稼働中の Docker のセットアップ進捗と次の作業を表示（`atd setup-status` と共通） |
 | `check` | OS、機種、GPU、Docker、CLI 等の現状確認 |
 | `tools` | ホスト用の基本ツール・fzf、Jetson ホスト用の uv、`atd` コマンドの登録 |
 | `launcher` | この checkout の `atd` コマンドをホストの通常ユーザーに登録 |

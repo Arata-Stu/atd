@@ -13,7 +13,7 @@
 | GPIO対応 | UV_GOOD物理12番＝GP9。IMU/RPM端子電圧を確認 | 未実施 |
 | 起動・RESET・BOOTSEL | サーボ／ESC端子の起動異常パルスなし。パルス停止と中立を区別 | 未実施 |
 | PWM | 端子側の周期10 ms、High幅1000/1500/2000 µs、両chの極性 | 未測定 |
-| プロポ校正 | CH1/2方向、CH3の2位置と割当、SBUS端点を記録 | 未実施 |
+| プロポ校正 | CH1/2方向、操作権スイッチ（標準 CH5）の2位置と割当、SBUS端点を記録 | 未実施 |
 | 受信機喪失 | 手動／HOSTそれぞれで送信機OFF、受信機線断、failsafe flag、50 ms timeout | 未実施 |
 | USB異常 | unplug、bus reset、suspend/resume後に旧走行が再開せず、中立再armが必要 | 未実施 |
 | HOST timeout | 非中立指令後に送信停止。中立へ移行し、新しい非中立だけで再開しない | 未実施 |

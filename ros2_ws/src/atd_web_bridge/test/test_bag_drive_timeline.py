@@ -7,7 +7,7 @@ from types import SimpleNamespace as N
 import pytest
 import yaml
 
-from atd_web_bridge.bag_drive_timeline import CDC0, CDC1, JOY, NANO, ROS_TYPES, build_index, extract, inspect
+from atd_web_bridge.bag_drive_timeline import CDC0, CDC1, JOY, NANO, PICO_STATUS, ROS_TYPES, build_index, extract, inspect
 from atd_web_bridge.bag_motion import ACCEL, IMU, TF, LOCALIZATION, STEREO_TYPES
 
 
@@ -36,6 +36,10 @@ def telemetry(ms, serial='pico', path=2, valid=True):
     return N(header=header(ms, 'pico'), serial=serial, instance_id='usb', sequence_number=ms,
              active_path=path, fault_bits=0, sbus_fresh=valid, sbus_flags=0, rc_valid=valid,
              channels=[992, 992, 1800] + [0]*13)
+
+
+def pico_settings(channel, serial='pico', session='usb'):
+    return N(data=yaml.safe_dump(dict(serial=serial, instance_id=session, streaming=True, authority_channel=channel)))
 
 
 def rows(messages, table, fields, duration=1000):
@@ -78,12 +82,33 @@ def test_prebag_input_and_last_instant():
 def test_fallback_uses_matching_serial_and_reports_raw_only():
     readings = [(CDC1, telemetry(0, path=1), 1), (CDC0, board(10, 2000, 2), 11),
                 (CDC1, telemetry(130), 131), (CDC1, telemetry(210, 'another'), 211),
-                (CDC1, telemetry(450, valid=False), 451)]
+                (CDC1, telemetry(450, valid=False), 451), (PICO_STATUS, pico_settings(3), 470)]
     assert rows(readings, 'board', 't,until_ns,source,control_source,ch3,ch3_raw,esc_us') == [
         (0, 10*MS, 'cdc1', 'propo', 'unknown', 1800, None),
         (10*MS, 160*MS, 'cdc0', 'host', 'jetson', None, 1500),
         (160*MS, 210*MS, 'cdc1', 'host', 'unknown', 1800, None),
         (450*MS, 750*MS, 'cdc1', 'host', 'unknown', None, None)]
+
+
+def test_authority_raw_requires_an_unambiguous_setting_for_the_same_board_and_session():
+    msg = telemetry(0)
+    msg.channels[2], msg.channels[4], msg.channels[15] = 172, 1811, 0
+    fields = 'authority_channel,ch3_raw,control_source'
+    for channel in (3, 5, 16):
+        assert rows([(CDC1, msg, 1), (PICO_STATUS, pico_settings(channel, 'PICO'), 80)],
+                    'board', fields) == [(channel, msg.channels[channel - 1], 'host')]
+    statuses = [pico_settings(5, 'different'), pico_settings(5, session='previous'),
+                pico_settings(2), pico_settings(True), N(data='broken: [')]
+    assert rows([(CDC1, msg, 1)] + [(PICO_STATUS, s, 10 + i) for i, s in enumerate(statuses)],
+                'board', fields) == [(None, None, 'host')]
+    assert rows([(PICO_STATUS, pico_settings(5), 0), (CDC1, msg, 1), (PICO_STATUS, pico_settings(3), 40)],
+                'board', fields) == [(None, None, 'host')]
+    status = yaml.safe_load(pico_settings(5).data)
+    status['telemetry'] = dict(instance_id='usb', serial='pico', authority_channel=3)
+    assert rows([(CDC1, msg, 1), (PICO_STATUS, N(data=yaml.safe_dump(status)), 40)],
+                'board', fields) == [(None, None, 'host')]
+    msg.rc_valid = False
+    assert rows([(CDC1, msg, 1), (PICO_STATUS, pico_settings(5), 80)], 'board', fields) == [(5, None, 'host')]
 
 
 def test_old_cdc1_does_not_reappear_after_newer_cdc0_or_gate_revocation():
@@ -249,16 +274,17 @@ def test_gpu_option_requires_both_recorded_optical_mounts_even_when_metadata_is_
 
 def test_ros_mcap_roundtrip(tmp_path):
     rosbag = pytest.importorskip('rosbag2_py')
-    from atd_interfaces.msg import DriveCommand, JoyDriveStatus, LocalizationStatus
+    from atd_interfaces.msg import DriveCommand, JoyDriveStatus, LocalizationStatus, PicoTelemetry
     from geometry_msgs.msg import TransformStamped
     from rclpy.serialization import serialize_message
     from sensor_msgs.msg import Imu
+    from std_msgs.msg import String
     from tf2_msgs.msg import TFMessage
 
     bag, output = tmp_path/'bag', tmp_path/'index.sqlite'
     writer = rosbag.SequentialWriter()
     writer.open(rosbag.StorageOptions(uri=str(bag), storage_id='mcap'), rosbag.ConverterOptions('', ''))
-    for i, topic in enumerate((JOY, CDC0, TF, ACCEL, LOCALIZATION)):
+    for i, topic in enumerate((JOY, CDC0, TF, ACCEL, LOCALIZATION, CDC1, PICO_STATUS)):
         writer.create_topic(rosbag.TopicMetadata(id=i, name=topic, type=ROS_TYPES[topic], serialization_format='cdr'))
     j = DriveCommand(source='joy', valid=True, steering=-.5, throttle=.25)
     s = JoyDriveStatus(has_report=True, serial='pico', session_id='session', sequence_number=0,
@@ -268,6 +294,8 @@ def test_ros_mcap_roundtrip(tmp_path):
     v.pose.orientation.w = 1.
     a = Imu()
     a.linear_acceleration.x = -1.25
+    pico = PicoTelemetry(serial='pico', instance_id='new-usb', sequence_number=1, active_path=2, rc_valid=True,
+                         sbus_fresh=True, channels=[992, 992, 172, 992, 1811] + [992] * 11)
     for msg, topic, frame, offset in [(j, JOY, 'atd_gamepad', 0), (s, CDC0, 'pico', 10),
                                        (a, ACCEL, 'camera_accel', 15), (v, LOCALIZATION, 'map', 17)]:
         msg.header.frame_id = frame
@@ -277,10 +305,15 @@ def test_ros_mcap_roundtrip(tmp_path):
     mount.header.frame_id = 'base_link'
     mount.transform.rotation.w = 1.
     writer.write(TF, serialize_message(TFMessage(transforms=[mount])), START + 20*MS)
+    pico.header.frame_id = 'pico'
+    pico.header.stamp.sec, pico.header.stamp.nanosec = divmod(START + 200 * MS, NANO)
+    writer.write(CDC1, serialize_message(pico), START + 200 * MS)
+    writer.write(PICO_STATUS, serialize_message(String(data=pico_settings(5, session='new-usb').data)), START + 205 * MS)
     del writer
     extract(bag, output)
     with closing(sqlite3.connect(output)) as db:
         assert db.execute('SELECT t,steering,throttle FROM joy').fetchall() == [(0, -.5, .25)]
-        assert db.execute('SELECT t,control_source,servo_us,esc_us FROM board').fetchall() == [(10*MS, 'propo', 1400, 1500)]
+        assert db.execute('SELECT t,control_source,servo_us,esc_us,authority_channel,ch3_raw FROM board ORDER BY t').fetchall() == [
+            (10*MS, 'propo', 1400, 1500, None, None), (200*MS, 'host', None, None, 5, 1811)]
         assert db.execute('SELECT t,accel_mps2 FROM imu').fetchall() == [(15*MS, -1.25)]
         assert db.execute('SELECT t,speed_mps FROM speed').fetchall() == [(17*MS, -.5)]

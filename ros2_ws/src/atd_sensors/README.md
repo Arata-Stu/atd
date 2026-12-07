@@ -91,6 +91,36 @@ Jetson の `atd dev` は新規起動・ビルド時に `zero-copy`、`cuda`、`o
 
 CUDA 処理区間の転送削減を測る場合は、別の試験で両構成とも同じ RGB／Depth プロファイルと `align_depth.enable` を使い、対応する出力を購読した状態で CUDA メモリ転送をプロファイルする。SDK 入口の診断値からは、アライメント内部の転送量、USB 取得から SDK 入口までのコピー、ROS メッセージ生成や rosbag 保存でのコピーは測れない。
 
+### 左右 IR の SDK → CUDA を単独で計測する
+
+停車したまま D455 と Jetson Orin を使う。RealSense の bringup を終了し、`zero-copy` モードの ATD コンテナのシェルで実行する。付属の CUDA Toolkit で計測用バイナリを一時ディレクトリにコンパイルするため、自作 ROS package の再ビルドや車両ノードの起動は不要。
+
+```bash
+cd /workspaces/atd
+python3 scripts/tools/d455_cuda_benchmark.py run --serial SERIAL
+```
+
+左右 IR 640×480 Y8 @90 Hz の同じフレーム対を使い、明示コピー後に CUDA で1回読み取る経路と、SDK の GPU ポインタを直接 CUDA で1回読み取る経路を比較する。カーネルは同じ画素反転で、実行順はフレーム対ごとに交互に入れ替える。ウォームアップ450組と計測2700組が既定。各経路の初回出力を元画像と照合する。CUDA の出力は計測終了点で GPU メモリ上にあり、出力検証用の読み戻しは計測区間の外で行う。
+
+- `complete_ms` は SDK フレームを保持した状態から、明示アップロードまたは GPU ポインタ取得を行い、ホスト側で CUDA 完了を確認するまでの実時間。CUDA イベント間の `kernel_ms` とあわせて p50／p95／p99 を見る。`paired.copy_minus_mapped_complete_ms` が正なら直参照の方が短い。実行順別の差が大きい場合は両方の分布を確認する。
+- 明示アップロードの入力は1組614,400 B、90組/sなら約55.3 MB/s。直参照では、このベンチの明示アップロードが0 B。Jetson の DRAM アクセス量と、USB から SDK のフレーム対受け取りまでの経過時間は別の指標。
+- 左右のどちらかで GPU ポインタを取得できない組には、直参照の時間を付けない。出力の `mapped_frames` と `paired_samples` で比較範囲を確認する。計測中に SDK が返した片眼のみのフレームセット数、左右のフレーム番号の飛び、計測ループが消費した組数/s も保存する。マッピングが一部または全部で使えない場合も結果を保存し、終了コード2を返す。
+- `--path copy` は明示コピーのみ。CUDA モードでも実行できるので、SDK ビルドを変えた明示コピー同士を比べる際に使う。直参照そのものの効果はまず同一ビルド・同一フレーム対の計測を見る。複数回実行する場合は電力モード、温度、別プロセスの GPU 負荷を揃える。CUDA の実転送を追う場合はプロファイラで別試行として計測する。
+
+この計測は、SDK フレームを直接消費する GPU 処理に適用可能な効果を調べる。ATD の ROS Image → cuVSLAM、Depth のアライメント、記録中の遅延は、それぞれ実際に使う経路で別途測る。以前の停車記録で3モードとも約89.87組/sだった結果は、記録スループットの比較に使える。
+
+`/data/results/runs/d455_cuda_benchmark/<run>/` に `samples.json`、`summary.json`、`run.log` を保存する。計測済みのサンプルは Jetson の電源を切った後も Notebook や Mac で再集計できる。
+
+```bash
+python3 scripts/tools/d455_cuda_benchmark.py summarize /path/to/samples.json
+```
+
+### Jetson の電源を切った状態で検証する
+
+- Mac／Notebook では D455 の保存設定、TUI、launch 構造、Docker モード選択、計測結果の集計を自動テストできる。C++ の要求解析も、SDK や USB を使わずに確認できる。
+- Linux Notebook の既存環境では [Gazebo のステレオ配信ベンチマーク](../../../docs/gazebo_monza.md#撮影レートと容量の読み方) で ROS 側の配信・ペアリングを、[保存済み bag の replay](../atd_localization/README.md#notebook-で別の走行-bag-を検証する) で自己位置推定を検証できる。bag に診断と recorder の受信トレースがあれば、`scripts/tools/compare_stereo_recording.py` で SDK 入口、ROS publish、recorder 受信、MCAP 保存も再比較できる。
+- Jetson Orin 上での GPU マッピング率と SDK → CUDA の効果量には、実機と D455 での測定が必要。
+
 ## 実装と検証範囲
 
 Docker が固定する SDK `v2.59.2` と、公式 driver `4.59.2` をベースとする ATD 向け fork を使う。[SDK config API](https://github.com/realsenseai/librealsense/blob/v2.59.2/include/librealsense2/hpp/rs_pipeline.hpp)・[上流の driver launch](https://github.com/realsenseai/realsense-ros/blob/4.59.2/realsense2_camera/launch/rs_launch.py)・[driver fork](https://github.com/carbuncle01/realsense-ros)

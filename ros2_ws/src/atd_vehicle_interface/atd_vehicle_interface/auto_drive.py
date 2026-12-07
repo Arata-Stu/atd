@@ -1,4 +1,4 @@
-"""同じ車体観測から得た低速前進指令を、Pico の CH3 が許可した間だけ送る。"""
+"""同じ車体観測から得た低速前進指令を、Pico の操作権スイッチが HOST を許可した間だけ送る。"""
 from dataclasses import dataclass
 import math
 import re
@@ -139,7 +139,7 @@ class AutoDriveGate:
         self.requested = self.active = self.rc_seen = False
         self.switching = False
         self.fault = reason
-        return reason + '。停止を要求しました。CH3 をプロポ側へ戻してください'
+        return reason + '。停止を要求しました。操作権スイッチをプロポ側へ戻してください'
 
     def step(self, board, status, wall, steady):
         if not status or not status['host_selected']:
@@ -153,7 +153,7 @@ class AutoDriveGate:
                     and status['fault_bits'] == 0 and 1000 <= status['rx_mode_us'] <= 1300):
                 self.fault = ''
                 self.rc_seen = True
-                return 'プロポ手動・CH3 の HOST 選択を待機中'
+                return 'プロポ手動・操作権スイッチの HOST 選択を待機中'
             if relinquished_host or not status or status['fault_bits'] not in (0, 8):
                 self.rc_seen = False
             return 'Pico の操作経路を確認中'
@@ -161,7 +161,7 @@ class AutoDriveGate:
         if self.fault:
             return self.trip(board, self.fault, wall, steady)
         if not self.rc_seen:
-            return 'CH3 を一度プロポ側にしてから HOST に切り替えてください'
+            return '操作権スイッチを一度プロポ側にしてから HOST に切り替えてください'
         if self.host_since is None:
             self.host_since = (wall, steady)
         common = set(self.samples['localization']).intersection(self.samples['steering'], self.samples['speed'])
@@ -171,7 +171,7 @@ class AutoDriveGate:
                 return self.trip(board, '設定変更後の新しい制御指令が期限内にそろいません', wall, steady)
             if not stamp:
                 if status['active_path'] != 2 or not board.drive(0., 0.):
-                    return self.trip(board, '設定切替中に CH3 の HOST 許可が解除されました', wall, steady)
+                    return self.trip(board, '設定切替中に 操作権スイッチの HOST 許可が解除されました', wall, steady)
                 return '中立出力・新しい走行設定での操舵とスロットルを待機中'
         if stamp <= self.host_since[0]:
             if steady - self.host_since[1] < MAX_AGE_NS:
@@ -206,7 +206,7 @@ class AutoDriveGate:
         if status['active_path'] != 2 or not board.drive(steering, throttle):
             board.disarm()
             self.requested = self.active = False
-            return self.trip(board, 'CH3 の HOST 許可が解除されました', wall, steady)
+            return self.trip(board, '操作権スイッチの HOST 許可が解除されました', wall, steady)
         self.last_drive_expires = min(loc.expires, lateral.expires, speed.expires)
         self.switching = False
         return '低速前進の自動走行中'

@@ -10,7 +10,7 @@ usage() {
   input      Jetson の Joy・Pico入力、jtop、入力記録待機、観測・設定bridge
   bridge     観測・設定bridgeのみ。入力・役割 node は別途起動する
   d455       D455・車両TF（bridgeなし）
-  joy-drive  DualSense で手動走行（CH3 切替、カメラなし）・入力記録待機
+  joy-drive  DualSense で手動走行（操作権スイッチで切替、カメラなし）・入力記録待機
   manual     D455・車両TF・DualSense 手動走行・地図用記録待機
   localization  地図と参照ラインを選び、手動走行中の自己位置・前方軌道・操舵計算・速度 FF＋PID を監視
   autonomous    対話メニューで地図走行／FTG評価を選択。地図走行ではプロポ／DualSenseと走行ラインを選択
@@ -46,10 +46,11 @@ launch引数あり・非TTYでは保存設定/指定値で直接起動し、--co
 保存先: /data/results/runs/bringup/d455.yaml（camera_config:=絶対パスで変更）
 既定要求: Infra左右640x480@90、RGB640x480@30、accel200Hz/gyro400Hz ON、Depth OFF。
 対応可否はJetson上の実機SDK照会で検査し、未対応時に自動変更しません。
-joy-drive/manual は Jetson の USB 制御ポートで CH3 が HOST の時に DualSense の操作を Pico に送ります。
+標準車両の操作権スイッチは CH5 です。使用中のチャンネルは「コントローラ → プロポ」で確認できます。
+joy-drive/manual はスイッチが HOST の時に Jetson の USB 制御ポートから DualSense の操作を Pico に送ります。
 プロポ側では Pico が CH1/CH2 で運転します。manual を監視専用にするには joy_drive:=false を指定します。
 localization は既定で監視専用です。DualSense 走行を併用するには joy_drive:=true を指定します。
-autonomous の目標速度上限は max_speed_mps:=1.5（最大 1.5 m/s）。CH3 をプロポ側に戻すと Pico が手動操作を引き継ぎます。
+autonomous の目標速度上限は max_speed_mps:=1.5（最大 1.5 m/s）。操作権スイッチをプロポ側に戻すと Pico が手動操作を引き継ぎます。
 対話端末では切替操作をプロポ／DualSenseから選びます。joy_modes:=false|true の明示指定で選択を省略できます。非対話の既定はプロポです。
 自動走行用の実測校正は auto_calibration_path:=/data/results/runs/vehicle/auto_drive.yaml、速度 FF 表は feedforward_path で指定します。
 Rev6 が 1 台であればポートは自動選択します。複数台の場合は pico_serial:= で対象を指定します。

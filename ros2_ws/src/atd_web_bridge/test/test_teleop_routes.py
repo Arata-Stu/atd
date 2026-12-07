@@ -325,8 +325,21 @@ class ManualMonitorTests(unittest.TestCase):
             self.node.pico_status(types.SimpleNamespace(data=json.dumps(status)), self.info)
         send()
         board = self.query()['board']
-        self.assertEqual((board['source'], board['ch3_raw'], board['control_source']), ('cdc1', 992, 'propo'))
+        self.assertEqual((board['source'], board['authority_channel'], board['ch3_raw'], board['control_source']),
+                         ('cdc1', None, None, 'propo'))
         self.assertEqual((board['ch3'], board['rx_mode_us'], board['servo_us'], board['esc_us']), ('unknown', None, None, None))
+        telemetry['channels'][2], telemetry['channels'][4] = 172, 1811
+        status['authority_channel'] = 5
+        send()
+        self.assertEqual((self.query()['board']['authority_channel'], self.query()['board']['ch3_raw']), (5, 1811))
+        telemetry['instance_id'] = 'old-connection'
+        send()
+        self.assertIsNone(self.query()['board'])
+        telemetry['instance_id'] = 'usb'
+        telemetry['authority_channel'] = 3
+        send()
+        self.assertIsNone(self.query()['board']['ch3_raw'])
+        telemetry['authority_channel'] = 5
         telemetry['active_path'] = 2
         send()
         self.assertEqual(self.query()['board']['control_source'], 'host')

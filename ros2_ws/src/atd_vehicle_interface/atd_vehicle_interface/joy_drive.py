@@ -16,7 +16,7 @@ def drive_feedback(board, gate, session_id, reason):
         return fields
     stamp_ns, sample = report
     if not 0 <= sample['rx_mode_us'] <= 65535:
-        fields['reason'] = 'Pico が報告した CH3 値が範囲外です'
+        fields['reason'] = 'Pico が報告した 操作権スイッチの値が範囲外です'
         return fields
     fields.update(stamp_ns=stamp_ns, has_report=True, sequence_number=sample['sequence'],
                   joy_active=(gate.active and not gate.interrupted and sample['host_selected']
@@ -73,7 +73,7 @@ class DriveGate:
             self.interrupted = False
         if not status or not status['host_selected']:
             self.stop(board)
-            return 'プロポ CH3 の HOST 選択を待機中'
+            return '操作権スイッチの HOST 選択を待機中'
         if self.host_since is None:
             self.host_since = wall_ns
         if (self.axes is None or self.stamp <= self.host_since
@@ -89,7 +89,7 @@ class DriveGate:
                 return 'Pico の HOST 待機状態を確認中'
             if not board.arm():
                 self.stop(board)
-                return 'プロポ CH3 の HOST 選択を待機中'
+                return '操作権スイッチの HOST 選択を待機中'
             self.requested = True
             return 'Pico の HOST・中立出力を確認中'
         if not self.active:
@@ -104,5 +104,5 @@ class DriveGate:
             return 'Pico の HOST 経路が解除されました'
         if not board.drive(*self.axes):
             self.stop(board)
-            return 'プロポ CH3 の HOST 選択を待機中'
-        return 'DualSense 手動運転中（CH3 HOST）'
+            return '操作権スイッチの HOST 選択を待機中'
+        return 'DualSense 手動運転中（操作権スイッチは HOST）'

@@ -56,8 +56,9 @@ class AtdMenuTests(unittest.TestCase):
                           'exit "${MENU_TEST_REMOTE_RC:-0}"\n')
         remote.chmod(0o755)
         for filename in ('build', 'dev', 'setup', 'webui', 'gazebo', 'replay', 'bluetooth', 'hotspot',
-                         'bringup', 'vgl', 'jetson_display_mode', 'jetson_max_performance'):
+                         'bringup', 'vgl', 'jetson_display_mode', 'jetson_max_performance', 'tools/setup-status'):
             wrapper = self.scripts / (filename + '.sh')
+            wrapper.parent.mkdir(exist_ok=True)
             list_stub = 'if [[ "$1" = list ]]; then printf "odaiba\\n"; exit; fi\n' if filename == 'gazebo' else ''
             wrapper.write_text('#!/bin/bash\n' + list_stub +
                                'printf "%s\\0" "${0##*/}" "$@" >> "$MENU_TEST_CALLS"\n'
@@ -128,6 +129,15 @@ exit 130
         for args in ((), ('not-a-command',), ('../scripts/build.sh',)):
             self.assertNotEqual(self.invoke(*args).returncode, 0)
         self.assertFalse(self.calls.exists())
+
+    def test_setup_status_is_available_in_both_hosts_and_containers(self):
+        for host in ('pc', 'jetson'):
+            for container in (False, True):
+                with self.subTest(host=host, container=container):
+                    self.assertIn('setup-status', self.listed(host, container))
+                    result = self.invoke('setup-status', MENU_TEST_HOST=host, MENU_TEST_CONTAINER=str(int(container)))
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assert_call('setup-status.sh')
 
     def listed(self, host, container=False):
         result = self.invoke('--list', MENU_TEST_HOST=host, MENU_TEST_CONTAINER=str(int(container)))

@@ -50,6 +50,21 @@ class VehicleRoutesTests(unittest.TestCase):
         value = self.dispatch('/vehicle/profile')
         return self.dispatch('/vehicle/profile', 'PUT', {'profile': self.profile, 'revision': value['revision']})
 
+    def test_setup_progress_reads_only_configured_files_on_jetson(self):
+        root = self.node.vehicle_profiles.path.parent
+        self.node.identity['environment'] = 'jetson'
+        self.node.settings = dict(vehicle_profile_path=str(root / 'my-layout.yaml'),
+                                  auto_calibration_path=str(root / 'my-auto.yaml'), feedforward_path=str(root / 'my-ff.json'))
+        result = self.dispatch('/setup/progress')
+        self.assertTrue(all(step['state'] == 'pending' for step in result['steps']))
+        self.assertCountEqual([p.name for p in root.iterdir()], [])
+        self.assertTrue(all(any(path in step['detail'] for step in result['steps']) for path in self.node.settings.values()))
+        with self.assertRaises(ValueError):
+            self.dispatch('/setup/progress', 'POST')
+        self.node.identity['environment'] = 'gazebo'
+        with self.assertRaisesRegex(ValueError, 'Gazebo'):
+            self.dispatch('/setup/progress')
+
     def test_capture_rpm_rejects_stale_or_reconnected_pico_and_saves_measurement(self):
         path = self.node.vehicle_profiles.path.with_name('rpm.json')
         self.node.rpm_calibration = RpmCalibration(path)

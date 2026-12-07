@@ -45,6 +45,36 @@ def identity(pid):
             return None
 
 
+def _needs_reconciliation(state):
+    return state['status'] == 'orphaned' or (
+        state['status'] in ACTIVE and time.time() - state['started'] > 8)
+
+
+def _process_group_finished(state):
+    pid = state.get('process_pid')
+    if pid is None:
+        # コマンド間で失われた worker には子がいない。PID がない旧 orphaned の状態は判定できない。
+        return state['status'] in ACTIVE and not state.get('process_identity')
+    if type(pid) is not int or pid <= 0:
+        return False
+    saved = state.get('process_identity')
+    current = identity(pid)
+    if current and isinstance(saved, str) and saved:
+        if current == saved:
+            return False
+        # Linux の /proc の tick 数と代替の ps の日時は、異なる形式のまま比較できない。
+        if current.isdecimal() == saved.isdecimal():
+            return True  # 元のプロセスグループが消滅し、PID が再利用された。
+    # Task.run は新しいセッションを作る。リーダー終了後も子孫が同じ PGID に残り得る。
+    try:
+        os.killpg(pid, 0)
+    except ProcessLookupError:
+        return True
+    except (OSError, OverflowError):
+        pass  # グループの消滅を確認できない。
+    return False
+
+
 def leased(path):
     with path.open('a') as stream:
         try:
@@ -73,7 +103,7 @@ class Jobs:
         if not path.is_file():
             raise ValueError('ジョブが見つかりません')
         state = read_json(path)
-        if state['status'] in ACTIVE and time.time() - state['started'] > 8:
+        if _needs_reconciliation(state):
             # 完了を書いて lease を解放した worker の final state を古い読取値で上書きしない。
             # worker と同じ lease を保持して再読込・reconcile を行う。
             with (self.root / (key + '.lease')).open('a') as stream:
@@ -83,13 +113,13 @@ class Jobs:
                     pass
                 else:
                     state = read_json(path)
-                    if state['status'] in ACTIVE and time.time() - state['started'] > 8:
-                        pid, mark = state.get('process_pid'), state.get('process_identity')
-                        if pid and identity(pid) == mark and mark:
-                            state.update(status='orphaned', message='worker 喪失。実行プロセスが残っています。結果は未確認です')
-                        else:
+                    if _needs_reconciliation(state):
+                        if _process_group_finished(state):
                             state.update(status='interrupted', message='実行プロセスがありません。自動再実行は行いません', finished=time.time())
-                        atomic_json(path, state)
+                            atomic_json(path, state)
+                        elif state['status'] != 'orphaned':
+                            state.update(status='orphaned', message='worker 喪失。実行プロセスの終了を確認できません')
+                            atomic_json(path, state)
         state['cancel_requested'] = (self.root / (key + '.cancel')).exists()
         return state
 

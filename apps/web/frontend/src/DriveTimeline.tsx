@@ -63,7 +63,7 @@ export function DriveTimeline({data, cursor, seek}: {data: DriveWindow; cursor: 
   const ch3 = b ? ch3Labels[ch3State(b)] : '欠測';
   let ch3Value = '';
   if (b?.rx_mode_us != null) ch3Value = b.rx_mode_us + ' µs';
-  else if (b?.ch3_raw != null) ch3Value = b.ch3_raw + ' S.BUS CH3 raw';
+  else if (b?.authority_channel != null && b.ch3_raw != null) ch3Value = `CH${b.authority_channel} · ${b.ch3_raw} S.BUS raw`;
   const source = b ? sourceLabels[b.control_source] : '欠測';
   const servo = b ? servoPwm(b) : null, esc = b ? escPwm(b) : null;
   const right = end_s - start_s;

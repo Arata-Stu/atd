@@ -68,8 +68,8 @@ atd_bringup_choose_autonomous() {
 }
 
 atd_bringup_choose_joy_modes() {
-    local task_choices=$'false\tプロポ（CH3 で手動／自動を切替）\ntrue\tDualSense（CH3 で Jetson を許可、□で自動・△保持で手動）'
-    atd_bringup_pick "$task_choices" '自動走行の開始・手動介入に使う操作を選択'
+    local task_choices=$'false\tプロポ（操作権スイッチで手動／自動を切替）\ntrue\tDualSense（操作権スイッチで Jetson を許可、□で自動・△保持で手動）'
+    atd_bringup_pick "$task_choices" '自動走行の開始・手動介入に使う操作を選択（標準車両の操作権は CH5）'
 }
 
 atd_bringup_pick() {

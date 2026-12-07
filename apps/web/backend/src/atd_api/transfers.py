@@ -14,43 +14,12 @@ import time
 import subprocess
 import tempfile
 import uuid
-import unicodedata
 
+from .connection import connection, data_path
 from .store import confined, identifier
 
 OPTIONS = ['-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes', '-o', 'ConnectTimeout=8',
            '-o', 'ServerAliveInterval=10', '-o', 'ServerAliveCountMax=3']
-
-
-def connection(raw):
-    p = dict(raw)
-    if not re.fullmatch(r'[A-Za-z_][A-Za-z0-9_-]{0,63}', str(p.get('user', ''))):
-        raise ValueError('SSH ユーザー名を設定してください')
-    if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9.-]{0,252}', str(p.get('host', ''))):
-        raise ValueError('SSH ホスト名または IPv4 を設定してください')
-    if type(p.get('port')) is not int or not 1 <= p['port'] <= 65535:
-        raise ValueError('SSH port が不正です')
-    for key in ('record_root', 'map_root'):
-        p[key] = data_path(p.get(key), absolute=True).rstrip('/')
-    return p
-
-
-def data_path(value, *, absolute=False):
-    # OpenSSH 9 の SCP (SFTP 既定) へ単一 argv として渡す。shell 用の引用は加えない。
-    # Unicode と空白を保持し、展開・制御・相対脱出につながる文字だけを拒否する。
-    if not isinstance(value, str):
-        raise ValueError('データパスは文字列で指定してください')
-    forbidden = set('\\\'"`$;&|<>(){}[]*?!~')
-    if any(unicodedata.category(char).startswith('C') or char in forbidden for char in value):
-        raise ValueError('データパスに制御文字・shell 展開文字・wildcard は使えません')
-    if '..' in value.split('/') or (not absolute and value.startswith('-')):
-        raise ValueError('データパスに .. や先頭の option は使えません')
-    if absolute:
-        if not value.startswith('/') or not value.strip('/'):
-            raise ValueError('Jetson の保存先は root 以外の絶対パスで指定してください')
-    elif value.startswith('/'):
-        raise ValueError('転送元は保存先からの相対パスで指定してください')
-    return value
 
 
 def relative(value):
@@ -81,7 +50,7 @@ def inventory(root, check=lambda: None):
 
 # クライアントから任意の Python / shell を渡す窓口は提供しない。
 REMOTE = r'''
-import hashlib,json,os,pathlib,re,shutil,stat,sys
+import hashlib,json,os,pathlib,re,shutil,stat,sys,time
 
 def path(root,relative=''):
     root=pathlib.Path(root)
@@ -95,8 +64,15 @@ def path(root,relative=''):
     if root.is_symlink(): raise ValueError('symlink root refused')
     return target
 
-def inventory(root):
+def inventory(root, report_progress=False):
     files={}
+    hashed_bytes=0
+    next_report=0.
+    def report():
+        nonlocal next_report
+        if report_progress and time.monotonic() >= next_report:
+            print(f'ATD_HASH_PROGRESS {hashed_bytes} {len(files)}', file=sys.stderr, flush=True)
+            next_report=time.monotonic()+2.
     if root.is_symlink() or not root.is_dir(): raise ValueError('directory missing')
     for current,dirs,names in os.walk(root,followlinks=False):
         for name in dirs+names:
@@ -105,8 +81,12 @@ def inventory(root):
             if p.is_file():
                 h=hashlib.sha256()
                 with p.open('rb') as f:
-                    for data in iter(lambda:f.read(1024*1024),b''): h.update(data)
+                    for data in iter(lambda:f.read(1024*1024),b''):
+                        h.update(data)
+                        hashed_bytes+=len(data)
+                        report()
                 files[p.relative_to(root).as_posix()]={'size':p.stat().st_size,'sha256':h.hexdigest()}
+                report()
             elif not p.is_dir(): raise ValueError('special file refused')
     return files
 
@@ -139,7 +119,7 @@ try:
             items.append({'name':p.name,'relative':p.relative_to(pathlib.Path(b['root'])).as_posix(),
                           'is_dir':True,'is_bag':is_bag,'bytes':size})
         result={'items':items}
-    elif action=='inventory': result={'files':inventory(target)}
+    elif action=='inventory': result={'files':inventory(target, b.get('report_progress', False))}
     elif action=='reserve':
         if not target.name.startswith('.atd-upload-'): raise ValueError('invalid stage')
         root=path(b['root'])
@@ -178,6 +158,20 @@ except Exception as e:
 '''
 
 
+def _hash_progress(stderr, offset, previous):
+    # TimeoutExpired.stderr は、それまでに受け取った累積バイト列。未完の行は次回へ残す。
+    end = stderr.rfind(b'\n', offset) + 1
+    if end <= offset:
+        return offset, previous
+    for line in stderr[offset:end].splitlines():
+        match = re.fullmatch(rb'ATD_HASH_PROGRESS (\d{1,20}) (\d{1,20})', line)
+        if match:
+            size, count = int(match[1]), int(match[2])
+            if size >= previous[0] and count >= previous[1]:
+                previous = (size, count)
+    return end, previous
+
+
 def request(raw, action, root, relative_path='', task=None, *, timeout=120, **extra):
     p = connection(raw)
     body = dict(action=action, root=root, relative=relative(relative_path), **extra)
@@ -188,17 +182,30 @@ def request(raw, action, root, relative_path='', task=None, *, timeout=120, **ex
         except subprocess.TimeoutExpired as error:
             raise ValueError('SSH 応答がタイムアウトしました。変更要求の結果は未確認です。状態を確認してください') from error
     else:
+        tracking_hash = action == 'inventory'
+        if tracking_hash:
+            body['report_progress'] = True
+        payload = json.dumps(body)
+        stderr_offset, last_progress = 0, (0, 0)
         process = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True)
         first, deadline = True, time.monotonic() + timeout
         try:
             while True:
                 task.check()
                 try:
-                    output, errors = process.communicate(json.dumps(body) if first else None, timeout=0.2)
+                    output, errors = process.communicate(payload if first else None, timeout=0.2)
                     break
-                except subprocess.TimeoutExpired:
+                except subprocess.TimeoutExpired as pending:
                     first = False
-                    if time.monotonic() >= deadline:
+                    now = time.monotonic()
+                    if tracking_hash and pending.stderr:
+                        stderr_offset, progress = _hash_progress(pending.stderr, stderr_offset, last_progress)
+                        if progress != last_progress:
+                            last_progress = progress
+                            deadline = now + timeout
+                    if now >= deadline:
+                        if tracking_hash:
+                            raise ValueError(f'Jetson 側のファイル照合が {timeout} 秒間進んでいません')
                         raise ValueError('SSH 応答がタイムアウトしました')
             result = subprocess.CompletedProcess(argv, process.returncode, output, errors)
         finally:
@@ -230,7 +237,7 @@ def _received_bytes(root, files):
     return size
 
 
-def _copy(task, argv, files, measure):
+def _copy(task, argv, files, measure, *, verification_message='転送完了。ファイルの照合中です'):
     total = sum(entry['size'] for entry in files.values())
     previous_at, transferred = time.monotonic(), 0
     next_poll = previous_at + 1.
@@ -256,7 +263,8 @@ def _copy(task, argv, files, measure):
 
     # Small transfers can finish between samples. SCP completion supplies the final size.
     task.run(argv, on_poll=update)
-    task.transfer_progress('verifying', total, total, message='転送完了。ファイルの照合中です')
+    task.transfer_progress('verifying', total, total, message=verification_message)
+    return total
 
 
 def pull(store, task, raw, bag):
@@ -274,12 +282,18 @@ def pull(store, task, raw, bag):
     stage = Path(tempfile.mkdtemp(prefix='.atd-pull-', dir=store.record_root))
     try:
         destination = stage / 'bag'
-        _copy(task, ['scp', *OPTIONS, '-P', str(p['port']), '-r',
-                     f"{p['user']}@{p['host']}:{p['record_root']}/{bag}", str(destination)],
-              before, lambda: _received_bytes(destination, before))
+        total = _copy(
+            task, ['scp', *OPTIONS, '-P', str(p['port']), '-r',
+                   f"{p['user']}@{p['host']}:{p['record_root']}/{bag}", str(destination)],
+            before, lambda: _received_bytes(destination, before),
+            verification_message='転送完了。Notebook の受信ファイルを照合しています',
+        )
         task.check()
-        if inventory(stage / 'bag', task.check) != before or request(p, 'inventory', p['record_root'], bag, task=task)['files'] != before:
+        if inventory(destination, task.check) != before:
             raise ValueError('bag の内容が変化したか、転送後の hash が一致しません')
+        task.transfer_progress('verifying', total, total, message='Jetson の元の bag を再照合しています')
+        if request(p, 'inventory', p['record_root'], bag, task=task)['files'] != before:
+            raise ValueError('転送中に Jetson の元の bag の内容が変化しました')
         target.parent.mkdir(parents=True, exist_ok=True)
         target = confined(store.record_root, bag, exists=False)
         if target.exists():

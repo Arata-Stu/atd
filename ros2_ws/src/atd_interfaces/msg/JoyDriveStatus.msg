@@ -5,7 +5,7 @@ bool has_report
 string serial
 string session_id
 uint32 sequence_number
-# CH3 パルス幅。受信機の有効値がない場合は 0。
+# 操作権スイッチの受信パルス幅 [µs]。受信機の有効値がない場合は 0。
 uint16 rx_mode_us
 # Pico が報告する selector（0=RC、1=HOST許可）と active_path（0=待機、1=RC、2=HOST、3=異常）。
 uint8 selector

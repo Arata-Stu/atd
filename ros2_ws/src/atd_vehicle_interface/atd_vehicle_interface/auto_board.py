@@ -92,7 +92,7 @@ class AutoBoard(ManualBoard):
     def poll(self):
         sample = super().poll()
         if self.braking:
-            # CH3 は Pico が判定する。HOST が切れた後や中立を挟んだ後に制動を再発行しない。
+            # 操作権は Pico が判定する。HOST が切れた後や中立を挟んだ後に制動を再発行しない。
             if (not sample or not sample['host_selected'] or sample['active_path'] != 2
                     or sample['esc_us'] == 1500 or time.monotonic() >= self._brake_until):
                 self.disarm()

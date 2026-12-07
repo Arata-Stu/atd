@@ -52,7 +52,7 @@
 - 点群取得は地図の作業コピーと元 bag、対応する VGL 地図・Notebook 用モデルを使う。地図内容・保存画像・モデルの対応や地図生成時の平面拘束設定を検査し、必要な metadata がない旧資産は再生成を案内する。原点・identity TF・推測した設定で補完せず、既存資産を自動移行しない。ROS package の build は `scripts/build.sh` を入口とし、Notebook の初回は Docker 内で `/workspaces/atd/scripts/build.sh --packages-up-to atd_mapping` を実行する。apt 導入や Web の起動だけで自作 package を build 済みと扱わない。
 - 車載系の ROS 2 / DDS の直接探索・データ通信は Jetson 内部に限定する。Foxglove Bridge 等を介した明示的な情報提供は許容する。必要なら `--network host` を維持し、DDS と bridge の通信設定を区別する。詳細は要件文書を参照する。
 - Joy は DualSense を Bluetooth で接続する予定とする。操作割り当て、切替条件、停止・再開条件は、決定前に固定しない。
-- ESC・ステアリングサーボの制御に PCA は使わず、Pico ベースの独自 firmware で対応する。プロポは6chを基本とし、将来の10chにも対応できる構成にする。入力は受信機 → S.BUS → Pico、Jetson との接続は USB とし、全16chを保持する。Pico でプロポ／Jetson の操作権を切り替え、Jetson はプロポ値の監視と rosbag 開始／停止等に使う。Pico の CH1＝操舵・CH2＝スロットルは固定する。操作権は Pico のビルド時に CH3〜CH16 から選択し、既定は CH5 とする。Jetson 側役割は操作権を除く空き CH に割り当てる。手動操舵の中立 PWM は同じ Pico 設定をプロポと DualSense で使う。校正値・USB 制御指令の採用と実機確認は別途行う。
+- ESC・ステアリングサーボの制御に PCA は使わず、Pico ベースの独自 firmware で対応する。プロポは6chを基本とし、将来の10chにも対応できる構成にする。入力は受信機 → S.BUS → Pico、Jetson との接続は USB とし、全16chを保持する。Pico でプロポ／Jetson の操作権を切り替え、Jetson はプロポ値の監視と rosbag 開始／停止等に使う。Pico の CH1＝操舵・CH2＝スロットルは固定する。標準車両の操作権には CH5 を使う。Pico のビルド設定は CH3〜CH16 に対応し、個体の設定は基板報告で確認する。Jetson 側役割は操作権を除く空き CH に割り当てる。手動操舵の中立 PWM は同じ Pico 設定をプロポと DualSense で使う。校正値・USB 制御指令の採用と実機確認は別途行う。
 
 ## シェルスクリプト・TUI・ブラウザ UI の操作方針
 

@@ -2,6 +2,8 @@
 
 Notebook の Chrome から使う React + TypeScript / Vite と FastAPI のローカルアプリ。地図・転送・車両校正・ライブ・コントローラ・車両設定を扱う。Jetson では観測・設定用の ROS bridge と入力ノードを実行する。
 
+「セットアップ」では、Jetson の車両 TF・前進 FF 表・出力校正と、Notebook の接続設定・bag・地図の準備状況を確認できる。各欄の「再確認」で状態を読み直す。[判定内容と操作](../../docs/setup/README.md#進捗と次の作業)
+
 ## 起動
 
 オンラインで Notebook の Docker を起動し、初回はコンテナ内で Web UI を準備する。
@@ -162,17 +164,17 @@ Jetson からは一覧で選んだ停止済み bag を受信し、Notebook か�
 
 鍵認証と既存の `known_hosts` を使い、password・秘密鍵をアプリ設定に保存しない。SCP は一時領域へ転送し、転送前後のファイル内容 SHA256 を確認して新規ディレクトリへ公開する。既存 ID は上書きしない。転送完了と Jetson が地図を読み込み走行に適用したことは別である。
 
-ジョブの状態・入力・ログ・中止要求は `/data/results/runs/web/` に保持する。UI や API サーバーの終了だけでは独立 worker を停止せず、再接続で状態を復元する。Docker 停止・OS 再起動からの処理の自動再実行は行わない。
+ジョブの状態・入力・ログ・中止要求は `/data/results/runs/web/` に保持する。UI や API サーバーの終了だけでは独立 worker を停止せず、再接続で状態を復元する。worker が異常終了した場合、実行プロセスが残る間は「要確認」と表示する。状態の再取得時や次のジョブ開始時に終了を確認できれば「中断」に変わり、同じ地図の処理を再試行できる。Docker 停止や OS 再起動後も、再実行は操作者が開始する。
 
 ジョブを開始すると右下の「ジョブ」に実行件数が反映される。「ジョブ」または対象の「実行ログ」を押すとログを開ける。「ログをすべてコピー」で、画面外の先頭部分も含め、押した時点までのログをクリップボードにコピーできる。
 
-SCP の受信・送信中は「データ転送」とジョブの実行ログ欄に、転送済み容量・割合・概算速度と、残り時間を表示できる場合はその目安が出る。コピー後はファイル照合が完了するまで待機する。bag の一覧はフォルダをその場で開閉できる。複数の階層を開いたままチェックを入れ、「選択した件数を順次受信」で1件ずつ転送する。途中で受信に失敗した場合も、次の bag に進み、失敗理由はジョブに残る。
+SCP の受信・送信中は「データ転送」とジョブの実行ログ欄に、転送済み容量・割合・概算速度と、残り時間を表示できる場合はその目安が出る。bag 受信ではコピー後に Notebook の受信ファイルと Jetson の元ファイルを照合する。Jetson の照合は進捗がある間は継続し、120 秒間進まない場合にタイムアウトする。bag の一覧はフォルダをその場で開閉できる。複数の階層を開いたままチェックを入れ、「選択した件数を順次受信」で1件ずつ転送する。途中で受信に失敗した場合も、次の bag に進み、失敗理由はジョブに残る。
 
 ## Live / Input
 
 ### 手動走行の操作元と PWM を確認する
 
-「コントローラ → プロポ」の役割配置では、Pico が報告した操作権チャンネルを「プロポ／Jetson 切替」と表示する。新しい firmware の既定は CH5。操作権チャンネルと手動操舵の中立 PWM は [Pico のビルド設定](../../ros2_ws/src/atd_vehicle_interface/firmware/pico_rev6/README.md#操作権と手動操舵の設定)で変更する。
+「コントローラ → プロポ」の役割配置では、Pico が報告した操作権チャンネルを「プロポ／Jetson 切替」と表示する。標準車両では CH5 を使う。操作権チャンネルと手動操舵の中立 PWM は [Pico のビルド設定](../../ros2_ws/src/atd_vehicle_interface/firmware/pico_rev6/README.md#操作権と手動操舵の設定)で変更する。
 
 Jetson で `./scripts/bringup.sh joy-drive` を起動し、Notebook の [コントローラ](http://127.0.0.1:8766/#input) を開く。Joy とプロポのどちらの設定タブでも、操作権スイッチの位置、Pico が選んだ経路、割り当て後の DualSense の操舵・スロットル、サーボ・ESC の基板報告値を同じ画面で確認できる。
 
@@ -196,7 +198,7 @@ Jetson で `./scripts/bringup.sh autonomous`、Notebook の Docker 内で `atd-w
 
 観測先を「Gazebo（Notebook）」にすると、緑の自己位置推定の矢印に加えて、接触判定に使う車体外形を青枠で表示する。青枠は Gazebo の正解姿勢（GT）で動き、前端の印が進行方向を示す。「GT 追従」を押すと車体周辺が拡大され、Raceline を走るときのコーナー内側の余裕を確認しやすい。最初に同時刻の GT と推定姿勢で座標系を合わせるため、初期位置合わせが済むと表示される。その後は推定を失っても、新しい GT が届いていれば青枠が動く。
 
-「ライブ」→「録画用表示」を開き、Notebook の画面収録ツールで Chrome のウィンドウを選ぶ。地図上の車両の位置・向きと、速度・操舵・スロットルの直近 15 秒のグラフを一画面に表示する。CH3、操作元、停止要求の理由も同じ画面で確認できる。[録画用表示を直接開く](http://127.0.0.1:8766/#live?view=capture)
+「ライブ」→「録画用表示」を開き、Notebook の画面収録ツールで Chrome のウィンドウを選ぶ。地図上の車両の位置・向きと、速度・操舵・スロットルの直近 15 秒のグラフを一画面に表示する。操作権スイッチの位置、操作元、停止要求の理由も同じ画面で確認できる。[録画用表示を直接開く](http://127.0.0.1:8766/#live?view=capture)
 
 地図は観測先で走行に使っている地図を自動選択する。Notebook に保存した HDMap のコース境界と選択ラインを背景に使い、地図を照合できたら追跡中の自己位置を矢印で重ねる。矢印の先が車両の前方。追跡喪失や地図の版違いは地図欄に表示し、現在位置の矢印を消す。「通常表示に戻る」→「詳細・設定」で点群を含む地図やパラメータも確認できる。
 
@@ -237,17 +239,17 @@ Input は Jetson に Bluetooth 接続した DualSense の生入力・正規化�
 
 物理配置は `/data/results/runs/input/dualsense.yaml`、役割設定は `/data/results/runs/input/teleop.yaml` に永続保存する。役割の初期値はすべて未割り当て。操舵・スロットルは標準軸と差し引く軸、倍率（負値で反転）を選択でき、ボタンは出力許可の要求・記録開始要求・記録終了要求へ割り当てる。保存済みと node への反映済みを区別し、未保存の編集中に監視更新で内容を置き換えない。接続先や bridge が変わった場合は設定を再取得してから操作する。
 
-`atd_teleop` は正規化した運転要求と操作イベントを配信する。DualSense 走行時は `atd_joy_drive` が CH3、Joy の入力状態、Pico の操作経路を確認して CDC0 に運転指令を送る。記録ボタンのイベントは `atd_recording` が rosbag の開始・停止へ接続する。記録ボタンだけを割り当てた場合も記録操作は利用でき、運転用軸が未設定の間は運転要求が無効になる。詳細は [atd_joy](../../ros2_ws/src/atd_joy/README.md)、[atd_teleop](../../ros2_ws/src/atd_teleop/README.md)、[atd_interfaces](../../ros2_ws/src/atd_interfaces/README.md)を参照する。
+`atd_teleop` は正規化した運転要求と操作イベントを配信する。DualSense 走行時は `atd_joy_drive` が操作権スイッチ、Joy の入力状態、Pico の操作経路を確認して CDC0 に運転指令を送る。記録ボタンのイベントは `atd_recording` が rosbag の開始・停止へ接続する。記録ボタンだけを割り当てた場合も記録操作は利用でき、運転用軸が未設定の間は運転要求が無効になる。詳細は [atd_joy](../../ros2_ws/src/atd_joy/README.md)、[atd_teleop](../../ros2_ws/src/atd_teleop/README.md)、[atd_interfaces](../../ros2_ws/src/atd_interfaces/README.md)を参照する。
 
-「コントローラ」→「プロポ・Pico」では、受信機 → S.BUS → Pico → USB → Jetson で受け取った入力の PWM 相当値（µs）と raw 値（0〜2047）、USB・S.BUS・操作経路・電源・異常・受信カウンタを監視する。CH1〜CH6を既定表示し、表示数を6／10／16chに切り替えられる。表示数は Notebook のブラウザに保持し、高いCHに役割があれば表示を自動で広げる。受信・ROS・APIでは常に全16chを保持するため、10chプロポへの変更で通信の型を作り直す必要はない。現在のUSB監視データから使用中のch数は判別できないため、表示数を送受信機の自動検出結果とは扱わない。Pico の CH1＝操舵・CH2＝スロットル・CH3＝操作権は固定で、この画面では変更しない。
+「コントローラ」→「プロポ・Pico」では、受信機 → S.BUS → Pico → USB → Jetson で受け取った入力の PWM 相当値（µs）と raw 値（0〜2047）、USB・S.BUS・操作経路・電源・異常・受信カウンタを監視する。CH1〜CH6を既定表示し、表示数を6／10／16chに切り替えられる。表示数は Notebook のブラウザに保持し、高いCHに役割があれば表示を自動で広げる。受信・ROS・APIでは常に全16chを保持するため、10chプロポへの変更で通信の型を作り直す必要はない。現在のUSB監視データから使用中のch数は判別できないため、表示数を送受信機の自動検出結果とは扱わない。Pico の CH1 は操舵、CH2 はスロットルに固定される。操作権の欄には基板が報告したチャンネルを表示する。
 
 「Pico USB 通信品質」では、CDC1 の受信レート・連番欠落率と、Pico 報告／Jetson 受信間隔の P95・最大を最大直近 5 秒分表示する。「累積カウンタ」には再接続・基板再起動の検出・Pico 送信破棄・Jetson の受信エラーを表示する。Jetson の受信間隔には USB 読み出し周期が含まれる。これらはテレメトリの観測値で、ケーブルの電気的な品質測定には USB 計測器を使う。
 
 µs は参照 Rev6 firmware の既定換算に合わせた参考値で、raw 172／992／1811 を1000／1500／2000 µsに対応させ、区間ごとに補間・整数丸めし端点で制限する。受信入力を見やすくする換算表示であり、ESC・サーボへの実出力や実測波形ではない。役割の判定閾値は引き続き raw 単位を使う。未受信・期限切れの値を1500 µs等で補完しない。
 
-Jetson 側の「記録の開始・停止」「予備1」「予備2」は CH4〜CH16 へ割り当てられ、初期値は全て未割り当て。低側・高側の raw 閾値、反転、位置の確認時間を設定できる。使用するプロポが送信できるCHを選ぶ。設定開始 → 保存 → 再読込 → 操作要求を再開の順で反映し、保存先は `/data/results/runs/input/propo.yaml`。既存の version 1 の設定も利用できる。設定開始は役割イベントだけを停止し、Pico の基本手動操作は継続する。再開には正常で新鮮な RC 入力が必要で、現在のスイッチ位置を基準に取り直す。通常は安定した低側→高側で記録開始要求、高側→低側で停止要求となる。中間位置とチャタリングでは要求を出さない。予備2枠は状態表示のみ。記録要求は `/rc/events` から `atd_recording` へ渡し、Joyと同じ記録セッションを開始・停止する。
+Jetson 側の「記録の開始・停止」「予備1」「予備2」は CH3〜CH16 のうち操作権を除くチャンネルへ割り当てられ、初期値は全て未割り当て。低側・高側の raw 閾値、反転、位置の確認時間を設定できる。使用するプロポが送信できるCHを選ぶ。設定開始 → 保存 → 再読込 → 操作要求を再開の順で反映し、保存先は `/data/results/runs/input/propo.yaml`。既存の version 1 の設定も利用できる。設定開始は役割イベントだけを停止し、Pico の基本手動操作は継続する。再開には正常で新鮮な RC 入力が必要で、現在のスイッチ位置を基準に取り直す。通常は安定した低側→高側で記録開始要求、高側→低側で停止要求となる。中間位置とチャタリングでは要求を出さない。予備2枠は状態表示のみ。記録要求は `/rc/events` から `atd_recording` へ渡し、Joyと同じ記録セッションを開始・停止する。
 
-`atd_vehicle_interface` は Rev6 の監視用 CDC1 / if02 を USB 属性と Pico 固有 serial で識別し、`INFO` と `STREAM ON` だけを送信する。複数 Pico があれば自動選択せず、`./scripts/bringup.sh input pico_serial:=<ID>` で選ぶ。必要なら `pico_sensor_path:=/dev/serial/by-id/<CDC1>`・`pico_config:=<YAML>`・`rc_profile:=<YAML>` を指定できる。DualSense で実際に運転する場合は Jetson の `joy-drive` または `manual` を起動し、CH3 が HOST のときに別 node から CDC0 / if00 へ操作値を送る。firmware ソースは [Pico firmware](../../ros2_ws/src/atd_vehicle_interface/firmware/pico_rev6/README.md) として同じ ROS package 内で Git 管理する。詳細は [Pico 受信](../../ros2_ws/src/atd_vehicle_interface/README.md)、[プロポ役割](../../ros2_ws/src/atd_rc_input/README.md)、[要件3.10節](../../docs/project_requirements.md#310-rev6-pico-firmware-の確認2026-11-18)を参照する。ホスト検証と Jetson Docker・実 USB・実機の確認は別である。
+`atd_vehicle_interface` は Rev6 の監視用 CDC1 / if02 を USB 属性と Pico 固有 serial で識別し、`INFO` と `STREAM ON` だけを送信する。複数 Pico があれば自動選択せず、`./scripts/bringup.sh input pico_serial:=<ID>` で選ぶ。必要なら `pico_sensor_path:=/dev/serial/by-id/<CDC1>`・`pico_config:=<YAML>`・`rc_profile:=<YAML>` を指定できる。DualSense で実際に運転する場合は Jetson の `joy-drive` または `manual` を起動し、操作権スイッチが HOST のときに別 node から CDC0 / if00 へ操作値を送る。firmware ソースは [Pico firmware](../../ros2_ws/src/atd_vehicle_interface/firmware/pico_rev6/README.md) として同じ ROS package 内で Git 管理する。詳細は [Pico 受信](../../ros2_ws/src/atd_vehicle_interface/README.md)、[プロポ役割](../../ros2_ws/src/atd_rc_input/README.md)、[要件3.10節](../../docs/project_requirements.md#310-rev6-pico-firmware-の確認2026-11-18)を参照する。ホスト検証と Jetson Docker・実 USB・実機の確認は別である。
 
 ## rosbagの記録状態
 
@@ -280,7 +282,7 @@ Jetson で `./scripts/build.sh --packages-up-to atd_bringup` 後、`./scripts/br
 | `../../ros2_ws/src/atd_joy/` | evdev の入力取得・正規化を行う C++ component |
 | `../../ros2_ws/src/atd_teleop/` | 軸・ボタンの役割を設定し、運転要求と操作イベントを生成する C++ component |
 | `../../ros2_ws/src/atd_vehicle_interface/` | Pico の監視用 USB CDC を受信する C++ component |
-| `../../ros2_ws/src/atd_rc_input/` | CH4〜CH16 の Jetson 側役割と記録要求を処理する C++ component |
+| `../../ros2_ws/src/atd_rc_input/` | 操作権を除く補助チャンネルの Jetson 側役割と記録要求を処理する C++ component |
 | `../../ros2_ws/src/atd_vehicle_description/` | 車両配置profileと車体・カメラ取付のstatic TF |
 | `../../ros2_ws/src/atd_sensors/` | D455の実機対応モード照会・TUI・検査付き起動 |
 | `../../ros2_ws/src/atd_bringup/` | D455・車体TF・入力監視の統合起動 |

@@ -23,7 +23,7 @@ def _check_owner(reply, key):
 
 
 def execute(store, key, steps, board, stop, *, clock=time.monotonic, sleep=time.sleep):
-    """board は排他取得済み。各送信時にも Board が CH3・異常・時刻・経路を検査する。"""
+    """board は排他取得済み。各送信時にも Board が操作権・異常・時刻・経路を検査する。"""
     machine = EscState()
     _check_owner(store.status(), key)
     try:

@@ -18,6 +18,8 @@ atd
 
 メニューではコマンド名を入力して絞り込み、Enter で選択する。fzf がない場合は番号で選べる。`build` ではワークスペース全体または対象パッケージとその依存先を選ぶ。Notebook の Web UI は `web` から開く。
 
+**初期設定の続きを確認するには `atd setup-status` を実行する。** Notebook の ATD Studio では「セットアップ」に両機の進捗が並ぶ。車両 TF、出力校正、地図などの未完了項目から次の作業へ進める。[進捗の見方](docs/setup/README.md#進捗と次の作業)
+
 ビルドの並列数はメニューで入力するか、`atd build --jobs 4 --packages-up-to atd_bringup` のように指定する。指定時はパッケージを一つずつ処理し、各 CMake ビルドを最大 4 ジョブで実行する。空 Enter または `--jobs` の省略で従来の並列設定を使う。
 
 Jetson ではホスト・Docker のどちらからも `bluetooth`、`hotspot`、`display`、`performance` を選べる。Docker 内で「Jetson ホストへ SSH」と表示される操作は、同じ Jetson の `atd@127.0.0.1` に接続して実行する。[初回接続と使用例](docs/setup/jetson.md#jetson-host-tools)
@@ -45,7 +47,7 @@ Jetson ではホスト・Docker のどちらからも `bluetooth`、`hotspot`、
 ./scripts/setup.sh
 ./scripts/dev.sh --build
 ./scripts/build.sh --packages-up-to atd_bringup
-./scripts/bringup.sh joy-drive # CH3 切替による DualSense 手動走行（カメラなし）
+./scripts/bringup.sh joy-drive # 操作権スイッチ（標準車両は CH5）による DualSense 手動走行（カメラなし）
 ./scripts/bringup.sh manual    # D455・車体TF と DualSense 手動走行
 ./scripts/bringup.sh localization  # 保存地図とラインを選び、自己位置・計算舵角・FF＋PID とプロポ／DualSense 入力を監視
 ./scripts/bringup.sh autonomous    # 校正済み車両で、地図・速度付きラインを選んで低速前進を開始

@@ -45,6 +45,8 @@ def generate_launch_description():
         DeclareLaunchArgument('rc_config', default_value=str(rc / 'config/rc.yaml')),
         DeclareLaunchArgument('rc_profile', default_value='/data/results/runs/input/propo.yaml'),
         DeclareLaunchArgument('vehicle_profile', default_value='/data/results/runs/vehicle/layout.yaml'),
+        DeclareLaunchArgument('auto_calibration_path', default_value='/data/results/runs/vehicle/auto_drive.yaml'),
+        DeclareLaunchArgument('feedforward_path', default_value='/data/results/runs/vehicle/throttle_feedforward.json'),
         DeclareLaunchArgument('recording', default_value='true', choices=['true', 'false']),
         DeclareLaunchArgument('recording_profile', default_value='inputs', choices=['mapping', 'calibration', 'inputs']),
         DeclareLaunchArgument('recording_config', default_value=''),
@@ -86,5 +88,7 @@ def generate_launch_description():
                           'teleop_profile_path': LaunchConfiguration('teleop_profile'),
                           'rc_profile_path': LaunchConfiguration('rc_profile'),
                           'vehicle_profile_path': LaunchConfiguration('vehicle_profile'),
+                          'auto_calibration_path': LaunchConfiguration('auto_calibration_path'),
+                          'feedforward_path': LaunchConfiguration('feedforward_path'),
                           'drive_tuning': ParameterValue(LaunchConfiguration('drive_tuning'), value_type=bool)}]),
     ])

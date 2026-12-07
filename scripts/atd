@@ -50,6 +50,7 @@ elif [[ "$location" = ホスト || "$(uname -m)" = x86_64 ]]; then
     fi
 fi
 add_command python tools/python.sh 'Python 環境を選ぶ'
+add_command setup-status tools/setup-status.sh 'セットアップの進捗と次の作業を確認'
 if [[ "$location" = ホスト ]]; then
     add_command vgl vgl.sh 'VGL モデルを準備・転送'
     add_command setup setup.sh 'ホストのセットアップ'
@@ -77,6 +78,7 @@ usage() {
         atd COMMAND [引数...]     選択したスクリプトを直接実行
 
 例: atd build --jobs 4 --packages-up-to atd_bringup
+    atd setup-status
     atd bluetooth status
     atd hotspot on --band 5
     atd web prepare

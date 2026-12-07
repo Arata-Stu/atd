@@ -451,6 +451,8 @@ def create_app(record_root=None, result_root=None, static_dir=None):
     app.include_router(analysis_results_router, prefix='/api')
     from .map_library import router as map_library_router
     app.include_router(map_library_router, prefix='/api')
+    from .setup_progress import router as setup_progress_router
+    app.include_router(setup_progress_router, prefix='/api')
     from .live_input import router
     app.include_router(router, prefix='/api')
     static = Path(static_dir or os.environ.get('ATD_WEB_STATIC_DIR', Path(__file__).resolve().parents[3] / 'frontend/dist'))

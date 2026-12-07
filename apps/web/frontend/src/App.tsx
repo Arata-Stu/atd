@@ -16,6 +16,7 @@ import { JetsonConnectionDialog } from './JetsonConnectionDialog';
 import type { JetsonConnection } from './JetsonConnectionDialog';
 
 const InputWorkspace = lazy(() => import('./InputWorkspace').then(module => ({ default: module.InputWorkspace })));
+const SetupWorkspace = lazy(() => import('./SetupWorkspace'));
 const BagAnalysisWorkspace = lazy(() => import('./BagAnalysisWorkspace'));
 const VehicleWorkspace = lazy(() => import('./VehicleWorkspace').then(module => ({ default: module.VehicleWorkspace })));
 const CalibrationWorkspace = lazy(() => import('./CalibrationWorkspace').then(module => ({ default: module.CalibrationWorkspace })));
@@ -23,7 +24,7 @@ const ClosedLoopWorkspace = lazy(() => import('./ClosedLoopWorkspace'));
 const ReplayErrorsWorkspace = lazy(() => import('./ReplayErrorsWorkspace'));
 const JobHistory = lazy(() => import('./JobHistory'));
 
-type Page = 'map' | 'transfer' | 'bag-analysis' | 'live' | 'input' | 'vehicle' | 'calibration' | 'localization' | 'esc' | 'simulation' | 'replay' | 'closed-loop';
+type Page = 'setup' | 'map' | 'transfer' | 'bag-analysis' | 'live' | 'input' | 'vehicle' | 'calibration' | 'localization' | 'esc' | 'simulation' | 'replay' | 'closed-loop';
 const EVALUATIONS: { id: Page; title: string }[] = [
   { id: 'closed-loop', title: 'Gazebo 閉ループ' },
   { id: 'simulation', title: '2D シミュレーター' },
@@ -31,6 +32,7 @@ const EVALUATIONS: { id: Page; title: string }[] = [
   { id: 'localization', title: '自己位置検証' },
 ];
 const PAGES: { id: Page; icon: string; title: string; subtitle: string }[] = [
+  { id: 'setup', icon: 'list', title: 'セットアップ', subtitle: '進捗・次の作業' },
   { id: 'map', icon: 'map', title: '地図とライン', subtitle: '地図作成・HDMap編集' },
   { id: 'transfer', icon: 'transfer', title: 'データ転送', subtitle: 'bag受信・地図送信' },
   { id: 'bag-analysis', icon: 'folder', title: 'rosbag解析', subtitle: '走行記録・センサ診断' },
@@ -56,6 +58,7 @@ export function App() {
   const [jetson, setJetson] = useState<JetsonConnection | null>(null);
   const [jetsonError, setJetsonError] = useState('');
   const [connectionOpen, setConnectionOpen] = useState(false);
+  const [setupRevision, setSetupRevision] = useState(0);
   const loadJetson = useCallback(async (signal?: AbortSignal) => {
     setJetsonError('');
     try {
@@ -142,6 +145,7 @@ export function App() {
       {!connected && <div className="backend-banner"><Icon name="info" size={16}/>ローカルサーバーに接続できません。起動状態を確認してください。</div>}
       <div className="page-container">
         <Suspense fallback={<p role="status">画面を読み込んでいます…</p>}>
+          {page === 'setup' && <SetupWorkspace key={setupRevision} onConnection={openConnection}/>}
           {page === 'map' && <MapWorkspace notify={notify} onDirty={onDirty} onJob={updateJobList} jobs={jobs} onTransfer={() => navigate('transfer')}/>}
           {page === 'transfer' && <TransferWorkspace key={jetsonKey} connection={jetson} onConnection={openConnection} notify={notify} onJob={updateJobList} onLog={openJobLog} jobs={jobs} onCalibration={bag => navigate('calibration', bag)}/>}
           {page === 'bag-analysis' && <BagAnalysisWorkspace jobs={jobs} onLog={openJobLog}/>}
@@ -169,7 +173,7 @@ export function App() {
       </JobLog></div></section>}
     {connectionOpen && <JetsonConnectionDialog connection={jetson} loadError={jetsonError} retry={() => void loadJetson()}
       onClose={() => setConnectionOpen(false)} onSave={value => {
-        setJetson(value); setConnectionOpen(false); notify('Jetson 接続設定を保存しました');
+        setJetson(value); setConnectionOpen(false); setSetupRevision(n => n + 1); notify('Jetson 接続設定を保存しました');
       }}/>}
     {manageHistory && <Suspense fallback={<p className="toast" role="status">ジョブ履歴を読み込んでいます…</p>}><JobHistory onClose={() => setManageHistory(false)} onDeleted={(ids, count) => {
       const removed = new Set(ids);

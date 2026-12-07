@@ -157,8 +157,11 @@ def description(manual=False, localization=False, camera=True, autonomous=False,
                 'sensor_target_container', default='/atd_input_container')
         elif sensor_target:
             inputs['pico_target_container'] = sensor_target
+        if localization:
+            inputs['feedforward_path'] = arguments['feedforward_path']
         if autonomous:
             inputs['drive_tuning'] = 'true'
+            inputs['auto_calibration_path'] = arguments['auto_calibration_path']
         actions.append(include('atd_web_bridge', 'input.launch.py', inputs))
         actions.extend(jetson_stats_actions())
     if manual and not (autonomous or ftg):

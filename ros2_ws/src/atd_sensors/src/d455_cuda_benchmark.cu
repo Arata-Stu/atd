@@ -140,15 +140,18 @@ private:
 struct Sample
 {
   std::array<std::uint64_t, 2> frame_numbers;
-  Timing copy;
+  std::optional<Timing> copy;
   std::optional<Timing> mapped;
-  std::array<bool, 2> available;
+  std::optional<std::array<bool, 2>> available;
   bool copy_first;
 };
 
-json timings(const Timing & timing)
+json timings(const std::optional<Timing> & timing)
 {
-  return {{"complete_ms", timing.complete_ms}, {"kernel_ms", timing.kernel_ms}};
+  if (!timing) {
+    return nullptr;
+  }
+  return {{"complete_ms", timing->complete_ms}, {"kernel_ms", timing->kernel_ms}};
 }
 }  // namespace
 
@@ -156,14 +159,16 @@ int main(int argc, char ** argv)
 {
   try {
     if (argc != 5) {
-      throw std::invalid_argument("usage: benchmark SERIAL WARMUP_PAIRS SAMPLE_PAIRS compare|copy");
+      throw std::invalid_argument(
+        "usage: benchmark SERIAL WARMUP_PAIRS SAMPLE_PAIRS compare|interleaved|copy");
     }
     const std::string mode = argv[4];
     const bool compare = mode == "compare";
+    const bool interleaved = mode == "interleaved";
     const int warmup = std::stoi(argv[2]);
     const int count = std::stoi(argv[3]);
-    if ((!compare && mode != "copy") || warmup < 1 || count < 2 || count > 54000 ||
-      warmup > 5400)
+    if ((!compare && !interleaved && mode != "copy") || warmup < 1 || warmup > 5400 ||
+      count < 2 || count > 54000 || (interleaved && count % 4 != 0))
     {
       throw std::invalid_argument("invalid mode or sample count");
     }
@@ -219,19 +224,26 @@ int main(int argc, char ** argv)
       Sample sample{};
       sample.frame_numbers = {frames[0].get_frame_number(), frames[1].get_frame_number()};
       sample.copy_first = !compare || i % 2 == 0;
+      // In interleaved mode, run one path per pair with a repeating ABBA schedule.
+      const bool run_copy = !interleaved || i % 4 == 0 || (i + 1) % 4 == 0;
+      if (compare || !run_copy) {
+        sample.available.emplace();
+      }
       try {
-        if (compare && !sample.copy_first) {
-          sample.mapped = bench.mapped(frames, sample.available);
+        if (sample.available && !sample.copy_first) {
+          sample.mapped = bench.mapped(frames, *sample.available);
         }
-        sample.copy = bench.copy(frames);
-        if (compare && sample.copy_first) {
-          sample.mapped = bench.mapped(frames, sample.available);
+        if (run_copy) {
+          sample.copy = bench.copy(frames);
+        }
+        if (sample.available && sample.copy_first) {
+          sample.mapped = bench.mapped(frames, *sample.available);
         }
       } catch (...) {
         bench.drain();
         throw;
       }
-      if (!copy_verified) {
+      if (sample.copy && !copy_verified) {
         bench.verify_output(frames, false);
         copy_verified = true;
       }
@@ -250,9 +262,9 @@ int main(int argc, char ** argv)
     json rows = json::array();
     for (const auto & sample : samples) {
       rows.push_back({{"frame_numbers", sample.frame_numbers}, {"copy", timings(sample.copy)},
-        {"mapped", sample.mapped ? timings(*sample.mapped) : json(nullptr)},
-        {"mapped_available", compare ? json(sample.available) : json(nullptr)},
-        {"copy_first", sample.copy_first}});
+        {"mapped", timings(sample.mapped)},
+        {"mapped_available", sample.available ? json(*sample.available) : json(nullptr)},
+        {"copy_first", interleaved ? json(nullptr) : json(sample.copy_first)}});
     }
     const auto * sdk_mode = std::getenv("ATD_REALSENSE_CUDA_MODE");
     std::cout << json{

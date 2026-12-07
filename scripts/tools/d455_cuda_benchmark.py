@@ -18,6 +18,7 @@ ROOT = Path(__file__).resolve().parents[2]
 SOURCE = ROOT / 'ros2_ws/src/atd_sensors/src/d455_cuda_benchmark.cu'
 NVCC = Path('/usr/local/cuda-13.2/bin/nvcc')
 METRICS = ('complete_ms', 'kernel_ms')
+PATHS = ('compare', 'interleaved', 'copy')
 
 
 def percentiles(values):
@@ -42,40 +43,54 @@ def paired_delta(samples):
 
 
 def summarize(report):
-    if report['schema_version'] != 1 or report['path'] not in ('compare', 'copy'):
+    if report['schema_version'] != 1 or report['path'] not in PATHS:
         raise ValueError('対応していない計測形式です')
     samples = report['samples']
     span = report['arrival_span_seconds']
     if len(samples) != report['requested_pairs'] or len(samples) < 2 or not math.isfinite(span) or span <= 0:
         raise ValueError('計測区間またはサンプル数が不正です')
+    compare = report['path'] == 'compare'
+    interleaved = report['path'] == 'interleaved'
+    if interleaved and len(samples) % 4:
+        raise ValueError('interleaved の計測組数は4の倍数が必要です')
     if not report['copy_verified']:
         raise ValueError('明示コピー経路の CUDA 出力が検証されていません')
-    compare = report['path'] == 'compare'
-    paired = []
+    copies = []
+    mapped_samples = []
+    mapped_attempts = 0
     coverage = dict(infra1=0, infra2=0)
-    for sample in samples:
+    for index, sample in enumerate(samples):
+        run_copy = not interleaved or index % 4 in (0, 3)
+        check_mapping = compare or not run_copy
+        if (sample['copy'] is not None) != run_copy:
+            raise ValueError('計測順と明示コピー経路のデータが一致しません')
+        if run_copy:
+            copies.append(sample)
         available = sample['mapped_available']
         has_mapped_timing = sample['mapped'] is not None
-        if compare:
+        if check_mapping:
             if not isinstance(available, list) or len(available) != 2 or any(type(x) is not bool for x in available):
                 raise ValueError('左右 IR の GPU ポインタ確認結果がありません')
             for eye, mapped in zip(coverage, available):
                 coverage[eye] += mapped
-        if has_mapped_timing != (compare and all(available)):
+            mapped_attempts += 1
+        elif available is not None:
+            raise ValueError('GPU ポインタ確認結果が計測順と一致しません')
+        if has_mapped_timing != (check_mapping and all(available)):
             raise ValueError('GPU ポインタ確認結果と直参照の計測が一致しません')
         if has_mapped_timing:
-            paired.append(sample)
+            mapped_samples.append(sample)
         for timing in (sample['copy'], sample['mapped']):
             if timing is not None and any(not math.isfinite(timing[m]) or timing[m] < 0 for m in METRICS):
                 raise ValueError('CUDA の計測時間が不正です')
-    if paired and not report['mapped_verified']:
+    if mapped_samples and not report['mapped_verified']:
         raise ValueError('直参照経路の CUDA 出力が検証されていません')
     status = 'copy_only'
-    if compare:
-        if len(paired) == len(samples):
+    if mapped_attempts:
+        if len(mapped_samples) == mapped_attempts:
             status = 'complete'
         else:
-            status = 'partial_mapping' if paired else 'no_mapping'
+            status = 'partial_mapping' if mapped_samples else 'no_mapping'
     gaps = {}
     for index, eye in enumerate(coverage):
         steps = [b['frame_numbers'][index] - a['frame_numbers'][index] for a, b in pairwise(samples)]
@@ -85,16 +100,27 @@ def summarize(report):
     result = {key: value for key, value in report.items() if key != 'samples'}
     result.update(
         status=status, pairs=len(samples), sdk_pairs_per_second=round((len(samples) - 1) / span, 3),
-        sdk_frame_number_gaps=gaps, copy_all=latency(samples, 'copy'),
-        mapped_frames=coverage if compare else None, paired_samples=len(paired),
-        explicit_upload_bytes_per_pair={'copy': payload, 'mapped': 0 if paired else None},
+        sdk_frame_number_gaps=gaps, copy_all=latency(copies, 'copy'),
+        mapped_frames=coverage if mapped_attempts else None, paired_samples=len(mapped_samples) if compare else 0,
+        explicit_upload_bytes_per_pair={'copy': payload, 'mapped': 0 if mapped_samples else None},
     )
-    if paired:
+    if interleaved:
+        result['interleaved'] = dict(
+            copy_samples=len(copies), mapped_attempts=mapped_attempts, mapped_samples=len(mapped_samples),
+            mapped=latency(mapped_samples, 'mapped') if mapped_samples else None,
+        )
+    if compare and mapped_samples:
+        copy_first = [sample for sample in mapped_samples if sample['copy_first']]
+        mapped_first = [sample for sample in mapped_samples if not sample['copy_first']]
         result['paired'] = dict(
-            copy=latency(paired, 'copy'), mapped=latency(paired, 'mapped'),
-            copy_minus_mapped_complete_ms=paired_delta(paired),
-            delta_when_copy_first_ms=paired_delta([sample for sample in paired if sample['copy_first']]),
-            delta_when_mapped_first_ms=paired_delta([sample for sample in paired if not sample['copy_first']]),
+            copy=latency(mapped_samples, 'copy'), mapped=latency(mapped_samples, 'mapped'),
+            copy_minus_mapped_complete_ms=paired_delta(mapped_samples),
+            delta_when_copy_first_ms=paired_delta(copy_first),
+            delta_when_mapped_first_ms=paired_delta(mapped_first),
+            first_on_pair=dict(
+                copy=latency(copy_first, 'copy') if copy_first else None,
+                mapped=latency(mapped_first, 'mapped') if mapped_first else None,
+            ),
         )
     return result
 
@@ -107,10 +133,12 @@ def run(args):
     mode = os.environ.get('ATD_REALSENSE_CUDA_MODE')
     if platform.system() != 'Linux' or platform.machine() != 'aarch64' or mode not in ('cuda', 'zero-copy'):
         raise ValueError('Jetson ATD コンテナ（SDK CUDA または zero-copy）内で実行してください')
-    if args.path == 'compare' and mode != 'zero-copy':
-        raise ValueError('compare は zero-copy コンテナで実行してください。cuda では --path copy を使えます')
+    if args.path != 'copy' and mode != 'zero-copy':
+        raise ValueError('compare と interleaved は zero-copy コンテナで実行してください')
     if not args.serial.strip() or not 1 <= args.warmup <= 5400 or not 2 <= args.pairs <= 54000:
         raise ValueError('D455 の serial、warmup 1～5400組、pairs 2～54000組を指定してください')
+    if args.path == 'interleaved' and args.pairs % 4:
+        raise ValueError('interleaved の計測組数は4の倍数を指定してください')
     if not NVCC.is_file():
         raise ValueError(f'CUDA コンパイラがありません: {NVCC}')
 
@@ -141,7 +169,8 @@ def main(argv=None):
     measure.add_argument('--serial', required=True, help='試験する D455 のシリアル番号')
     measure.add_argument('--pairs', type=int, default=2700, help='計測するステレオ組数（既定2700）')
     measure.add_argument('--warmup', type=int, default=450, help='ウォームアップの組数（既定450）')
-    measure.add_argument('--path', choices=('compare', 'copy'), default='compare')
+    measure.add_argument('--path', choices=PATHS, default='compare',
+                         help='compare は同一組で両経路、interleaved は1組に1経路、copy は明示コピーのみ')
     measure.add_argument('--output-root', type=Path, default=Path('/data/results/runs/d455_cuda_benchmark'))
     offline = commands.add_parser('summarize', help='保存済み samples.json をオフラインで再集計')
     offline.add_argument('samples', type=Path)

@@ -1,5 +1,16 @@
 import type { Cloud, Point } from './types';
 
+export function cloudTrajectory(cloud: Cloud | null): Point[] {
+  if (cloud?.frame !== 'map' || !Array.isArray(cloud.trajectory)) return [];
+  const points: Point[] = [];
+  for (const pose of cloud.trajectory) {
+    if (Array.isArray(pose) && Number.isFinite(pose[0]) && Number.isFinite(pose[1])) {
+      points.push([pose[0], pose[1]]);
+    }
+  }
+  return points;
+}
+
 // Use the recorded path on axes where it spans the main cloud. A snapshot may
 // carry only the final localized segment, so keep the cloud as a fallback.
 function fitAxis(values: number[], pathMin: number, pathMax: number): [number, number] {
@@ -29,12 +40,9 @@ export function cloudFitCorners(cloud: Cloud): Point[] {
   }
 
   let xMin = Infinity, xMax = -Infinity, yMin = Infinity, yMax = -Infinity;
-  if (Array.isArray(cloud.trajectory)) {
-    for (const pose of cloud.trajectory) {
-      if (!Array.isArray(pose) || !Number.isFinite(pose[0]) || !Number.isFinite(pose[1])) continue;
-      xMin = Math.min(xMin, pose[0]); xMax = Math.max(xMax, pose[0]);
-      yMin = Math.min(yMin, pose[1]); yMax = Math.max(yMax, pose[1]);
-    }
+  for (const [x, y] of cloudTrajectory(cloud)) {
+    xMin = Math.min(xMin, x); xMax = Math.max(xMax, x);
+    yMin = Math.min(yMin, y); yMax = Math.max(yMax, y);
   }
   if (!xs.length && xMin === Infinity) return [];
   const [left, right] = fitAxis(xs, xMin, xMax);

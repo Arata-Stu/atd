@@ -1,7 +1,8 @@
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api, bytes } from './api';
-import type { Bag, CaptureOptions, Cloud, EditTarget, GenerationSettings, Job, LineKind, MapDocument, RacelineLimitKey } from './types';
-import { MapCanvas } from './MapCanvas';
+import type { Bag, CaptureOptions, Cloud, EditTarget, GenerationSettings, Job, LineKind, MapDocument, OccupancyOverlay, OccupancyStatus, RacelineLimitKey } from './types';
+import { MapCanvas, MAPPING_TRAJECTORY_COLOR } from './MapCanvas';
+import { cloudTrajectory } from './map_cloud_fit';
 import { ReferenceLineLegend } from './SpeedLegend';
 import { Field, Icon, Modal, Tag } from './workspace_ui';
 import { CaptureModal, PreparationPanel } from './MapPreparation';
@@ -23,6 +24,19 @@ export function MapWorkspace({ notify, onDirty, onJob, jobs, onTransfer }: Props
   const [dirty, setDirty] = useState(false), [busy, setBusy] = useState(false), [target, setTarget] = useState<EditTarget>('left');
   const [mode, setMode] = useState<'select' | 'add' | 'pan'>('select'), [fitKey, setFitKey] = useState(0);
   const [visible, setVisible] = useState<Record<string, boolean>>({ centerline: true, raceline: true, custom: true, cloud: true });
+  const [showOdom, setShowOdom] = useState(false);
+  const [showOccupancy, setShowOccupancy] = useState(false);
+  const [occupancy, setOccupancy] = useState<{id: string; status: OccupancyStatus} | null>(null);
+  const [occupancyImage, setOccupancyImage] = useState<{
+    id: string; overlay: OccupancyOverlay; raster: OccupancyOverlay & { image: HTMLImageElement };
+  } | null>(null);
+  const occupancyId = nvidiaMap(doc) ? doc?.id : undefined;
+  const occupancyStatus = occupancy?.id === occupancyId ? occupancy?.status ?? null : null;
+  const occupancyOverlay = occupancyStatus?.overlay;
+  const displayedGrid = showOccupancy && occupancyImage && occupancyImage.id === occupancyId
+    && occupancyImage.overlay === occupancyOverlay ? occupancyImage.raster : undefined;
+  const trajectory = useMemo(() => cloudTrajectory(cloud), [cloud]);
+  const hasTrajectory = doc?.frame === 'map' && trajectory.length >= 2;
   const [settings, setSettings] = useState<GenerationSettings>(DEFAULT_GENERATION_SETTINGS);
   const [kind, setKind] = useState<LineKind>(() => entry.get('line') === 'raceline' ? 'raceline' : entry.get('line') === 'custom' ? 'custom' : 'centerline');
   const [sample, setSample] = useState(entry.get('sample') === 'odaiba' ? 'odaiba' : '');
@@ -82,6 +96,25 @@ export function MapWorkspace({ notify, onDirty, onJob, jobs, onTransfer }: Props
     }, 350);
     return () => { cancelled = true; clearTimeout(timer); };
   }, [doc?.id, doc?.revision, captureBag, captureModel, captureRefresh]);
+  useEffect(() => {
+    if (!occupancyId) return;
+    const controller = new AbortController();
+    const path = `maps/${encodeURIComponent(occupancyId)}/occupancy`;
+    void api<OccupancyStatus>(path, undefined, undefined, controller.signal).then(status => {
+      if (!controller.signal.aborted) setOccupancy({id: occupancyId, status});
+    }).catch(error => {
+      if (!controller.signal.aborted) setOccupancy({id: occupancyId, status: {ready: false, overlay: null, issue: error.message}});
+    });
+    return () => controller.abort();
+  }, [occupancyId, captureRefresh]);
+  useEffect(() => {
+    if (!occupancyId || !occupancyOverlay || !showOccupancy) return;
+    const image = new Image();
+    image.onload = () => setOccupancyImage({id: occupancyId, overlay: occupancyOverlay, raster: {...occupancyOverlay, image}});
+    image.onerror = () => notify('Occupancy Grid の画像を読み込めませんでした', true);
+    image.src = `/api/maps/${encodeURIComponent(occupancyId)}/occupancy/image`;
+    return () => { image.onload = null; image.onerror = null; };
+  }, [occupancyId, occupancyOverlay, showOccupancy, notify]);
   useEffect(() => {
     const terminal = new Set<string>();
     for (const job of jobs) {
@@ -143,6 +176,14 @@ export function MapWorkspace({ notify, onDirty, onJob, jobs, onTransfer }: Props
     const job = await api<Job>(path, body);
     trackedJobs.current.set(job.id, { mapId, selectionId: docRef.current?.id ?? null, catalogOnly });
     setLocalJobs(previous => ({ ...previous, [job.id]: job })); onJob(job.id);
+  }
+  function generateOccupancy() {
+    if (!doc || !occupancyStatus?.ready) return;
+    void run(async () => {
+      const saved = await save();
+      await queue(`maps/${encodeURIComponent(saved.id)}/occupancy`, { revision: saved.revision }, saved.id);
+      notify('Occupancy Grid の作成を開始しました');
+    });
   }
   function generate(nextKind: LineKind) {
     void run(async () => {
@@ -254,7 +295,10 @@ export function MapWorkspace({ notify, onDirty, onJob, jobs, onTransfer }: Props
       {mapWorking && <div className="map-operation-note"><Icon name="live" size={15}/><span>{activeJob?.message || '処理を開始しています'} · 完了後に地図を更新します</span></div>}
       {deferred === doc?.id && <div className="map-update-note"><p>新しい処理結果があります。未保存の編集を保持しています。</p><button className="text-button" onClick={() => doc && void load(doc.id)}>保存済み結果を確認</button></div>}
       <div className="editor-tools"><div className="segmented">{(['left', 'right', 'custom'] as EditTarget[]).map(value => <button key={value} ref={target === value ? editTargetButton : undefined} disabled={!editable} className={target === value ? 'active ' + value : ''} onClick={() => setTarget(value)}><span className={'line-dot ' + value}/>{{ left: '左境界', right: '右境界', custom: 'Custom' }[value]}</button>)}</div><div className="segmented compact">{(['select', 'add', 'pan'] as const).map(value => <button key={value} disabled={value !== 'pan' && !editable} className={mode === value ? 'active' : ''} onClick={() => setMode(value)}>{{ select: '点を編集', add: '点を追加', pan: '移動' }[value]}</button>)}</div></div>
-      <div className="map-canvas-stage"><MapCanvas doc={doc} cloud={cloud} target={target} mode={editable ? mode : 'pan'} visible={visible} fitKey={fitKey} onChange={editable ? (key, points) => doc && change({ ...doc, [key]: points, lines: key === 'custom' ? Object.fromEntries(Object.entries(doc.lines).filter(([line]) => line !== 'custom')) : {} }) : undefined}/>
+      <div className="map-canvas-stage"><MapCanvas doc={doc} cloud={cloud} target={target} mode={editable ? mode : 'pan'} visible={visible} fitKey={fitKey}
+        mappingTrajectory={showOdom && hasTrajectory ? trajectory : undefined}
+        occupancyGrid={displayedGrid}
+        onChange={editable ? (key, points) => doc && change({ ...doc, [key]: points, lines: key === 'custom' ? Object.fromEntries(Object.entries(doc.lines).filter(([line]) => line !== 'custom')) : {} }) : undefined}/>
         {nvidia && editIssue && !mapWorking && <div className="capture-stage"><span className="empty-icon"><Icon name="map" size={27}/></span><h3>点群を取得して、編集を始める。</h3><p>cuVSLAM地図は作成済みです。<br/>{capture?.vgl_ready ? '元bagとVGLモデルは自動で選択します。' : 'VGL地図の準備後に、保存地図から点群を取得します。'}</p><button className="button primary" disabled={locked || captureLoading} onClick={() => setShowCapture(true)}><Icon name="arrow" size={16}/>点群取得の準備を確認</button></div>}
       </div>
       <footer className="editor-footer"><div className="legend">
@@ -264,12 +308,25 @@ export function MapWorkspace({ notify, onDirty, onJob, jobs, onTransfer }: Props
             <i className={line}/>{line === 'centerline' ? 'Center' : line === 'raceline' ? 'Race' : 'Custom'}
           </ReferenceLineLegend>
         </label>)}
+        {!!cloud?.points.length && <label>
+          <input type="checkbox" checked={visible.cloud} onChange={e => setVisible({ ...visible, cloud: e.target.checked })}/>
+          <i style={{ backgroundColor: '#718d7e' }}/>点群
+        </label>}
+        {occupancyOverlay && <label title="占有は黒、空きは白、不明は灰色">
+          <input type="checkbox" checked={showOccupancy} onChange={e => setShowOccupancy(e.target.checked)}/>
+          <i style={{ backgroundColor: '#535753' }}/>Occupancy Grid
+        </label>}
+        {hasTrajectory && <label title="点群取得時の cuVSLAM 軌跡（map 座標）">
+          <input type="checkbox" checked={showOdom} onChange={e => setShowOdom(e.target.checked)}/>
+          <i style={{ backgroundColor: 'transparent', borderTop: `2px dashed ${MAPPING_TRAJECTORY_COLOR}` }}/>Odom 軌跡
+        </label>}
       </div><span>右ドラッグで移動 · ホイールで拡大</span></footer>
     </section>
     <aside className="properties-panel">
       <div className="panel-title"><span>地図の設定</span><Icon name="settings" size={17}/></div>
       {(!doc || nvidia) && <PreparationPanel doc={doc} options={capture} loading={captureLoading} error={captureError}
         pointcloudReady={pointcloudReady} dirty={dirty} busy={locked} stageJob={stageJob} offlineJob={offlineJob}
+        occupancy={occupancyStatus} onOccupancy={generateOccupancy}
         onBuild={() => setShowBuild(true)} onVgl={() => setVglDialog('prepare')} onCapture={() => setShowCapture(true)}
         onEdit={openEditor} onRefresh={() => setCaptureRefresh(value => value + 1)}/>}
       {doc && <>

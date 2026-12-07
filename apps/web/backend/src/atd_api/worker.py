@@ -59,6 +59,9 @@ def execute(store, task, action, payload):
     if action == 'capture':
         from .capture import capture
         return capture(store, task, payload)
+    if action == 'occupancy':
+        from .occupancy import generate as generate_occupancy
+        return generate_occupancy(store, task, payload)
     if action == 'pull':
         from .transfers import pull, pull_batch
         if 'relatives' in payload:

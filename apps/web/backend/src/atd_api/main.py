@@ -22,6 +22,7 @@ from . import transfers
 from . import capture as capture_service
 from . import calibration
 from . import planning_replay
+from . import occupancy
 
 
 class Strict(BaseModel):
@@ -77,6 +78,10 @@ class Capture(Strict):
     revision: int = Field(ge=1)
     bag: str | None = None
     model_dir: str | None = None
+
+
+class Occupancy(Strict):
+    revision: int = Field(ge=1)
 
 
 class CalibrationRun(Strict):
@@ -307,6 +312,23 @@ def create_app(record_root=None, result_root=None, static_dir=None):
         return dict(points=all_points[::stride], frame='map', source_count=source_count,
                     truncated=source_count > len(all_points[::stride]), status='ready',
                     trajectory=data.get('trajectory', []), provenance=data.get('provenance', {}))
+
+    @app.get('/api/maps/{key}/occupancy')
+    def occupancy_status(key: str):
+        return occupancy.status(store, key)
+
+    @app.post('/api/maps/{key}/occupancy')
+    def occupancy_generate(key: str, body: Occupancy):
+        payload = occupancy.payload(store, key, body.revision)
+        return jobs.start('occupancy', payload, ['map:' + key, f'ros-domain:{occupancy.DOMAIN}', 'offline-mapping'],
+                          'Occupancy Grid 作成: ' + key)
+
+    @app.get('/api/maps/{key}/occupancy/image')
+    def occupancy_image(key: str):
+        saved = occupancy.assets(store.folder(key))
+        if saved is None:
+            raise HTTPException(status_code=404, detail='Occupancy Grid は未作成です')
+        return FileResponse(saved[1], media_type='image/png')
 
     @app.post('/api/maps/{key}/cloud')
     def import_cloud(key: str, body: dict):

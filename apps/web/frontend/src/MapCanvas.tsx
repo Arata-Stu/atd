@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { Cloud, EditTarget, LineKind, MapDocument, Point } from './types';
+import type { Cloud, EditTarget, LineKind, MapDocument, OccupancyOverlay, Point } from './types';
 import { Icon } from './ui';
 import { cloudFitCorners } from './map_cloud_fit';
 import { savedSpeeds, speedScale, speedStrokes } from './raceline_speed';
@@ -9,18 +9,21 @@ import type { GazeboGroundTruth } from './workspace_types';
 import { gtFootprintBounds } from './localization_view';
 
 const COLORS = { left: '#40aa96', right: '#d78d51', custom: '#9c7be2', centerline: '#40aa96', raceline: '#538ee4', customline: '#9c7be2' };
+export const MAPPING_TRAJECTORY_COLOR = '#a74219';
 interface Props {
   doc: MapDocument | null; cloud?: Cloud | null; target?: EditTarget; mode?: 'select' | 'add' | 'pan';
   visible?: Record<string, boolean>; onChange?: (target: EditTarget, points: Point[]) => void;
   referenceLine?: LineKind | null; forwardPath?: Point[]; planPose?: {x: number; y: number} | null;
   controlTarget?: ControlOverlay;
   groundTruth?: GazeboGroundTruth | null;
+  mappingTrajectory?: Point[];
+  occupancyGrid?: OccupancyOverlay & { image: HTMLImageElement };
   ekfSegments?: Point[][];
   correctedEkfSegments?: Point[][];
   overlay?: TrajectoryOverlay; selectedGap?: {index: number} | null; onSelectGap?: (index: number | null) => void;
   pose?: { x?: number; y?: number; yaw?: number } | null; fitKey?: number; autoFit?: boolean; trail?: Point[];
 }
-export function MapCanvas({ doc, cloud, target = 'left', mode = 'select', visible = {}, onChange, pose, fitKey = 0, autoFit = false, trail = [], overlay, ekfSegments, correctedEkfSegments, selectedGap, onSelectGap, referenceLine, forwardPath, planPose, controlTarget, groundTruth }: Props) {
+export function MapCanvas({ doc, cloud, target = 'left', mode = 'select', visible = {}, onChange, pose, fitKey = 0, autoFit = false, trail = [], overlay, ekfSegments, correctedEkfSegments, selectedGap, onSelectGap, referenceLine, forwardPath, planPose, controlTarget, groundTruth, mappingTrajectory, occupancyGrid }: Props) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const manualView = useRef(false);
   const [size, setSize] = useState({ width: 0, height: 0 });
@@ -67,12 +70,19 @@ export function MapCanvas({ doc, cloud, target = 'left', mode = 'select', visibl
       }
     }
     const points = layers.flat();
+    if (points.length === 0 && occupancyGrid && visible.cloud === false) {
+      const {origin: [x, y, yaw], width, height, resolution} = occupancyGrid;
+      const c = Math.cos(yaw), s = Math.sin(yaw);
+      for (const u of [0, width * resolution]) {
+        for (const v of [0, height * resolution]) points.push([x + c * u - s * v, y + s * u + c * v]);
+      }
+    }
     if (points.length === 0 && cloud) points.push(...cloudFitCorners(cloud));
     if (overlay) {
       for (const segment of overlay.segments) for (const point of segment) points.push(point);
     }
     fitPoints(points);
-  }, [doc, cloud, fitPoints, overlay, autoFit, referenceLine]);
+  }, [doc, cloud, fitPoints, overlay, autoFit, referenceLine, occupancyGrid, visible.cloud]);
   useEffect(() => {
     const node = canvas.current!;
     const observer = new ResizeObserver(entries => { const { width, height } = entries[0].contentRect; setSize({ width, height }); });
@@ -104,6 +114,18 @@ export function MapCanvas({ doc, cloud, target = 'left', mode = 'select', visibl
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.fillStyle = '#f1f4f3'; ctx.fillRect(0, 0, size.width, size.height);
     if (!(view.scale > 0) || !Number.isFinite(view.scale)) return;
+    if (occupancyGrid) {
+      const {origin: [x, y, yaw], width, height, resolution, image} = occupancyGrid;
+      const scale = resolution * view.scale;
+      ctx.save();
+      ctx.translate(...project([x, y]));
+      ctx.rotate(-yaw);
+      ctx.globalAlpha = .55;
+      ctx.imageSmoothingEnabled = false;
+      // The YAML origin is the lower-left grid edge; the PNG starts at its upper-left edge.
+      ctx.drawImage(image, 0, -height * scale, width * scale, height * scale);
+      ctx.restore();
+    }
     const step = view.scale > 75 ? .5 : view.scale > 16 ? 1 : view.scale > 4 ? 5 :
       Math.max(10, 10 ** Math.ceil(Math.log10(12 / view.scale)));
     const lo = world(0, size.height);
@@ -128,6 +150,7 @@ export function MapCanvas({ doc, cloud, target = 'left', mode = 'select', visibl
       ctx.beginPath(); points.forEach((p, i) => { const [x, y] = project(p); i ? ctx.lineTo(x, y) : ctx.moveTo(x, y); });
       if (close && points.length > 2) ctx.closePath(); ctx.strokeStyle = color; ctx.lineWidth = width; ctx.setLineDash(dashed ? [5, 5] : []); ctx.stroke(); ctx.setLineDash([]);
     };
+    if (mappingTrajectory) path(mappingTrajectory, MAPPING_TRAJECTORY_COLOR, 2.5, true);
     if (doc) {
       for (const side of ['left', 'right'] as const) path(target === side && draft ? draft : doc[side], COLORS[side], 2, false, doc.closed);
       if (referenceLine) {
@@ -235,7 +258,7 @@ export function MapCanvas({ doc, cloud, target = 'left', mode = 'select', visibl
     const scaleWidth = Math.max(1, Math.floor(90 / view.scale / step)) * step * view.scale;
     ctx.strokeStyle = '#65796d'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(24, size.height - 31); ctx.lineTo(24 + scaleWidth, size.height - 31); ctx.stroke();
     ctx.fillStyle = '#65796d'; ctx.font = '11px ui-monospace, monospace'; ctx.fillText(`${(scaleWidth / view.scale).toFixed(step < 1 ? 1 : 0)} m`, 24, size.height - 40);
-  }, [doc, cloud, view, size, target, mode, selected, draft, visible, pose, project, onChange, trail, overlay, ekfSegments, correctedEkfSegments, selectedGap, referenceLine, raceStrokes, forwardPath, planPose, controlTarget, groundTruth]);
+  }, [doc, cloud, view, size, target, mode, selected, draft, visible, pose, project, onChange, trail, overlay, ekfSegments, correctedEkfSegments, selectedGap, referenceLine, raceStrokes, forwardPath, planPose, controlTarget, groundTruth, mappingTrajectory, occupancyGrid]);
   const pointAt = (e: React.PointerEvent | React.WheelEvent): Point => { const rect = canvas.current!.getBoundingClientRect(); return [e.clientX - rect.left, e.clientY - rect.top]; };
   function zoomBy(factor: number) {
     manualView.current = true;

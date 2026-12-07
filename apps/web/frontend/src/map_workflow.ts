@@ -14,7 +14,7 @@ export function preparationJobs(jobs: Job[], mapId: string | null) {
   const appliesToMap = mapId === null
     ? offlineJob?.action === 'map_build'
     : offlineJob?.resources?.includes('map:' + mapId);
-  const isPreparation = offlineJob?.action === 'map_build' || offlineJob?.action === 'vgl' || offlineJob?.action === 'capture';
+  const isPreparation = offlineJob?.action === 'map_build' || offlineJob?.action === 'vgl' || offlineJob?.action === 'capture' || offlineJob?.action === 'occupancy';
   return { offlineJob, stageJob: appliesToMap && isPreparation ? offlineJob : undefined };
 }
 export function nvidiaMap(doc: MapDocument | null): boolean { return doc?.source?.kind === 'nvidia_offline'; }

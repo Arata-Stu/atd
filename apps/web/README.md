@@ -113,11 +113,18 @@ Notebook の [自己位置検証](http://127.0.0.1:8766/#localization) を開き
 Notebook ホストで `atd gazebo bag --course odaiba --speed 3 --laps 2` を実行して作成した2周分の bag も、実車の記録と同じ「rosbag から地図を作成」から選べる。[Gazebo の記録手順と所要容量](../../docs/gazebo_circuits.md)
 
 1. **cuVSLAM 地図を作成**: `/data/record/rosbags/` の bag、地図 ID、左右画像・CameraInfo の topic、base / optical frame を指定する。NVIDIA の `isaac_mapping_ros/create_map_offline.py` を独立 worker で呼び、`maps/<id>/nvidia/` に公式の `cuvslam_map/`・`map_frames/` 等の構成を維持して保存する。
-2. **VGL 地図を準備する**。「VGL地図を作成」で Notebook に export 済みのモデルを選ぶ。入力解像度と export ID を確認して「VGL地図の準備を開始」を押すと、この PC の GPU 用 engine を生成し、公式 `create_cuvgl_map.py` で地図の `cuvgl_map/` を作成する。地図を選ぶ前でも「VGLモデル一覧」で export 済みのモデルを確認できる。[モデルの準備手順](../../docs/vgl_models.md)
+2. **VGL 地図を準備する**。「VGL地図を作成」で Notebook に export 済みのモデルを選ぶ。入力解像度と export ID を確認して「VGL地図の準備を開始」を押すと、この PC の GPU 用 engine を検証・再利用し、該当する engine がなければ生成する。公式 `create_cuvgl_map.py` で地図の `cuvgl_map/` を作成する。地図を選ぶ前でも「VGLモデル一覧」で export 済みのモデルを確認できる。[モデルの準備手順](../../docs/vgl_models.md)
 3. **保存地図から点群を取得**。「保存地図から点群を取得」で、元 bag と VGL 準備時の Notebook 用モデルを自動選択する。必要なら詳細で選び直す。Notebook 内の画像転送には `atd replay` と同じ Fast DDS の共有メモリ対応設定を使う。取得に失敗したら「ジョブとログ」で対象のジョブを選び、「エラーをコピー」を押す。bag に記録された左右画像の最大間隔、cuVSLAM が処理したフレームの最大間隔の警告、自己位置合わせの成否を同じ抜粋で確認できる。
-4. **HDMap を編集**: 取得後の点群を背景に、左右境界と Custom 点列を Canvas で編集・保存し、走行ラインを生成する。処理成功後は選択中の地図と背景・ラインを自動更新する。未保存編集や別地図への選択変更を、ジョブ完了で破棄しない。
+4. **HDMap を編集**: 取得後の点群を背景に、左右境界と Custom 点列を Canvas で編集・保存し、走行ラインを生成する。点群と一緒に走行軌跡が保存されていれば、Canvas 下部の「Odom 軌跡」で、点群取得時の cuVSLAM 軌跡（`map` 座標）を表示・非表示にできる。軌跡は点群取得時の最終自己位置推定成功区間に限られる場合がある。処理成功後は選択中の地図と背景・ラインを自動更新する。未保存編集や別地図への選択変更を、ジョブ完了で破棄しない。
+5. **Occupancy Grid（任意）**: 右側の「05 Occupancy Grid（任意）」から、保存したステレオ画像と姿勢を使って FoundationStereo 深度推定と Nvblox のグリッド生成を実行する。生成後は Canvas 下部の「点群」「Occupancy Grid」を個別に切り替えられる。グリッドは既定で非表示で、地面合わせ前の `map` 座標のラスタを使用する。グリッドの作成は手順 04 の編集開始・ライン生成の条件に含まれない。
 
-地図を開いたときと「全体を表示」を押したときは、編集済みの境界・ラインに倍率を合わせる。未編集の地図では保存した走行軌跡と点群の集中範囲を使い、遠方の孤立点を倍率の計算から除く。元の点群は保持され、ホイールで縮小すると周囲も確認できる。
+Occupancy Grid を使う場合は、Notebook の Docker 内で公式の FoundationStereo `low_res` engine を事前に準備する。モデル導入コマンドの `--eula` は NVIDIA の利用条件に同意する場合に指定する。インストーラー未導入のイメージは Notebook の Docker イメージを更新する。[Isaac ROS 5 の導入手順](https://nvidia-isaac-ros.github.io/v/release-5.0/concepts/visual_global_localization/tutorials/tutorial_map_creation.html#build-isaac-mapping-ros)
+
+```bash
+ros2 run isaac_ros_foundationstereo_models_install install_foundationstereo_models.sh --eula --model_res low_res
+```
+
+地図を開いたときと「全体を表示」を押したときは、編集済みの境界・ラインに倍率を合わせる。未編集の地図では保存した走行軌跡と点群の集中範囲を使い、遠方の孤立点を倍率の計算から除く。未編集の地図で点群を非表示にしてグリッドを表示している場合は、「全体を表示」でグリッド全体に倍率を合わせる。元の点群は保持され、ホイールで縮小すると周囲も確認できる。
 
 点群取得では元の保存地図を作業用に複製し、元 bag の画像を再生する。[atd_mapping](../../ros2_ws/src/atd_mapping/README.md) が VGL の姿勢 hint と保存地図への localize 成功を確認し、その成功区間の非空点群・軌跡と TF を採取する。点群が既に `map` frame なら再変換せず、それ以外では確認した TF を一度だけ適用する。TF 不足や自己位置未確定を原点・identity 変換で補わない。点群は全地図の landmark 網羅性を保証せず、採用時刻・入力末尾との差等は provenance に残す。
 

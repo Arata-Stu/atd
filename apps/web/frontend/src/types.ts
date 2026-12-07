@@ -20,6 +20,10 @@ export interface MapDocument {
   [key: string]: unknown;
 }
 export interface Cloud { points: [number, number, number][]; frame: string; source_count: number; truncated: boolean; status?: string; message?: string; trajectory?: unknown; provenance?: unknown }
+export interface OccupancyOverlay {
+  frame: 'map'; origin: [number, number, number]; resolution: number; width: number; height: number;
+}
+export interface OccupancyStatus { ready: boolean; overlay: OccupancyOverlay | null; issue?: string }
 export interface CaptureOptions {
   ready: boolean; issues: string[]; source_bag: string; bag: string; model_dir: string;
   revision: number; pointcloud_status: string; vgl_ready: boolean; source_kind: string;

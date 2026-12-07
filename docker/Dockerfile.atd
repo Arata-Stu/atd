@@ -30,12 +30,13 @@ RUN --mount=type=bind,from=atd_web_node,source=/usr/local,target=/mnt/atd-node,r
         npm install --global --ignore-scripts pnpm@11.25.0; \
     fi
 
-# ステレオ bag の RViz 再生は Notebook で行う。
+# ステレオ bag の RViz 再生と Occupancy Grid 用モデルの準備は Notebook で行う。
 RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     --mount=type=cache,target=/var/lib/apt/lists,sharing=locked \
     if [ "$(dpkg --print-architecture)" = amd64 ]; then \
         apt-get update && apt-get install -y --no-install-recommends \
-            ros-lyrical-rviz2 ros-lyrical-rviz-default-plugins; \
+            ros-lyrical-rviz2 ros-lyrical-rviz-default-plugins \
+            ros-lyrical-isaac-ros-foundationstereo-models-install; \
     fi
 
 # checkout をマウントせずに使う場合は、ビルド時のスクリプト・設定を使う。

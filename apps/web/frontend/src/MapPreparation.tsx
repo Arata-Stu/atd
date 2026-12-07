@@ -1,4 +1,4 @@
-import type { Bag, CaptureOptions, Job, MapDocument } from './types';
+import type { Bag, CaptureOptions, Job, MapDocument, OccupancyStatus } from './types';
 import { STATUS } from './job_status';
 import { Field, Icon, Modal } from './ui';
 
@@ -27,10 +27,11 @@ function PreparationStep({ index, name, state, status, job, action, onAction, di
 interface PreparationProps {
   doc: MapDocument | null; options: CaptureOptions | null; loading: boolean; error: string;
   pointcloudReady: boolean; dirty: boolean; busy: boolean; stageJob?: Job; offlineJob?: Job;
+  occupancy: OccupancyStatus | null; onOccupancy: () => void;
   onBuild: () => void; onVgl: () => void; onCapture: () => void; onEdit: () => void; onRefresh: () => void;
 }
 export function PreparationPanel({ doc, options, loading, error, pointcloudReady, dirty, busy, stageJob, offlineJob,
-  onBuild, onVgl, onCapture, onEdit, onRefresh }: PreparationProps) {
+  occupancy, onOccupancy, onBuild, onVgl, onCapture, onEdit, onRefresh }: PreparationProps) {
   const workLocked = busy || !!offlineJob;
   const vglReady = options?.vgl_ready === true;
   const checked = !!options && !loading && !error;
@@ -61,6 +62,14 @@ export function PreparationPanel({ doc, options, loading, error, pointcloudReady
       <PreparationStep index="04" name="HDMap編集" state={hdmapState}
         status={!pointcloudReady ? '点群の取得後' : dirty ? '未保存' : hasEdits ? '編集点を保存済み' : '編集可能'}
         action={hasEdits ? '編集を続ける' : '編集を始める'} onAction={onEdit} disabled={busy || !pointcloudReady}/>
+      <PreparationStep index="05" name="Occupancy Grid（任意）"
+        state={occupancy?.overlay ? 'complete' : occupancy?.ready ? 'ready' : doc && !occupancy ? 'unknown' : 'blocked'}
+        status={occupancy?.overlay ? '作成済み' : !doc ? '地図の作成後' : !occupancy ? '確認中' : occupancy.ready ? '未作成' : '準備が必要'}
+        job={stageJob?.action === 'occupancy' ? stageJob : undefined}
+        action={occupancy?.overlay ? undefined : 'Occupancy Grid を作成'} onAction={onOccupancy}
+        disabled={workLocked || !occupancy?.ready}
+        detail={occupancy?.overlay ? 'キャンバス下部の「Occupancy Grid」で表示できます。'
+          : occupancy?.issue || '保存画像から深度を推定し、編集用の背景を作ります。処理には時間がかかります。'}/>
     </ol>
     {offlineJob && offlineJob.id !== stageJob?.id && <p className="small-note">{offlineJob.title}（{STATUS[offlineJob.status] ?? offlineJob.status}）</p>}
   </section>;

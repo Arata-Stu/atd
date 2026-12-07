@@ -184,6 +184,7 @@ def decode_records(records, *, pico_topic=PICO_TOPIC, imu_topics=IMU_TOPICS,
     if len(camera_frames) != len(camera_info_topics) or len(set(camera_frames)) != len(camera_frames):
         raise ValueError('explicit distinct stereo frames and CameraInfo topics are required')
     sensor_records, rejected, observed_camera_frames = [], [], {}
+    right_info_in_left_frame = 0
     coverage = {topic: dict(received=0, accepted=0, rejected=0, first_stamp=None, last_stamp=None, frames=[])
                 for topic in imu_topics}
     for index, record in enumerate(records):
@@ -206,9 +207,18 @@ def decode_records(records, *, pico_topic=PICO_TOPIC, imu_topics=IMU_TOPICS,
             if kind != 'sensor_msgs/msg/CameraInfo':
                 raise ValueError('wrong CameraInfo type')
             frame = _frame(field(field(message, 'header'), 'frame_id'))
-            expected = camera_frames[camera_info_topics.index(topic)]
+            side = camera_info_topics.index(topic)
+            expected = camera_frames[side]
             if frame != expected:
-                raise ValueError('recorded CameraInfo frame differs from explicit stereo frame: ' + topic)
+                # RealSense records right CameraInfo in the left optical frame;
+                # the negative horizontal projection offset carries the baseline.
+                projection = message.get('p', ()) if isinstance(message, dict) else message.p
+                if not (tuple(camera_info_topics) == CAMERA_INFO_TOPICS and side == 1
+                        and frame == camera_frames[0] and len(projection) == 12
+                        and math.isfinite(projection[3]) and projection[3] < 0.):
+                    raise ValueError(f'recorded CameraInfo frame differs from explicit stereo frame: {topic} '
+                                     f'(expected={expected!r}, recorded={frame!r})')
+                right_info_in_left_frame += 1
             stamp_seconds(field(field(message, 'header'), 'stamp'))
             observed_camera_frames[topic] = frame
     # A body-frame TUM does not excuse missing measured body/camera connectivity.
@@ -326,6 +336,7 @@ def decode_records(records, *, pico_topic=PICO_TOPIC, imu_topics=IMU_TOPICS,
                                 base_frame=expected_base_frame, camera_frame=expected_camera_frame,
                                 camera_frames=list(camera_frames), max_gap_s=max_gap_s,
                                 observed_camera_frames=observed_camera_frames,
+                                realsense_right_info_in_left_frame=right_info_in_left_frame,
                                 imu_coverage=coverage,
                                 imu_covariance_retained=include_imu_covariance,
                                 imu_acceleration='raw specific force; gravity and sensor lever arm not corrected',

@@ -143,6 +143,28 @@ class InputsTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'CameraInfo frame'):
             decode_records(records)
 
+    def test_realsense_right_camera_info_can_use_left_optical_frame_with_baseline(self):
+        records = fixture()
+        right_info = records[2]['message']
+        right_info['header']['frame_id'] = CAMERA_FRAMES[0]
+        right_info['p'] = [450., 0., 320., -43., 0., 450., 240., 0., 0., 0., 1., 0.]
+        provenance = decode_records(records)['provenance']
+        self.assertEqual(provenance['observed_camera_frames'][CAMERA_INFO_TOPICS[1]], CAMERA_FRAMES[0])
+        self.assertEqual(provenance['camera_frames'], list(CAMERA_FRAMES))
+        self.assertEqual(provenance['realsense_right_info_in_left_frame'], 1)
+
+        missing_right_tf = copy.deepcopy(records)
+        transforms = missing_right_tf[0]['message']['transforms']
+        transforms[:] = [tf for tf in transforms if tf['child_frame_id'] != CAMERA_FRAMES[1]]
+        with self.assertRaisesRegex(ValueError, 'missing directed static TF.*infra2'):
+            decode_records(missing_right_tf)
+
+        for offset in (0., 43., float('nan')):
+            with self.subTest(offset=offset):
+                right_info['p'][3] = offset
+                with self.assertRaisesRegex(ValueError, 'CameraInfo frame.*recorded='):
+                    decode_records(records)
+
     def test_static_duplicate_sign_and_nonunit_rejection(self):
         edge = dict(parent='a', child='b', translation=[1, 0, 0], rotation=[0, 0, 0, 1])
         graph = StaticTransformGraph([edge, dict(edge, rotation=[0, 0, 0, -1])])

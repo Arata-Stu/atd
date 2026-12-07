@@ -100,7 +100,7 @@ Pico は同じ連続区間の直前値を用い、未来の入力や再接続を
 
 ## 入力値の意味
 
-bag reader は `/vehicle/pico/telemetry`、生の accel／gyro、`/tf_static` と左右の CameraInfo を読む。topic 型と CameraInfo の実 frame を照合し、元の message stamp と bag 受信時刻を別に保持する。左右 IR の画像 payload は読まず、外部の VSLAM 姿勢を使う。
+bag reader は `/vehicle/pico/telemetry`、生の accel／gyro、`/tf_static` と左右の CameraInfo を読む。topic 型と CameraInfo の実 frame を照合し、元の message stamp と bag 受信時刻を別に保持する。D455 の右 CameraInfo が左光学フレームを使う場合は、右の水平投影オフセット `P[3]` が有限の負値であり、左右それぞれの光学フレームが車体の静的 TF に接続していることを確認する。左右 IR の画像 payload は読まず、外部の VSLAM 姿勢を使う。
 
 bag には `base_link → camera_link` と左右 optical frame への静的な連結が必要で、姿勢ファイルが `base_link` を表す場合も取付 TF の不足を免除しない。静的 TF の多重親・循環・値の競合、static な `map`／`odom` 辺は拒否する。Pico の session・sequence・基板時計の進行、ROS stamp の逆行や重複も検査する。
 

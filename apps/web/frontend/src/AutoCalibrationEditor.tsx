@@ -1,11 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
-import type { FormEvent } from 'react';
+import type { FormEvent, ReactNode } from 'react';
 import { api } from './api';
+import { AnalyzedActuators } from './AnalyzedActuators';
+import type { MeasurementPoint } from './AnalyzedActuators';
 import { TableSelect, TablesNotice, useSpeedTables } from './SpeedComparison';
 import { Field, Icon } from './ui';
 import './auto_calibration.css';
 
-type Point = [string, string];
+type Point = MeasurementPoint;
+type PicoSample = {ch2_raw: number; esc_us: number; servo_us: number; serial: string; skew_ms: number};
 type Draft = {
   steering: Point[]; throttle: Point[]; brakeLevel: string; brakeHold: string;
   table: string; speedLimit: string;
@@ -28,13 +31,15 @@ function readDraft(): Draft {
   return emptyDraft;
 }
 
-function PointRows({title, description, rows, labels, onChange, minRows, ranges, angleFromRadius}: {
+function PointRows({title, description, rows, labels, onChange, minRows, ranges, angleFromRadius, children}: {
   title: string; description: string; rows: Point[]; labels: [string, string]; onChange: (rows: Point[]) => void;
   minRows: number; ranges: [[number, number, number | 'any'], [number, number, number | 'any']];
   angleFromRadius?: number;
+  children?: ReactNode;
 }) {
   return <fieldset className="auto-calibration-points"><legend>{title}</legend>
     <p>{description}</p>
+    {children}
     {rows.map((row, index) => <div className="auto-calibration-row" key={index}>
       {labels.map((label, column) => <Field key={label} label={label}>
         <input type="number" required aria-label={`${label} ${index + 1}`} value={row[column]}
@@ -55,7 +60,7 @@ function PointRows({title, description, rows, labels, onChange, minRows, ranges,
   </fieldset>;
 }
 
-export function AutoCalibrationEditor({measuredWheelbase}: {measuredWheelbase?: string}) {
+export function AutoCalibrationEditor({measuredWheelbase, analysisRun}: {measuredWheelbase?: string; analysisRun?: string}) {
   const section = useRef<HTMLElement>(null);
   useEffect(() => {
     if (new URLSearchParams(window.location.hash.split('?')[1]).get('view') === 'auto-drive') {
@@ -67,6 +72,9 @@ export function AutoCalibrationEditor({measuredWheelbase}: {measuredWheelbase?: 
   const [radius, setRadius] = useState(''), [wheelbase, setWheelbase] = useState<string | null>(null);
   const [side, setSide] = useState('right');
   const [copied, setCopied] = useState(false);
+  const [sample, setSample] = useState<PicoSample | null>(null);
+  const [reading, setReading] = useState(false);
+  const [inputMessage, setInputMessage] = useState('');
   const tables = useSpeedTables();
   const wheelbaseInput = wheelbase ?? measuredWheelbase ?? '';
   const wheelbaseMm = Number(wheelbaseInput), radiusM = Number(radius);
@@ -81,6 +89,43 @@ export function AutoCalibrationEditor({measuredWheelbase}: {measuredWheelbase?: 
   function change(values: Partial<Draft>) {
     setDraft(current => ({...current, ...values}));
     setYaml(''); setError(''); setCopied(false);
+  }
+
+  function importPoints(kind: 'steering' | 'throttle', points: Point[]) {
+    const rows = [...draft[kind]];
+    for (const point of points) {
+      const matching = rows.findIndex(([input]) => input && Number(input) === Number(point[0]));
+      const placeholder = rows.findIndex(([input, output]) => !input && output === point[1]);
+      const empty = rows.findIndex(([input, output]) => !input && !output);
+      const index = [matching, placeholder, empty].find(index => index >= 0) ?? rows.length;
+      if (index >= 50) return '入力できる測定点は50行までです。不要な行を削除してください。';
+      rows[index] = point;
+    }
+    change({[kind]: rows});
+    return `${points.length} 点を入力しました。`;
+  }
+
+  async function readPico(fillNeutral: boolean) {
+    if (reading || busy) return;
+    setReading(true); setSample(null); setInputMessage('');
+    try {
+      const {sample: observed, reason} = await api<{sample: PicoSample | null; reason: string}>('vehicle/auto-calibration-input');
+      if (!observed) throw new Error(reason || 'Pico の校正入力を取得できませんでした。');
+      setSample(observed);
+      if (!fillNeutral) return;
+      if (observed.esc_us !== 1500) throw new Error('プロポのスロットルを中立に戻し、ESC PWM が 1500 µs になってから取得してください。');
+      const throttle = [...draft.throttle];
+      const neutral = throttle.findIndex(([, pwm]) => Number(pwm) === 1500);
+      const empty = throttle.findIndex(([raw, pwm]) => !raw && !pwm);
+      const index = neutral >= 0 ? neutral : empty >= 0 ? empty : throttle.length;
+      if (index >= 50) throw new Error('測定点を1行空けてから中立値を取得してください。');
+      if (throttle.some(([raw], i) => i !== index && raw !== '' && Number(raw) === observed.ch2_raw))
+        throw new Error('同じ CH2 raw の行がすでにあります。既存の測定点を確認してください。');
+      throttle[index] = [String(observed.ch2_raw), String(observed.esc_us)];
+      change({throttle});
+      setInputMessage(`前進スロットルの ${index + 1} 行目に中立値を入力しました。`);
+    } catch (e) { setInputMessage((e as Error).message); }
+    finally { setReading(false); }
   }
 
   async function preview(event: FormEvent) {
@@ -115,7 +160,8 @@ export function AutoCalibrationEditor({measuredWheelbase}: {measuredWheelbase?: 
     <div className="card-heading"><h3 id="auto-calibration-heading">自動走行の出力校正</h3></div>
     <form className="calibration-card-body" onSubmit={preview}>
       <p>同じ車両で測った入力と出力の対応から <code>auto_drive.yaml</code> を作成します。</p>
-      <fieldset disabled={busy} className="auto-calibration-inputs">
+      <fieldset disabled={busy || reading} className="auto-calibration-inputs">
+        {analysisRun && <AnalyzedActuators key={analysisRun} runId={analysisRun} onApply={importPoints}/>}
         <details className="calibration-optional">
           <summary>実測した旋回半径から舵角を計算</summary>
           <div className="auto-calibration-brake">
@@ -136,7 +182,18 @@ export function AutoCalibrationEditor({measuredWheelbase}: {measuredWheelbase?: 
           onChange={steering => change({steering})}/>
         <PointRows title="前進スロットル" description="プロポ手動操作中の中立と前進について、同時刻の CH2 raw と Pico 報告 ESC PWM を入力します。"
           rows={draft.throttle} minRows={2} labels={['CH2 raw', 'ESC PWM [µs]']}
-          ranges={[[0, 2047, 1], [1000, 1500, 1]]} onChange={throttle => change({throttle})}/>
+          ranges={[[0, 2047, 1], [1000, 1500, 1]]} onChange={throttle => change({throttle})}>
+          <div className="auto-calibration-capture">
+            <p>Jetson の <code>manual</code> を起動し、プロポ側で停車した状態で中立値を取得できます。</p>
+            <div className="button-row wrapping">
+              <button type="button" className="button small" onClick={() => void readPico(false)}>Pico の値を取得</button>
+              <button type="button" className="button small" onClick={() => void readPico(true)}>中立値を取得して入力</button>
+            </div>
+            {sample && <p>取得値 · CH2 raw <strong>{sample.ch2_raw}</strong> · ESC <strong>{sample.esc_us} µs</strong>
+              {' · '}サーボ {sample.servo_us} µs · 時刻差 {sample.skew_ms} ms · Pico {sample.serial}</p>}
+            <p role="status">{reading ? 'Jetson から取得中…' : inputMessage}</p>
+          </div>
+        </PointRows>
         <fieldset className="auto-calibration-points"><legend>ブレーキ</legend>
           <p>ESC 試験で低速から後退せず停止できた、連続した一回の制動を入力します。</p>
           <div className="auto-calibration-brake">
@@ -157,7 +214,7 @@ export function AutoCalibrationEditor({measuredWheelbase}: {measuredWheelbase?: 
             value={draft.speedLimit} onChange={e => change({speedLimit: e.target.value})}/></Field>}
         </fieldset>
       </fieldset>
-      <button type="submit" className="button primary" disabled={busy}>{busy ? '確認中…' : '入力を確認して YAML を作成'}</button>
+      <button type="submit" className="button primary" disabled={busy || reading}>{busy ? '確認中…' : '入力を確認して YAML を作成'}</button>
       {error && <p className="inline-note" role="alert">{error}</p>}
       {yaml && <div className="auto-calibration-result">
         <p role="status">{draft.table ? '入力値と選択した FF 表の組み合わせを確認しました。' : '入力値を確認しました。速度 FF 表との照合は未実施です。'}</p>

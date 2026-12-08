@@ -156,6 +156,11 @@ def rpm_calibration(request: Request):
     return call(request, '/vehicle/rpm-calibration')
 
 
+@router.get('/vehicle/auto-calibration-input')
+def auto_calibration_input(request: Request):
+    return call(request, '/vehicle/auto-calibration-input')
+
+
 @router.post('/vehicle/rpm-calibration')
 def measure_rpm(request: Request, body: dict):
     return call(request, '/vehicle/rpm-calibration', 'POST', body)

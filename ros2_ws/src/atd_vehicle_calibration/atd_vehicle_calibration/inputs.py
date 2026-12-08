@@ -13,6 +13,8 @@ IMU_TOPICS = ('/camera/camera/accel/sample', '/camera/camera/gyro/sample')
 CAMERA_FRAMES = ('camera_infra1_optical_frame', 'camera_infra2_optical_frame')
 CAMERA_INFO_TOPICS = ('/camera/camera/infra1/camera_info', '/camera/camera/infra2/camera_info')
 PICO_TYPE = 'atd_interfaces/msg/PicoTelemetry'
+OUTPUT_TOPIC = '/vehicle/joy_drive/status'
+OUTPUT_TYPE = 'atd_interfaces/msg/JoyDriveStatus'
 IMU_TYPE = 'sensor_msgs/msg/Imu'
 TF_TYPE = 'tf2_msgs/msg/TFMessage'
 
@@ -163,6 +165,19 @@ def _pico(message, bag_stamp):
     return result
 
 
+def _pwm_report(message):
+    header = field(message, 'header')
+    if field(header, 'frame_id') != 'pico':
+        raise ValueError('unexpected Pico PWM report frame')
+    stamp = stamp_seconds(field(header, 'stamp'))
+    serial, session = field(message, 'serial'), field(message, 'session_id')
+    servo, esc = (_integer(field(message, name), 2000) for name in ('servo_us', 'esc_us'))
+    valid = (field(message, 'has_report') is True and isinstance(serial, str) and bool(serial)
+             and isinstance(session, str) and bool(session) and field(message, 'active_path') == 1
+             and field(message, 'fault_bits') == 0 and min(servo, esc) >= 1000)
+    return dict(stamp=stamp, serial=serial, session=session, servo_us=servo, esc_us=esc, valid=valid)
+
+
 def _rotate_covariance(covariance, rotation):
     values = finite_vector(covariance, 9)
     if values[0] < 0:
@@ -183,7 +198,7 @@ def decode_records(records, *, pico_topic=PICO_TOPIC, imu_topics=IMU_TOPICS,
     graph = StaticTransformGraph()
     if len(camera_frames) != len(camera_info_topics) or len(set(camera_frames)) != len(camera_frames):
         raise ValueError('explicit distinct stereo frames and CameraInfo topics are required')
-    sensor_records, rejected, observed_camera_frames = [], [], {}
+    sensor_records, rejected, observed_camera_frames, pwm = [], [], {}, []
     right_info_in_left_frame = 0
     coverage = {topic: dict(received=0, accepted=0, rejected=0, first_stamp=None, last_stamp=None, frames=[])
                 for topic in imu_topics}
@@ -196,6 +211,19 @@ def decode_records(records, *, pico_topic=PICO_TOPIC, imu_topics=IMU_TOPICS,
                 transform = field(tf, 'transform')
                 graph.add(dict(parent=field(field(tf, 'header'), 'frame_id'), child=field(tf, 'child_frame_id'),
                                translation=_xyz(field(transform, 'translation')), rotation=_quat(field(transform, 'rotation'))))
+        elif topic == OUTPUT_TOPIC:
+            try:
+                if kind == OUTPUT_TYPE:
+                    if 'decode_error' in record:
+                        raise ValueError(record['decode_error'])
+                    # A disconnect notification has no source timestamp; its bag time is a barrier only.
+                    if field(message, 'has_report') is False:
+                        pwm.append(dict(stamp=record['bag_stamp_ns'] * 1e-9, valid=False))
+                    else:
+                        pwm.append(_pwm_report(message))
+            except (ValueError, KeyError, AttributeError, TypeError) as error:
+                rejected.append(dict(source=topic, index=index, reason=str(error)))
+                pwm.append(dict(stamp=record['bag_stamp_ns'] * 1e-9, valid=False))
         elif topic == pico_topic or topic in imu_topics:
             expected_type = PICO_TYPE if topic == pico_topic else IMU_TYPE
             if kind != expected_type:
@@ -331,7 +359,7 @@ def decode_records(records, *, pico_topic=PICO_TOPIC, imu_topics=IMU_TOPICS,
             rejected.append(dict(source=topic, index=index, reason=str(error)))
             if topic in coverage:
                 coverage[topic]['rejected'] += 1
-    return dict(pico=pico, imu=imu, static_transforms=graph.records(), rejected=rejected,
+    return dict(pico=pico, imu=imu, pwm=pwm, static_transforms=graph.records(), rejected=rejected,
                 provenance=dict(clock='ROS source header seconds; Pico board_us is an independent uptime',
                                 base_frame=expected_base_frame, camera_frame=expected_camera_frame,
                                 camera_frames=list(camera_frames), max_gap_s=max_gap_s,
@@ -385,6 +413,9 @@ def read_bag(bag_path, **options):
     imu_topics = options.get('imu_topics', IMU_TOPICS)
     metadata, required = inspect_metadata(path, pico_topic=options.get('pico_topic', PICO_TOPIC), imu_topics=imu_topics,
                                           camera_info_topics=options.get('camera_info_topics', CAMERA_INFO_TOPICS))
+    if any(entry['topic_metadata']['name'] == OUTPUT_TOPIC and entry['topic_metadata']['type'] == OUTPUT_TYPE
+           for entry in metadata['topics_with_message_count']):
+        required[OUTPUT_TOPIC] = OUTPUT_TYPE
     classes = {name: get_message(kind) for name, kind in required.items()}
     def records(selected):
         reader = rosbag2_py.SequentialReader()
@@ -393,7 +424,14 @@ def read_bag(bag_path, **options):
         reader.set_filter(rosbag2_py.StorageFilter(topics=list(selected)))
         while reader.has_next():
             topic, raw, stamp = reader.read_next()
-            yield dict(topic=topic, type=required[topic], message=deserialize_message(raw, classes[topic]), bag_stamp_ns=stamp)
+            try:
+                message = deserialize_message(raw, classes[topic])
+            except Exception as error:
+                if topic != OUTPUT_TOPIC:
+                    raise
+                yield dict(topic=topic, type=required[topic], message={}, bag_stamp_ns=stamp, decode_error=str(error))
+            else:
+                yield dict(topic=topic, type=required[topic], message=message, bag_stamp_ns=stamp)
     first_pass = [topic for topic in required if topic not in imu_topics]
     result = decode_records(records(first_pass), imu_records=records(imu_topics), **options)
     if (set(sample['kind'] for sample in result['imu']) != {'accel', 'gyro'}

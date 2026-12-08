@@ -135,3 +135,26 @@ def drive_monitor(cache, joy_gid, feedback_gid, pico_gid, now):
         else:
             reason = board.pop('driver_reason')
         return dict(joy=joy, joy_reason=joy_reason, board=board, board_reason=reason)
+
+
+def calibration_input(cache, feedback_gid, pico_gid, now):
+    with cache.lock:
+        rc = cache.propo_status()
+        board, reason = _current(cache.get('manual_feedback'), feedback_gid, now, CDC0_TIMEOUT_S, 'Pico CDC0')
+    if board is None:
+        return dict(sample=None, reason=f'{reason}。Jetson の manual 起動を確認してください。')
+    source = rc['board']
+    if not rc['rc_valid'] or not source or not pico_gid or source.get('publisher_gid') != pico_gid:
+        return dict(sample=None, reason='有効なプロポ入力を待っています。')
+    raw = source['telemetry']
+    if (raw.get('active_path') != 1 or raw.get('fault_bits') != 0 or board['control_source'] != 'propo'
+            or board['pwm_enabled'] is not True):
+        return dict(sample=None, reason='Pico の操作権をプロポ側にし、正常な PWM 出力を確認してください。')
+    stamp = raw.get('stamp')
+    if (not isinstance(raw.get('serial'), str) or raw['serial'].casefold() != board['serial'].casefold()
+            or type(stamp) not in (int, float)
+            or not math.isfinite(stamp) or not 0 < stamp <= now or now - stamp >= CDC0_TIMEOUT_S
+            or abs(stamp - board['stamp']) > .075):
+        return dict(sample=None, reason='同じ Pico の時刻が近い CH2 入力と PWM 出力を待っています。')
+    return dict(sample=dict(ch2_raw=raw['channels'][1], esc_us=board['esc_us'], servo_us=board['servo_us'],
+                            serial=board['serial'], skew_ms=round(abs(stamp - board['stamp']) * 1000)), reason='')

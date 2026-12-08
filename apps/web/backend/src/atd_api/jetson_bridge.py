@@ -52,6 +52,7 @@ allowed = {
     '/propo/reload': ('POST',), '/propo/configure': ('POST',),
     '/vehicle/status': ('GET',), '/vehicle/profile': ('GET', 'PUT'),
     '/vehicle/rpm-calibration': ('GET', 'POST'),
+    '/vehicle/auto-calibration-input': ('GET',),
     '/recording/status': ('GET',),
     '/esc/status': ('GET',), '/esc/prepare': ('POST',), '/esc/cancel': ('POST',),
     '/esc/request-start': ('POST',), '/esc/confirm-stopped': ('POST',),

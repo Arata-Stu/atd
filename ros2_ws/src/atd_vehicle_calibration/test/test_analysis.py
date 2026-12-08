@@ -34,6 +34,31 @@ def trajectory(times, **motion):
 
 
 class AnalysisTest(unittest.TestCase):
+    def test_actuator_candidates_reuse_sustained_manual_rows_and_matching_pwm(self):
+        controls, reports, motion = [], [], []
+        for phase, (speed, yaw, raw, servo, esc) in enumerate([
+                (0., 0., 1000, 1495, 1500), (1., -.4, 900, 1350, 1450),
+                (1., 0., 900, 1495, 1450), (1., .4, 850, 1650, 1400)]):
+            for index in range(8):
+                stamp = 10. + phase * 2 + index * .1
+                controls.append(pico(stamp, throttle_raw=raw))
+                motion.append(vo(stamp, vx=speed, yaw=yaw))
+                reports.extend(dict(stamp=stamp + offset, valid=True, session='cdc0', serial='PICO_SERIAL',
+                                    servo_us=servo, esc_us=esc) for offset in (-.01, .01))
+        bag = dict(pico=controls, pwm=reports)
+        rows, summary = analyze(bag, dict(samples=motion), wheelbase_m=.25)
+        assert rows[0]['esc_us'] == 1500
+        candidates = summary['actuator_candidates']
+        assert [p['angle_deg'] for p in candidates['steering']] == [-5.711, 0., 5.711]
+        assert [(p['ch2_raw'], p['esc_us']) for p in candidates['forward_throttle']] == [
+            (850, 1400), (900, 1450), (1000, 1500)]
+        for report in reports[-16:]:
+            report['serial'] = 'another-pico'
+        _, summary = analyze(bag, dict(samples=motion), wheelbase_m=.25)
+        assert [p['servo_us'] for p in summary['actuator_candidates']['steering']] == [1350, 1495]
+        _, summary = analyze(dict(pico=controls), dict(samples=motion), wheelbase_m=.25)
+        assert summary['actuator_candidates']['status'] == 'missing_pwm'
+
     def test_observed_raw_input_does_not_assume_center_or_forward_sign(self):
         rows, summary = analyze(inputs([1.0], steering_raw=40, throttle_raw=25), trajectory([1.0], vx=2, ax=.8, yaw=.4))
         row = rows[0]

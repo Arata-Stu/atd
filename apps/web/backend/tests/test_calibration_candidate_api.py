@@ -102,6 +102,24 @@ def test_auto_drive_export_checks_measured_points_and_optional_ff_range(api):
     assert answer.status_code == 400 and 'カバーしていません' in answer.json()['detail']
 
 
+def test_actuator_candidates_are_read_from_the_selected_analysis_without_changing_ff(api):
+    path = api.app.state.store.result_root / 'runs/vehicle_calibration/trial/summary.json'
+    from atd_api.store import read_json
+    original_ff = api.get(ROOT + 'candidates').json()['proposal_sha256']
+    url = ROOT + 'actuator-candidates'
+    assert api.get(url).json()['status'] == 'missing_pwm'
+    summary = read_json(path)
+    del summary['analysis']['actuator_candidates']
+    atomic_json(path, summary)
+    assert api.get(url).json()['status'] == 'older_report'
+    points = dict(status='available', wheelbase_m=.25, steering=[dict(angle_deg=0., servo_us=1490, samples=18)],
+                  forward_throttle=[dict(ch2_raw=992, esc_us=1500, samples=12)])
+    summary['analysis']['actuator_candidates'] = points
+    atomic_json(path, summary)
+    assert api.get(url).json() == dict(points, run_id='trial', bag='day/test')
+    assert api.get(ROOT + 'candidates').json()['proposal_sha256'] == original_ff
+
+
 def test_reviewed_speed_table_is_reusable_and_bound_to_its_source(api, monkeypatch):
     import json
     from atd_api import jetson_bridge, live_input

@@ -34,7 +34,10 @@ from .rpm_calibration import RpmCalibration
 from .realsense import ingress_sample
 from .jetson_overview import JetsonLoadWindow, recent_joy, recent_recording
 from .ftg_preview import live_preview, observation as ftg_observation
-from .drive_monitor import CDC0_TIMEOUT_S, CDC1_DEFAULT_TIMEOUT_S, drive_monitor, joy_sample, publisher_gid, receive_feedback
+from .drive_monitor import (
+    CDC0_TIMEOUT_S, CDC1_DEFAULT_TIMEOUT_S, calibration_input, drive_monitor,
+    joy_sample, publisher_gid, receive_feedback,
+)
 from .gazebo import GazeboDriveWindow, ground_truth_sample, live_gazebo_sample, vehicle_hold_sample
 from .core import Cache, ProfileStore, TeleopProfileStore, PropoProfileStore, VehicleProfileStore, prepare_parameter_value
 
@@ -654,6 +657,9 @@ class BridgeNode(ObservationNode):
                 return self.propo_profiles.write(body.get('profile'), body.get('revision'), self.cache.propo_status())
             if path in ('/propo/reload', '/propo/configure') and method == 'POST':
                 return self.configure_propo(path, body)
+            if path == '/vehicle/auto-calibration-input' and method == 'GET':
+                return calibration_input(self.cache, self.observation_gid('joy_drive_status_topic', '/atd_joy_drive'),
+                                         self.observation_gid('pico_status_topic', '/atd_vehicle_interface'), time.time())
             if path == '/vehicle/rpm-calibration':
                 gid = self.observation_gid('pico_status_topic', '/atd_vehicle_interface')
                 board = self.cache.propo_status()['board']

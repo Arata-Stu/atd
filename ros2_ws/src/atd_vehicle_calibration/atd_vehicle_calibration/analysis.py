@@ -1,4 +1,4 @@
-"""Pure, offline response analysis. No ROS, fitting, actuator mapping, or file I/O.
+"""Pure, offline response analysis. No ROS or file I/O.
 
 Motion is evaluated at the rear-axle/body origin by motion.estimate_motion.
 Pico is held from the most recent *past* sample; IMU is nearest in the same
@@ -8,6 +8,8 @@ from bisect import bisect_left, bisect_right
 from collections import Counter, defaultdict
 import math
 from statistics import mean, median, pstdev
+
+from .actuators import PwmStream, candidates as actuator_candidates
 
 
 def _number(value):
@@ -169,7 +171,9 @@ def _motion_reason(sample):
 def _empty_row(sample):
     row = dict(stamp=sample.get('stamp') if _number(sample.get('stamp')) else None, motion_valid=False,
                valid=False, reason='', segment=None, motion_segment=sample.get('segment'), pico_segment=None,
-               steering_raw=None, throttle_raw=None, pico_age_s=None, vo_vx_mps=None, vo_ax_mps2=None,
+               steering_raw=None, throttle_raw=None, pico_age_s=None, pwm_stamp=None, pwm_serial=None,
+               servo_us=None, esc_us=None,
+               vo_vx_mps=None, vo_ax_mps2=None,
                vo_yaw_rate_rps=None, speed_mps=None, curvature_inv_m=None, equivalent_steering_rad=None,
                imu_gyro_z_rps=None, imu_gyro_dt_s=None, imu_accel_x_specific_mps2=None,
                imu_accel_y_specific_mps2=None, imu_accel_z_specific_mps2=None, imu_accel_dt_s=None,
@@ -324,6 +328,7 @@ def analyze(bag, motion, *, wheelbase_m=None, max_sync_s=0.05, max_gap_s=0.2, mi
         if key in motion.get('provenance', {}) and motion['provenance'][key] != expected:
             raise ValueError('motion provenance must use odom / base_link')
     pico = _PicoStream(bag.get('pico', []), max_gap_s, max_sync_s)
+    pwm = PwmStream(bag.get('pwm', []))
     imu = _ImuStream(bag.get('imu', []))
     rows, segment = [], -1
     previous_stamp, previous_key, highest_stamp = None, None, -math.inf
@@ -388,6 +393,8 @@ def analyze(bag, motion, *, wheelbase_m=None, max_sync_s=0.05, max_gap_s=0.2, mi
             segment += 1
         previous_key, previous_stamp = key, stamp
         row.update(valid=True, segment=segment)
+        if pwm.times:
+            row.update(pwm.match(control, stamp))
         rows.append(row)
     episodes = _episodes(rows, min_regime_duration_s, raw_stability_tolerance)
     usable = [row for row in rows if row['valid']]
@@ -438,5 +445,6 @@ def analyze(bag, motion, *, wheelbase_m=None, max_sync_s=0.05, max_gap_s=0.2, mi
                        start=group[0]['stamp'], end=group[-1]['stamp'], duration_s=group[-1]['stamp']-group[0]['stamp'],
                        samples=len(group)) for identifier, group in segment_rows.items()], episodes=episodes)
     summary['responses'] = _tables(rows, episodes, raw_bin_width, edges, min_speed_mps, steady_accel_mps2)
+    summary['actuator_candidates'] = actuator_candidates(rows, pwm.reports, wheelbase_m, min_speed_mps)
     summary['validation'] = _validation(summary, reference_summary)
     return rows, summary

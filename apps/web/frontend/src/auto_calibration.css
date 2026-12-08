@@ -5,6 +5,13 @@
 .auto-calibration-points legend { font-size: 13px; color: #284d37; font-weight: 650; padding-inline: 5px; }
 .auto-calibration-points p { margin: 0 0 8px; }
 .auto-calibration-points .field { margin: 0; }
+.auto-calibration-candidate-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr)); gap: 12px; }
+.auto-calibration-candidate { min-width: 0; }
+.auto-calibration-candidate h4 { margin: 8px 0; font-size: 13px; }
+.auto-calibration-candidate input[type="checkbox"] { width: auto; }
+.auto-calibration-capture { margin: 0 0 12px; padding: 8px 10px 1px; border: 1px solid var(--line); border-radius: 5px; }
+.auto-calibration-capture p { margin-top: 4px; overflow-wrap: anywhere; }
+.auto-calibration-capture p:empty { margin: 0; }
 .auto-calibration-row, .auto-calibration-brake {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 12rem)) auto;

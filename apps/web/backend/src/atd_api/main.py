@@ -197,6 +197,10 @@ def create_app(record_root=None, result_root=None, static_dir=None):
     def calibration_candidates(run_id: str):
         return calibration.candidates(store, run_id)
 
+    @app.get('/api/calibration/runs/{run_id}/actuator-candidates')
+    def calibration_actuator_candidates(run_id: str):
+        return calibration.actuator_candidates(store, run_id)
+
     @app.get('/api/calibration/runs/{run_id}/feedforward.json')
     def calibration_feedforward(run_id: str, proposal_sha256: str):
         return JSONResponse(content=calibration.feedforward_document(store, run_id, proposal_sha256),

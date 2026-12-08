@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 from atd_vehicle_calibration.inputs import (
     CAMERA_FRAMES, CAMERA_INFO_TOPICS, IMU_TOPICS, IMU_TYPE, PICO_TOPIC, PICO_TYPE,
-    TF_TYPE, StaticTransformGraph, decode_records, finite_vector, read_bag,
+    OUTPUT_TOPIC, OUTPUT_TYPE, TF_TYPE, StaticTransformGraph, decode_records, finite_vector, read_bag,
 )
 
 
@@ -193,7 +193,9 @@ class InputsTest(unittest.TestCase):
         self.assertTrue(all(type(v) is float for v in result['imu'][0]['covariance_body']))
 
     def test_ros_adapter_uses_source_stamps_and_actual_types(self):
-        records = fixture()
+        report = dict(header=dict(stamp=stamp(100.01), frame_id='pico'), serial='serial1', session_id='link',
+                      has_report=True, active_path=1, fault_bits=0, servo_us=1505, esc_us=1500)
+        records = fixture() + [record(OUTPUT_TOPIC, OUTPUT_TYPE, report, 100.02)]
         all_topics = {r['topic']: r['type'] for r in records}
         metadata = dict(storage_identifier='mcap', topics_with_message_count=[
             dict(topic_metadata=dict(name=name, type=kind), message_count=sum(r['topic'] == name for r in records))
@@ -225,6 +227,8 @@ class InputsTest(unittest.TestCase):
             result = read_bag(folder)
             self.assertEqual(result['pico'][1]['stamp'], 100.02)
             self.assertAlmostEqual(result['pico'][1]['bag_stamp'], 100.025)
+            self.assertEqual(result['pwm'], [dict(stamp=100.01, serial='serial1', session='link',
+                                                  servo_us=1505, esc_us=1500, valid=True)])
             self.assertEqual(readers[0].storage['storage_id'], 'mcap')
             self.assertEqual(len(readers), 2)
             self.assertFalse(set(readers[0].selection['topics']) & set(IMU_TOPICS))

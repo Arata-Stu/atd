@@ -131,6 +131,18 @@ def artifact(store, run, file):
     return confined(folder, file)
 
 
+def actuator_candidates(store, run):
+    entry = _run_entry(store, run)
+    summary = _report(_run_folder(store, run))
+    points = summary['analysis'].get('actuator_candidates')
+    if points is None:
+        points = dict(status='older_report', steering=[], forward_throttle=[], wheelbase_m=None)
+    if not isinstance(points, dict) or not all(isinstance(points.get(key), list)
+                                               for key in ('steering', 'forward_throttle')):
+        raise ValueError('出力校正の候補を読み込めません')
+    return dict(points, run_id=run, bag=entry['bag'])
+
+
 def candidates(store, run):
     folder = _run_folder(store, run)
     summary = _report(folder)

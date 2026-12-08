@@ -368,6 +368,31 @@ class ManualMonitorTests(unittest.TestCase):
         receiver(100.14)
         self.assertEqual(self.query(100.16)['board']['control_source'], 'propo')
 
+    def test_calibration_snapshot_requires_fresh_manual_input_and_output_from_the_same_board(self):
+        self.status.active_path, self.status.esc_us = 1, 1500
+        self.publish()
+        telemetry = dict(stamp=99.97, age_s=.01, stale=False, serial='ABC', instance_id='usb', rc_valid=True,
+                         sbus_fresh=True, sbus_flags=0, channels=[992, 1003]+[992]*14, active_path=1, fault_bits=0)
+        status = dict(connected=True, streaming=True, serial='ABC', instance_id='usb', telemetry=telemetry)
+
+        def query():
+            self.node.pico_status(types.SimpleNamespace(data=json.dumps(status)), self.info)
+            with patch('atd_web_bridge.node.time.time', return_value=100.01):
+                return self.node.dispatch('/vehicle/auto-calibration-input', 'GET', {})['sample']
+
+        self.assertEqual(query(), dict(ch2_raw=1003, esc_us=1500, servo_us=1400, serial='abc', skew_ms=30))
+        for change in (dict(stamp=99.91), dict(rc_valid=False), dict(active_path=2), dict(fault_bits=1)):
+            before = telemetry.copy()
+            telemetry.update(change)
+            self.assertIsNone(query())
+            telemetry.update(before)
+        status['serial'] = telemetry['serial'] = 'different'
+        self.assertIsNone(query())
+        status['serial'] = telemetry['serial'] = 'ABC'
+        self.status.has_report = False
+        self.publish()
+        self.assertIsNone(query())
+
 
 if __name__ == '__main__':
     unittest.main()

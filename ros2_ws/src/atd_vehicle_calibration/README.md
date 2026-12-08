@@ -75,6 +75,8 @@ CSV の `vo_vx_mps` は前進正・後退負の後輪軸縦速度。除外され
 | `throttle_steady_speed` | 入力が安定した持続区間の CH2 raw と速度 |
 | `steering_response` | CH1 raw・速度帯・前後方向ごとの yaw rate・曲率・任意の等価舵角 |
 
+bag に `/vehicle/joy_drive/status` がある場合は、`analysis.actuator_candidates` に等価舵角とサーボ PWM、CH2 raw と ESC PWM の候補も保存する。同じ Pico のプロポ経路で、入力・VO 時刻を挟む近接報告の PWM が一致した持続区間から求める。候補には独立した基板報告の件数が付き、操舵候補には実測ホイールベースが必要。ESC の停止試験は別に扱う。
+
 各区間・表に標本数と統計量を残し、空のセルは未知として保持する。加速／減速／定常／低速、左／右／直進の区間分けと、入力が安定したかは解析閾値による分類であり、ESC の前進・制動・後退モードを測定した結果ではない。
 
 別の bag で検証する場合は、その bag・姿勢を指定したコマンドに `--reference-summary '/data/results/runs/vehicle_calibration/<基準run>/summary.json'` を追加する。
@@ -88,6 +90,7 @@ CSV の `vo_vx_mps` は前進正・後退負の後輪軸縦速度。除外され
 | `stamp`, `motion_valid`, `valid`, `reason` | 元の運動推定時刻、運動量の可否、応答集計への採用可否、除外理由 |
 | `segment`, `motion_segment`, `pico_segment` | 対応付け・VO・Pico の連続区間 |
 | `steering_raw`, `throttle_raw`, `pico_age_s` | 直前のプロポ受信値と、運動時刻との差 |
+| `pwm_stamp`, `pwm_serial`, `servo_us`, `esc_us` | 照合した最初の CDC0 報告時刻、Pico シリアル、出力報告のパルス幅 [µs] |
 | `vo_vx_mps`, `vo_ax_mps2`, `vo_yaw_rate_rps` | 後輪軸中心の符号付き縦速度、運動学的縦加速度、body angular velocity Z |
 | `curvature_inv_m`, `equivalent_steering_rad` | 十分な速度の区間の曲率、実測ホイールベース指定時の実効舵角 |
 | `imu_accel_*_specific_mps2`, `imu_gyro_z_rps` | 車体軸へ回転したセンサ位置の比力、gyro Z |

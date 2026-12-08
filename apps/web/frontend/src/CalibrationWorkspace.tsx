@@ -197,7 +197,6 @@ export function CalibrationWorkspace({ jobs, onTransfer, onLog, onOpenMap }: {
         {kartTableError && <p className="inline-note" role="alert">{kartTableError}</p>}
       </div>
     </section>
-    <AutoCalibrationEditor measuredWheelbase={wheelbase}/>
     <section className="content-card calibration-history"><div className="card-heading"><h3>解析結果</h3></div>
       <div className="calibration-card-body">{runs.length > 0 && <Field label="保存済みの解析"><select value={run?.id ?? ''} onChange={e => setSelectedRun(e.target.value)}>
           {!run && <option value="">履歴から選択してください</option>}
@@ -208,5 +207,6 @@ export function CalibrationWorkspace({ jobs, onTransfer, onLog, onOpenMap }: {
             setOptions(data => data && ({...data, runs: data.runs.filter(item => item.id !== run.id)})); setRevision(n => n + 1); }}/>}
         {run ? <Result key={run.id} run={run} onOpenMap={onOpenMap}/> : <p className="small-note">{optionsError ? '結果一覧を取得できません。「一覧を更新」から再試行してください。' : !options ? '結果一覧を取得中…' : bag ? '選択した bag の解析結果はまだありません。' : '保存済みの解析結果はありません。'}</p>}</div>
     </section>
+    <AutoCalibrationEditor measuredWheelbase={wheelbase} analysisRun={run?.id}/>
   </div>;
 }

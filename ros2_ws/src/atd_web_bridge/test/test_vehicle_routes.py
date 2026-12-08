@@ -32,6 +32,7 @@ class VehicleRoutesTests(unittest.TestCase):
         self.node.cache = Cache()
         self.node.identity = {'instance_id': 'vehicle-target'}
         self.node.operation_lock = threading.RLock()
+        self.node.observation_lock = threading.Lock()
         self.node.vehicle_profiles = VehicleProfileStore(Path(directory.name) / 'layout.yaml')
         self.profile = self.node.vehicle_profiles.read()['profile']
         self.profile['dimensions']['wheelbase'] = {'value_m': .257, 'source': 'manual'}

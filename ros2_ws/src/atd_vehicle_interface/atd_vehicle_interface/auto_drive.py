@@ -24,7 +24,7 @@ class AutoDriveGate:
         if not map_id or line not in ('raceline', 'centerline', 'custom'):
             raise ValueError('地図 ID と保存済み走行ラインを選択してください')
         if not math.isfinite(max_speed_mps) or not 0 < max_speed_mps <= MAP_DRIVE_MAX_SPEED_MPS:
-            raise ValueError('地図走行の速度上限は 0 より大きく 1.5 m/s 以下で指定してください')
+            raise ValueError(f'地図走行の速度上限は 0 より大きく {MAP_DRIVE_MAX_SPEED_MPS:g} m/s 以下で指定してください')
         self.map_id, self.line, self.max_speed = map_id, line, max_speed_mps
         self.speed_ceiling = max_speed_mps
         self.settings_stamp = 0
@@ -40,6 +40,7 @@ class AutoDriveGate:
         self.host_since = None
         self.requested = self.active = False
         self.fault = ''
+        self.fault_overspeed = None
 
     def retune(self, line, speed_limit, stamp):
         """設定をまたぐ観測を破棄し、切替中も最後の有効な指令の期限を守る。"""
@@ -52,14 +53,14 @@ class AutoDriveGate:
         self.speeds.line = line
         self.switching = self.active
 
-    def invalidate(self, reason):
+    def invalidate(self, reason, overspeed=None):
         for rows in self.samples.values():
             rows.clear()
-        if self.host_since is not None:
-            self.fault = self.fault or reason
+        if self.host_since is not None and not self.fault:
+            self.fault, self.fault_overspeed = reason, overspeed
 
     def receive(self, kind, msg, wall, steady):
-        self.speeds.receive(kind, msg, wall, steady)
+        self.speeds.receive(kind, msg, wall, steady, self.max_speed)
         stamp = msg.header.stamp
         ns = stamp.sec * NS + stamp.nanosec
         is_loc = kind == 'localization'
@@ -102,7 +103,10 @@ class AutoDriveGate:
             if not msg.has_speeds or not 0 < msg.target_speed_mps <= self.max_speed:
                 self.invalidate('目標速度が低速前進の許可範囲外です')
                 return
-            if (not -STANDSTILL_MPS <= msg.estimated_speed_mps <= self.speed_ceiling
+            if math.isfinite(msg.estimated_speed_mps) and msg.estimated_speed_mps > self.speed_ceiling:
+                self.invalidate('推定速度が起動時の速度上限を超えました', msg.estimated_speed_mps)
+                return
+            if (not math.isfinite(msg.estimated_speed_mps) or msg.estimated_speed_mps < -STANDSTILL_MPS
                     or not all(0 <= raw <= 2047 for raw in (msg.feedforward_raw, msg.calculated_raw))):
                 self.invalidate('速度制御が報告した推定速度または CH2 指令が範囲外です')
                 return
@@ -116,7 +120,10 @@ class AutoDriveGate:
             return  # 同じ観測からの再配信で期限を延長しない。
         if is_loc:
             self.velocity = (ns, steady, msg.speed_mps)
-            if not -STANDSTILL_MPS <= msg.speed_mps <= self.speed_ceiling:
+            if msg.speed_mps > self.speed_ceiling:
+                self.invalidate('推定速度が起動時の速度上限を超えました', msg.speed_mps)
+                return
+            if msg.speed_mps < -STANDSTILL_MPS:
                 self.invalidate('推定速度が低速前進の許可範囲外です')
                 return
         if len(rows) >= MAX_PENDING_FRAMES:
@@ -124,9 +131,11 @@ class AutoDriveGate:
         rows[ns] = Observation(msg, steady + ttl - (wall - ns), signature)
         return all(ns in stream for stream in self.samples.values())
 
-    def trip(self, board, reason, wall, steady):
+    def trip(self, board, reason, wall, steady, overspeed=None):
         if self.requested or self.rc_seen:
             self.last_stop = dict(stamp_ns=wall, reason=reason)
+            if overspeed is not None:
+                self.last_stop['overspeed'] = dict(estimated_mps=overspeed, cap_mps=self.speed_ceiling)
         if self.requested:
             measured = self.velocity
             # 元観測が通常の期限を迎えた直後も、直近の正速度に基づく一回の制動を許す。
@@ -138,7 +147,7 @@ class AutoDriveGate:
                 board.disarm()
         self.requested = self.active = self.rc_seen = False
         self.switching = False
-        self.fault = reason
+        self.fault, self.fault_overspeed = reason, overspeed
         return reason + '。停止を要求しました。操作権スイッチをプロポ側へ戻してください'
 
     def step(self, board, status, wall, steady):
@@ -159,7 +168,7 @@ class AutoDriveGate:
             return 'Pico の操作経路を確認中'
 
         if self.fault:
-            return self.trip(board, self.fault, wall, steady)
+            return self.trip(board, self.fault, wall, steady, self.fault_overspeed)
         if not self.rc_seen:
             return '操作権スイッチを一度プロポ側にしてから HOST に切り替えてください'
         if self.host_since is None:

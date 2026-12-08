@@ -14,10 +14,28 @@ int main()
     {"points", {{{"speed_mps", .2}, {"throttle_raw", 950}}, {{"speed_mps", .8}, {"throttle_raw", 830}}}}};
   const auto table = SpeedTable::from_json(doc);
   if (table.interpolate(1.) || table.bounds(.1)) {return 1;}
+  for (const int direction : {-1, 1}) {
+    SpeedTable signed_table = table;
+    signed_table.direction = direction;
+    if (direction > 0) {std::reverse(signed_table.raw.begin(), signed_table.raw.end());}
+    SpeedPID controller;
+    controller.limit = .5;
+    controller.gains = {40., 0., 0.};
+    const auto capped = controller.update(signed_table, 1, .5, .3);
+    const auto equal = controller.update(signed_table, 2, .5, .5);
+    const auto low = controller.update(signed_table, 3, .2, .5);
+    if (!capped.forward_output_limited || equal.saturated || equal.forward_output_limited ||
+      !low.saturated || low.forward_output_limited) {return 9;}
+  }
   SpeedPID pid;
-  pid.limit = 1.5;
+  pid.limit = 10.;
   pid.validate();
-  if (pid.limit_target(2.) != 1.5) {return 7;}
+  if (pid.limit_target(11.) != 10.) {return 7;}
+  pid.limit = 10.01;
+  try {
+    pid.validate();
+    return 8;
+  } catch (const std::invalid_argument &) {}
   pid.limit = .5;
   const auto first = pid.update(table, 1'000'000'000, pid.limit_target(1.5), .25);
   if (std::abs(first.feedforward - 890.) > 1e-9 || first.p != -10. ||

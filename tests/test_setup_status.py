@@ -62,9 +62,9 @@ atd_container_exec() { printf 'exec %s %s %s\\n' "$2" "$4" "$6"; shift 6; printf
 
     def test_notebook_and_jetson_use_their_own_shared_checks(self):
         self.write('tools/setup_progress/notebook.py', """
-def notebook_progress(record_root, result_root):
+def notebook_progress(record_root, result_root, map_id=None):
     assert record_root.name == 'rosbags' and record_root.parent.name == 'records' and result_root.name == 'results'
-    return {'steps': [dict(state='ready', title='Notebook 資産', detail='保存済み', action='')]}
+    return {'steps': [dict(state='ready', title='Notebook 資産', detail=map_id or '自動', action='')]}
 """)
         self.write('ros2_ws/src/atd_web_bridge/atd_web_bridge/setup_progress.py', """
 def jetson_checks(**paths):
@@ -78,6 +78,14 @@ def jetson_checks(**paths):
         self.assertIn('[完了] Notebook 資産', notebook.stdout)
         self.assertIn('地図を Jetson に送信', notebook.stdout)
         self.assertNotIn('車体 TF', notebook.stdout)
+        selected = self.invoke('--map', 'course-a')
+        self.assertEqual(selected.returncode, 0, selected.stderr)
+        self.assertIn('[完了] Notebook 資産　course-a', selected.stdout)
+        forwarded = self.invoke('--map', 'course-a', TEST_CONTAINER='0', TEST_RUNNING='true')
+        self.assertEqual(forwarded.returncode, 0, forwarded.stderr)
+        self.assertIn('[--map]\n[course-a]', forwarded.stdout)
+        self.assertIn('Notebook 専用', self.invoke('--map', 'course-a', TEST_HOST='jetson').stderr)
+        self.assertEqual(self.invoke('--map', '../course-a').returncode, 2)
         jetson = self.invoke(TEST_HOST='jetson', ATD_RUNTIME_REV='old')
         self.assertEqual(jetson.returncode, 0, jetson.stderr)
         self.assertIn('[要確認] コンテナの初期化', jetson.stdout)

@@ -132,4 +132,15 @@ int main()
   f.board.host = false;
   f.tick();
   assert(f.automatic.fault.empty());
+
+  // A speed-limit fault while Joy has authorized auto must reach the same stop gate.
+  f.board.host = true;
+  f.tick();
+  for (int i = 0; i < 5; ++i) {f.tick(false, true);}
+  assert(f.automatic.active && f.board.armed);
+  f.tick(false, false, 0., .5);
+  assert(f.automatic.active);
+  f.tick(false, false, 0., .51);
+  assert(!f.board.armed && !f.automatic.active);
+  assert(f.automatic.last_stop && f.automatic.last_stop->overspeed == .51);
 }

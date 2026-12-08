@@ -15,7 +15,8 @@
 
 namespace atd_control
 {
-inline constexpr double kMapDriveMaxSpeedMps = 1.5;
+inline constexpr double kMapDriveDefaultSpeedMps = 1.5;
+inline constexpr double kMapDriveMaxSpeedMps = 10.0;
 
 struct SpeedTable
 {
@@ -97,7 +98,7 @@ struct SpeedPID
 {
   std::array<double, 3> gains{40., 8., 1.};
   double limit{};
-  struct Result {double feedforward, p, i, d, output; bool saturated;};
+  struct Result {double feedforward, p, i, d, output; bool saturated, forward_output_limited;};
   struct Sample {std::int64_t stamp; double target, measured, integral;};
   std::optional<Sample> previous;
 
@@ -147,7 +148,7 @@ struct SpeedPID
     i += step >= 0. ? std::min(step, std::max(0., hi - base)) : std::max(step, std::min(0., lo - base));
     previous = Sample{stamp, target, measured, i};
     return {*ff, p, i, d, std::clamp(*ff + p + i + d, lo, hi),
-      unconstrained < lo || unconstrained > hi};
+      unconstrained < lo || unconstrained > hi, table.direction > 0 ? unconstrained > hi : unconstrained < lo};
   }
 };
 }  // namespace atd_control

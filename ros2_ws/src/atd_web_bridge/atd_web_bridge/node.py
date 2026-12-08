@@ -31,7 +31,7 @@ from .planning import live_plan, observation as planning_observation
 from .control import live_control, observation as control_observation
 from .speed_control import SpeedWindow
 from .rpm_calibration import RpmCalibration
-from .realsense import ingress_sample
+from .realsense import ingress_sample, remaining_s as ingress_remaining_s
 from .jetson_overview import JetsonLoadWindow, recent_joy, recent_recording
 from .ftg_preview import live_preview, observation as ftg_observation
 from .drive_monitor import (
@@ -40,6 +40,12 @@ from .drive_monitor import (
 )
 from .gazebo import GazeboDriveWindow, ground_truth_sample, live_gazebo_sample, vehicle_hold_sample
 from .core import Cache, ProfileStore, TeleopProfileStore, PropoProfileStore, VehicleProfileStore, prepare_parameter_value
+
+
+OBSERVATION_PATHS = frozenset((
+    '/live/status', '/input/status', '/teleop/status', '/propo/status', '/vehicle/status',
+    '/vehicle/auto-calibration-input', '/recording/status',
+))
 
 
 def stamp(header):
@@ -66,7 +72,21 @@ def parameter_value(value):
     if value.type not in fields:
         return None
     result = getattr(value, fields[value.type])
+    if value.type == 5:
+        return [v[0] if isinstance(v, bytes) else int(v) for v in result]
     return list(result) if value.type >= 5 else result
+
+
+def parameter_message(name, value, item):
+    value = prepare_parameter_value(value, item)
+    if item['type'] >= 5:
+        # Inferring an empty list always gives BYTE_ARRAY in rclpy.
+        candidate = Parameter(name, Parameter.Type(item['type']), value)
+    else:
+        candidate = Parameter(name, value=value)
+    if candidate.type_.value != item['type']:
+        raise ValueError('Parameter type mismatch: ' + name)
+    return candidate.to_parameter_msg()
 
 
 class ParameterServices:
@@ -143,6 +163,7 @@ class BridgeNode(ObservationNode):
             else:
                 self.allowed.pop('/atd_auto_drive', None)
         self.operation_lock = threading.RLock()
+        self.observation_lock = threading.Lock()
         self.identity = {'schema': 'atd.web_bridge.v1', 'instance_id': uuid.uuid4().hex,
                          'environment': environment,
                          'hostname': socket.gethostname(), 'node': self.get_fully_qualified_name(), 'pid': os.getpid()}
@@ -390,15 +411,21 @@ class BridgeNode(ObservationNode):
             raise ValueError('ROS parameter services 未接続')
         return client
 
-    def parameters(self, node):
+    def parameters(self, node, names=None):
         client = self.client(node)
-        names = self.wait(client.call('list_parameters', prefixes=[], depth=0)).result.names
-        if len(names) > 512:
-            raise ValueError('Parameter count exceeds 512')
+        if names is None:
+            names = self.wait(client.call('list_parameters', prefixes=[], depth=0)).result.names
+            if len(names) > 512:
+                raise ValueError('Parameter count exceeds 512')
+        elif (not isinstance(names, list) or not 1 <= len(names) <= 64
+              or any(not isinstance(name, str) or not name for name in names) or len(set(names)) != len(names)):
+            raise ValueError('取得するパラメータ名を重複なく1〜64件指定してください')
         if not names:
             return {'node': node, 'items': []}
         descriptors = self.wait(client.call('describe_parameters', names=names)).descriptors
         values = self.wait(client.call('get_parameters', names=names)).values
+        if len(names) != len(descriptors) or len(names) != len(values):
+            raise ValueError('指定パラメータの descriptor・現在値を取得できません')
         items = []
         for name, descriptor, value in zip(names, descriptors, values):
             items.append({'name': name, 'value': parameter_value(value), 'type': value.type,
@@ -408,24 +435,33 @@ class BridgeNode(ObservationNode):
                 'floating_point_range': [{'from_value': r.from_value, 'to_value': r.to_value, 'step': r.step} for r in descriptor.floating_point_range]})
         return {'node': node, 'items': items}
 
-    def apply_parameters(self, node, values):
+    def apply_parameters(self, node, values, *, preset=False):
         if not isinstance(values, dict) or not 1 <= len(values) <= 64:
             raise ValueError('values は1〜64件の parameter object を指定してください')
-        current = {p['name']: p for p in self.parameters(node)['items']}
+        if preset and ('operator_paused' in values or not values.keys() <= set(self.allowed.get(node, []))):
+            raise ValueError('プリセットには許可された設定項目だけを指定してください')
+        names = list(values)
+        snapshot = self.parameters(node, names) if preset else self.parameters(node)
+        current = {p['name']: p for p in snapshot['items']}
         parameters = []
         for name, value in values.items():
             item = current.get(name)
-            if item is None or not item['allowed'] or item['read_only']:
+            if item is None or not item['allowed'] or item['read_only'] or not item['type']:
                 raise ValueError('許可されていない、または read_only parameter: ' + name)
-            value = prepare_parameter_value(value, item)
-            candidate = Parameter(name, value=value)
-            if candidate.type_.value != item['type']:
-                raise ValueError('Parameter type mismatch: ' + name)
-            parameters.append(candidate.to_parameter_msg())
+            parameters.append(parameter_message(name, value, item))
         result = self.wait(self.client(node).call('set_parameters_atomically', parameters=parameters)).result
         if not result.successful:
             raise ValueError(result.reason or 'ROS node が変更を拒否しました')
-        reflected = self.parameters(node)
+        if preset:
+            # The descriptors were checked before the atomic set. Only read
+            # back the affected values, once, and retain their descriptor data.
+            observed = self.wait(self.client(node).call('get_parameters', names=names)).values
+            if len(observed) != len(names) or any(v.type != current[n]['type'] for n, v in zip(names, observed)):
+                raise ValueError('設定後の現在値を確認できません。自動再送しません')
+            reflected = {'node': node, 'items': [dict(current[n], value=parameter_value(v))
+                                                 for n, v in zip(names, observed)]}
+        else:
+            reflected = self.parameters(node)
         actual = {p['name']: p['value'] for p in reflected['items'] if p['name'] in values}
         return {'applied': actual == values, 'requested': values, 'values': actual, **reflected}
 
@@ -441,17 +477,22 @@ class BridgeNode(ObservationNode):
     def receive_realsense(self, message, info):
         gid = publisher_gid(info)
         if gid and gid == self.realsense_gid():
-            sample = ingress_sample(message, gid, self.cache.get('realsense'))
-            if sample:
+            now_ns = self.get_clock().now().nanoseconds
+            previous = self.cache.get('realsense')
+            if previous:
+                previous['stale'] = ingress_remaining_s(previous, now_ns, self.cache.fresh_s) == 0.
+            sample = ingress_sample(message, gid, previous)
+            if sample and sample['stamp_ns'] <= now_ns:
+                sample['source_age_s'] = (now_ns - sample['stamp_ns']) / 1e9
                 self.cache.put('realsense', sample)
 
-    def realsense_status(self):
-        sample = self.cache.get('realsense')
+    def realsense_status(self, sample, now_ns):
         if not sample:
             return None
-        current = not sample['stale'] and sample['gid'] == self.realsense_gid()
-        return dict(streams=sample['streams'],
-                    remaining_s=max(0., self.cache.fresh_s - sample['age_s']) if current else 0.)
+        remaining = ingress_remaining_s(sample, now_ns, self.cache.fresh_s)
+        if remaining and sample['gid'] != self.realsense_gid():
+            remaining = 0.
+        return dict(streams=sample['streams'], remaining_s=remaining)
 
     def receive_jetson_load(self, message, info):
         self.jetson_load.receive(message, publisher_gid(info), time.monotonic())
@@ -532,7 +573,10 @@ class BridgeNode(ObservationNode):
             self.cache.put('gazebo_hold', sample)
 
     def dispatch(self, path, method, body):
-        with self.operation_lock:
+        # Snapshots share their own lock because a read can expire history. Configuration
+        # and service calls stay serialized while ROS waits leave observations available.
+        lock = self.observation_lock if method == 'GET' and path in OBSERVATION_PATHS else self.operation_lock
+        with lock:
             simulation = self.identity.get('environment') == 'gazebo'
             if simulation:
                 if (path, method) not in (('/live/status', 'GET'), ('/live/parameters', 'POST')):
@@ -550,7 +594,9 @@ class BridgeNode(ObservationNode):
                                      auto_calibration_path=self.settings['auto_calibration_path'],
                                      feedforward_path=self.settings['feedforward_path'])
             if path == '/live/status' and method == 'GET':
-                now = self.get_clock().now().nanoseconds * 1e-9
+                camera = None if simulation else self.cache.get('realsense')
+                now_ns = self.get_clock().now().nanoseconds
+                now = now_ns * 1e-9
                 live = live_observations(self.cache, self.count_publishers(self.settings['localization_topic']), now)
                 plan = live_plan(self.cache, self.count_publishers(self.settings['planning_topic']), live['localization'], now)
                 if simulation:
@@ -574,7 +620,7 @@ class BridgeNode(ObservationNode):
                 count, gid = self.observation_source('auto_drive_topic', '/atd_auto_drive')
                 auto = self.auto_drive.current(gid, time.time_ns(), time.monotonic_ns(), count)
                 return {**live, 'planning': plan,
-                        'realsense': self.realsense_status(), 'auto_drive': auto, 'ftg': self.ftg_status(now),
+                        'realsense': self.realsense_status(camera, now_ns), 'auto_drive': auto, 'ftg': self.ftg_status(now),
                         'jetson_overview': self.jetson_overview(now, auto),
                         'control': live_control(self.cache, self.count_publishers(self.settings['control_topic']), plan, now),
                         'speed_control': self.speed_window.current(self.count_publishers(self.settings['speed_control_topic']), plan, now),
@@ -596,6 +642,12 @@ class BridgeNode(ObservationNode):
                     raise ValueError('Jetson が保存した校正表の出典が選択と一致しません')
                 return dict(saved=True, run_id=result.run_id, proposal_sha256=result.proposal_sha256)
             if path == '/live/parameters' and method == 'POST':
+                if body.get('operation') == 'preset' or 'preset_values' in body:
+                    if (set(body) != {'operation', 'node', 'instance_id', 'target', 'preset_values'}
+                            or body.get('operation') != 'preset' or body['target'] != self.identity['environment']
+                            or body['instance_id'] != self.identity['instance_id']):
+                        raise ValueError('プリセットの接続先が変更されています。状態を再取得してください')
+                    return self.apply_parameters(body['node'], body['preset_values'], preset=True)
                 values = body.get('values')
                 if isinstance(values, dict) and 'operator_paused' in values:
                     if (not simulation or body.get('node') != '/atd_gazebo_control'
@@ -609,7 +661,9 @@ class BridgeNode(ObservationNode):
                         sample = live_gazebo_sample(self.cache, 'gazebo_hold', now_s, gid)
                         if not sample or not sample['held']:
                             raise ValueError('Gazebo 車両の停車確認を待ってから再開してください')
-                return self.apply_parameters(body.get('node'), body['values']) if 'values' in body else self.parameters(body.get('node'))
+                if 'values' in body:
+                    return self.apply_parameters(body.get('node'), values)
+                return self.parameters(body.get('node'), body['names']) if 'names' in body else self.parameters(body.get('node'))
             if path == '/esc/status' and method == 'GET':
                 return {'enabled': self.settings['esc_trials_enabled'], **self.esc_trials.status()}
             if path == '/esc/prepare' and method == 'POST':

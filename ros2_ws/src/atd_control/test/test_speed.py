@@ -28,7 +28,8 @@ def test_low_speed_limit_applies_to_ff_and_pid_and_preserves_invalid_targets():
     for value in (float('nan'), float('inf'), -1.):
         assert not ctl.update(25_000_001, value, .4)['valid']
     assert limited_target(2., 1.5) == 1.5
-    for value in (float('nan'), -1., 1.51):
+    assert limited_target(11., 10.) == 10.
+    for value in (float('nan'), -1., 10.01):
         with pytest.raises(ValueError):
             limited_target(.2, value)
 
@@ -43,6 +44,19 @@ def test_low_speed_vo_standstill_noise_keeps_original_measurement():
         assert sample['p_raw'] == 6. and sample['d_raw'] == 0.
     assert not ctl.update(300_000_001, .6, -.051)['valid']
     assert not SpeedController(table).update(1, .6, -.005)['valid']
+
+
+@pytest.mark.parametrize('decreasing', [True, False])
+def test_forward_limit_report_distinguishes_clipping_at_either_end(decreasing):
+    ctl = SpeedController(FeedforwardTable.from_document(document(decreasing)), PIDConfig(40., 0., 0.),
+                          max_target_speed_mps=.75)
+    high = ctl.update(1, .9, .6)
+    assert (high['planned_speed_mps'], high['speed_cap_mps'], high['target_speed_mps']) == (.9, .75, .75)
+    assert high['forward_output_limited']
+    equal = ctl.update(2, .75, .75)
+    assert not equal['saturated'] and not equal['forward_output_limited']
+    low = ctl.update(3, .5, .75)
+    assert low['saturated'] and not low['forward_output_limited']
 
 
 def test_pid_history_requires_a_continuous_fresh_active_source_and_route():

@@ -50,6 +50,7 @@ export interface GazeboDriveSample {
   stamp_s: number; state: 'waiting' | 'waiting_observation' | 'driving' | 'paused' | 'stopped';
   reason: string; map_id: string; line: LineKind;
   target_mps: number | null; estimated_mps: number | null;
+  planned_mps?: number;
   steering_rad: number | null; throttle: number | null;
 }
 

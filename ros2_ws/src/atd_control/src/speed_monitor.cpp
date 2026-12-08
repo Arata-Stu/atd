@@ -632,6 +632,11 @@ private:
       tuned = std::make_unique<Tuned>();
       tuned->tuning_stamp_ns = tuning_stamp_;
       tuned->status = *status;
+      if (result) {
+        tuned->planned_speed_mps = plan_->target_speed_mps;
+        tuned->speed_cap_mps = pid_.limit;
+        tuned->forward_output_limited = result->forward_output_limited;
+      }
     }
     out_->publish(std::move(status));
     if (tuned) {tuned_->publish(std::move(tuned));}

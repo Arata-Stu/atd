@@ -45,7 +45,7 @@ def export_auto_drive(request: Request, body: CalibrationExport):
     else:
         table = speed.FeedforwardTable.from_document(load_table(request.app.state.store, body.proposal_sha256))
         reviewed = calibration.AutoCalibration.from_document(doc, table)
-        limit = body.max_speed_mps if body.max_speed_mps is not None else speed.MAP_DRIVE_MAX_SPEED_MPS
+        limit = body.max_speed_mps if body.max_speed_mps is not None else speed.MAP_DRIVE_DEFAULT_SPEED_MPS
         if limit > speed.MAP_DRIVE_MAX_SPEED_MPS:
             raise ValueError(f'速度上限は {speed.MAP_DRIVE_MAX_SPEED_MPS:g} m/s 以下を指定してください')
         bounds = table.forward_raw_bounds(limit)

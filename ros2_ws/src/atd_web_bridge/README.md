@@ -78,6 +78,8 @@ Notebook の「記録した走行」画面では、この package の `extract_d
 
 ## 設定操作
 
+Notebook に保存したプリセットは、bridge の `POST /live/parameters` に `operation: preset`、接続先の `target` と `instance_id`、対象の `node` と `preset_values` を渡して適用する。指定項目の descriptor と現在値を取得し、同じノードへの一括設定後、その項目だけを読み戻す。ライブ・入力・車両状態の取得は、設定サービスの応答を待っている間も処理する。[Notebook での登録・適用](../../../apps/web/README.md#自動走行の指令と基板出力を比較する)
+
 ROS node 名は prefix で閲覧範囲を制限し、書込対象は `parameter_allowlist_json` の node完全名→parameter名配列で明示する。例 `{"/atd_example":["gain"]}` は説明用で、そのnodeを導入しない。既定 `{}` は書込許可なし。descriptor の read_only/type/range/step を検査し、対象 node の SetParametersAtomically service に一度要求する。GetParametersで反映値を再取得し、requested/values/applied を返す。永続YAMLを勝手に書き換えない。timeoutは結果未確認として返す。
 
 Joy profile は物理入力配置専用。新鮮な設定モード状態とprofile_path一致、revision一致を要求して atomic 保存する。保存・再読込・入力出力再開は別操作。再開は Joy node 自身が入力解放を検査する。未接続 service・不明な状態は成功にしない。車両の走行モード・ステアリング・throttleコマンドを受け付ける endpoint は持たない。
@@ -99,7 +101,7 @@ Propo profile は `recording`・`record_mark`・`vgl_trigger`・`auxiliary_1`・
 | recording_status_topic | /recording/status | 記録managerの状態を観測 |
 | vehicle_status_topic | /vehicle/layout/status | 車体TF nodeの発行状態 |
 | vehicle_profile_path | /data/results/runs/vehicle/layout.yaml | 車両配置の永続設定 |
-| freshness_s | 2.5 | 0.1〜30秒、受信monotonic時刻で鮮度判定 |
+| freshness_s | 2.5 | 0.1〜30秒。D455 診断では生成時刻からの経過と、受信時の遅延に単調時計での受信後経過を加えた値のうち、大きい方で期限を判定する |
 | localization_topic | /localization/status | LocalizationStatus。使用地図・追跡状態・同じ観測時刻の姿勢と車体速度をまとめて取得 |
 | planning_topic | /planning/status | 前方軌道の入力 |
 | control_topic | /control/status | 操舵計算の監視入力 |

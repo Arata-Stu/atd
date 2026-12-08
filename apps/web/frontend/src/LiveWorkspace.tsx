@@ -9,6 +9,7 @@ import { ControlReadout, LiveControlConfig } from './ControlReadout';
 import { controlOverlay, liveControlIssue } from './control_view';
 import { PlanningMetrics } from './PlanningMetrics';
 import { AutoDrivePanel } from './AutoDrivePanel';
+import { SpeedLimitNotice } from './SpeedLimitNotice';
 import { JetsonOverview } from './JetsonOverview';
 import { FtgPreview } from './FtgPreview';
 import { RealSenseMonitor } from './RealSenseMonitor';
@@ -16,6 +17,7 @@ import { GazeboDrivePanel } from './GazeboDrivePanel';
 import { GazeboVehicleControls } from './GazeboVehicleControls';
 import type { GazeboOperatorStatus } from './GazeboVehicleControls';
 import { DriveTuningDialog } from './DriveTuningDialog';
+import { ParameterPresetsDialog } from './ParameterPresetsDialog';
 import { tuningNodes } from './drive_tuning';
 import type { TuningTarget } from './drive_tuning';
 import { LiveSpeed } from './LiveSpeed';
@@ -68,6 +70,10 @@ function LiveSession({notify, capture, onCapture, target, selectTarget}: LivePro
   const [samples, setSamples] = useState<Sample[]>([]), [node, setNode] = useState(''), [parameters, setParameters] = useState<Parameter[]>([]), [drafts, setDrafts] = useState<Record<string, string>>({}), [busy, setBusy] = useState(false);
   const [parameterInstance, setParameterInstance] = useState('');
   const [tuningInstance, setTuningInstance] = useState('');
+  const [presetInstance, setPresetInstance] = useState('');
+  const presetBridge = gazebo ? operatorStatus?.instance :
+    enabled && status?.connected && status.identity?.environment === target ? status.identity.instance_id : '';
+  const presetNodes = gazebo ? (operatorStatus ? [tuningNodes.gazebo] : []) : status?.parameter_nodes ?? [];
   const hasDriveNode = gazebo ? !!operatorStatus :
     status?.identity?.environment === target && !!status.parameter_nodes?.includes(tuningNodes[target]);
   const liveInstance = gazebo ? operatorStatus?.instance :
@@ -326,12 +332,16 @@ function LiveSession({notify, capture, onCapture, target, selectTarget}: LivePro
       <span className={'connection-indicator live-connection ' + (enabled && status?.connected ? 'online' : '')}><i/>
         {!enabled ? '表示を一時停止' : status?.connected ? '観測接続中' : '未接続'}</span>
       {gazebo && <GazeboVehicleControls key={operatorStatus?.instance ?? ''} status={operatorStatus}/>}
+      {!capture && <button className="button" disabled={!presetBridge || !presetNodes.length}
+        onClick={() => setPresetInstance(presetBridge || '')}>パラメータプリセット</button>}
       {!capture && <button className="button" disabled={!liveInstance} onClick={() => setTuningInstance(liveInstance || '')}>
         <Icon name="settings" size={15}/>走行設定</button>}
       <button className="button live-poll-toggle" onClick={togglePolling}>{enabled ? '表示を一時停止' : '表示を再開'}</button>
       <button className="button" onClick={() => onCapture(!capture)}>{capture ? '通常表示に戻る' : '録画用表示'}</button>
     </div></div>
     <div className="live-connection-note" role="status" title={connectionMessage || undefined}>{connectionMessage}</div>
+    {!gazebo && enabled && status?.connected && status.identity?.environment === 'jetson' && status.auto_drive && requestTiming &&
+      <SpeedLimitNotice data={status.auto_drive} requestStart={requestTiming.startedAt}/>}
     {!gazebo && !details && <JetsonOverview data={status?.jetson_overview} auto={status?.auto_drive}
       connected={!!status?.connected} enabled={enabled} requestStart={requestTiming?.startedAt}/>}
     {!gazebo && details && <RealSenseMonitor data={camera} expired={cameraExpired || !status?.connected} enabled={enabled}/>}
@@ -371,5 +381,7 @@ function LiveSession({notify, capture, onCapture, target, selectTarget}: LivePro
     </>}
     {tuningInstance && <DriveTuningDialog target={target} instanceId={tuningInstance} connected={liveInstance === tuningInstance}
       planLine={enabled ? route.plan?.line ?? null : null} onClose={() => setTuningInstance('')}/>}
+    {presetInstance && <ParameterPresetsDialog target={target} instance={presetInstance} connected={presetBridge === presetInstance}
+      nodes={presetNodes} onClose={() => setPresetInstance('')}/>}
   </div>;
 }

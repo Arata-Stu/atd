@@ -105,8 +105,36 @@ def test_map_bag_and_line_belong_to_one_saved_map(tmp_path):
     atomic_json(manifest, capture)
     atomic_json(manifest.parent / 'cloud.json', {'points': [[0, 0, 0]]})
     report = client.get(url).json()
+    assert report['map_ids'] == ['map-a', 'map-b', 'sample']
     assert report['map_id'] == a.name and states(report) == dict(
         connection='pending', bag='ready', cuvslam='ready', vgl='ready', pointcloud='ready', line='pending')
+    def select(name):
+        response = client.get(url, params={'map_id': name})
+        assert response.status_code == 200
+        return response.json()
+
+    pinned = select(b.name)
+    assert pinned['map_id'] == b.name and states(pinned) == dict(
+        connection='pending', bag='ready', cuvslam='ready', vgl='pending', pointcloud='pending', line='pending')
+    # 選択した地図の元 bag が欠けても、同じ一覧にある別の地図の bag を代用しない。
+    b_doc = json.loads((b / 'hdmap/map.json').read_text())
+    b_doc['source']['bag'] = 'missing-run'
+    atomic_json(b / 'hdmap/map.json', b_doc)
+    assert states(select(b.name))['bag'] == 'pending'
+    assert states(select(a.name))['bag'] == 'ready'
+    empty = store.maps_root / 'new-map'
+    empty.mkdir()
+    for name in ('sample', empty.name):
+        incomplete = select(name)
+        assert incomplete['map_id'] == name and name in incomplete['map_ids']
+        assert set(states(incomplete).values()) == {'pending'}
+    empty.rmdir()
+    deleted = select(empty.name)
+    assert deleted['map_id'] == empty.name and empty.name not in deleted['map_ids']
+    assert set(states(deleted).values()) == {'pending'}
+    assert all('保存先にありません' in step['detail'] for step in deleted['steps'] if step['id'] != 'connection')
+    for invalid in ('', '../other', 'a/b'):
+        assert client.get(url, params={'map_id': invalid}).status_code == 400
     document = json.loads((a / 'hdmap/map.json').read_text())
     document['lines'] = {'custom': line}
     atomic_json(a / 'hdmap/map.json', document)

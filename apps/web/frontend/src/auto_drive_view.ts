@@ -14,14 +14,17 @@ interface SentCommand extends Stamped, Pulse {
 }
 interface AutoSpeed extends Stamped {
   target_mps: number; estimated_mps: number; tracking_session_id: string; epoch: number; validity_s: number;
+  limit?: {planned_mps: number; cap_mps: number; target_limited: boolean; forward_output_limited: boolean} | null;
 }
 export interface AutoSample extends Stamped {
   map_id: string; line: LineKind; max_speed_mps: number; state: State; source: Source; reason: string;
+  launch_speed_cap_mps?: number | null;
   board: AutoBoard | null; command: SentCommand | null; speed: AutoSpeed | null;
 }
 export interface AutoObservation {
   now_s: number; publishers: number; session_id: string | null; issue: string;
-  current: AutoSample | null; history: AutoSample[]; last_stop: (Stamped & {reason: string}) | null;
+  current: AutoSample | null; history: AutoSample[];
+  last_stop: (Stamped & {reason: string; overspeed?: {estimated_mps: number; cap_mps: number} | null}) | null;
 }
 export const autoStates: Record<State, string> = {
   driving:'自動走行中', braking:'制動中', latched_stop:'停止要求・再開待ち', arming:'中立出力を確認中',
@@ -62,6 +65,31 @@ export function autoReadout(data: AutoObservation | null | undefined, elapsed: n
   let source: Source = board && state ? state.source : 'unknown';
   if ((source === 'autonomous' || source === 'joy') && !command) source = 'host';
   return {state, board, command, speed, source, refreshIn: remaining.length ? Math.min(...remaining) - now : null};
+}
+
+/** UI の取得間隔より短い制限は、同じ走行で制御器が記録した履歴から表示する。 */
+export function autoSpeedLimit(data: AutoObservation | null | undefined, elapsed: number) {
+  if (!data || data.publishers !== 1 || !data.session_id || !Number.isFinite(elapsed)) return null;
+  const {state, speed, source, refreshIn} = autoReadout(data, elapsed);
+  const now = data.now_s + elapsed;
+  const stop = data.last_stop?.overspeed ? data.last_stop : null;
+  if (stop && (state?.state === 'latched_stop' || state?.state === 'braking'))
+    return {kind: 'stop' as const, stamp: stop.stamp_s, overspeed: stop.overspeed, refreshIn};
+  if (state?.state === 'driving' && source === 'autonomous' && speed?.limit && (speed.limit.target_limited || speed.limit.forward_output_limited))
+    return {kind: 'active' as const, stamp: speed.stamp_s, limit: speed.limit, refreshIn};
+
+  for (let i = data.history.length - 1; i >= 0; --i) {
+    const row = data.history[i];
+    if (row.stamp_s < now - AUTO_HISTORY_S) break;
+    const s = row.speed;
+    if (row.state !== 'driving' || row.source !== 'autonomous' || !s?.limit || !(s.limit.target_limited || s.limit.forward_output_limited)) continue;
+    const remaining = s.stamp_s + AUTO_HISTORY_S - now;
+    if (remaining <= 0 || s.stamp_s > now) continue;
+    if (stop && s.stamp_s <= stop.stamp_s) break;
+    return {kind: 'recent' as const, stamp: s.stamp_s, limit: s.limit, refreshIn: Math.min(refreshIn ?? Infinity, remaining)};
+  }
+  if (stop) return {kind: 'past-stop' as const, stamp: stop.stamp_s, overspeed: stop.overspeed, refreshIn};
+  return null;
 }
 
 type Series = 'target_mps' | 'estimated_mps' | 'command_servo' | 'board_servo' | 'command_esc' | 'board_esc';

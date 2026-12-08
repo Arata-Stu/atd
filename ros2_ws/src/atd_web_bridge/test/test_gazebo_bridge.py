@@ -32,6 +32,16 @@ def test_history_uses_sim_time_and_separates_command_values_from_missing_reading
         assert window.snapshot(20., 'sim')['current'] is None
 
 
+def test_speed_limit_retains_the_planned_target_from_the_same_driving_decision():
+    window = GazeboDriveWindow(2.5)
+    for sec, (planned, state, expected) in enumerate([
+        (10., 'driving', 10.), (1.2, 'driving', 1.2), (None, 'driving', None),
+        (.5, 'driving', None), (10., 'paused', None),
+    ], start=1):
+        window.receive(report(sec * 10**9, state, profile_target_mps=planned), 'sim')
+        assert window.snapshot(sec, 'sim')['current'].get('planned_mps') == expected
+
+
 def test_simulation_rejects_hardware_operations_and_tuning_for_a_previous_run():
     bridge = load_bridge_module().BridgeNode
     node = object.__new__(bridge)
@@ -73,11 +83,117 @@ def test_vehicle_tuning_requires_an_autonomous_bridge_unique_writer_and_current_
         node.client('/atd_auto_drive')
 
 
+def test_custom_parameter_preset_reads_only_named_values_and_never_repeats_a_write():
+    module = load_bridge_module()
+    node = object.__new__(module.BridgeNode)
+    node.identity = dict(environment='jetson', instance_id='live')
+    node.operation_lock = RLock()
+    node.settings = {'parameter_node_prefix': '/atd_'}
+    node.get_node_names_and_namespaces = Mock(return_value=[('atd_sensor', '/')])
+    node.allowed = {'/atd_sensor': ['gain', 'window', 'operator_paused', 'fixed']}
+    current = dict(gain=1., window=2, fixed=1.)
+    descriptor = dict(description='', additional_constraints='', integer_range=[], floating_point_range=[])
+    class Parameter:
+        def __init__(self, name, value):
+            self.name, self.value = name, value
+            self.type_ = SimpleNamespace(value={int: 2, float: 3, str: 4}[type(value)])
+
+        def to_parameter_msg(self):
+            return self
+
+    calls = []
+    fail_after_set = False
+    def ros(service, **body):
+        calls.append(service)
+        if service == 'describe_parameters':
+            return SimpleNamespace(descriptors=[SimpleNamespace(**descriptor, read_only=name == 'fixed') for name in body['names']])
+        if service == 'get_parameters':
+            if fail_after_set and 'set_parameters_atomically' in calls:
+                raise ValueError('ROS service timeout')
+            return SimpleNamespace(values=[SimpleNamespace(type=2 if type(current[n]) is int else 3,
+                    integer_value=current[n], double_value=current[n]) for n in body['names']])
+        assert service == 'set_parameters_atomically'
+        current.update({p.name: p.value for p in body['parameters']})
+        return SimpleNamespace(result=SimpleNamespace(successful=True))
+
+    client = Mock()
+    client.call.side_effect = ros
+    node.parameter_clients = {'/atd_sensor': client}
+    node.wait = lambda response: response
+    request = dict(operation='preset', node='/atd_sensor', instance_id='live', target='jetson',
+                   preset_values={'gain': 3, 'window': 4})
+    def apply(**override):
+        return node.dispatch('/live/parameters', 'POST', dict(request, **override))
+
+    with patch.object(module, 'Parameter', Parameter):
+        for changes in ({'instance_id': 'old'}, {'target': 'gazebo'}, {'preset_values': {'operator_paused': False}},
+                        {'preset_values': {'gain': 7, 'disallowed': 1}}):
+            with pytest.raises(ValueError):
+                apply(**changes)
+        assert not calls
+        for invalid in ({'gain': 5., 'window': 'wrong'}, {'gain': 5., 'fixed': 0.}):
+            with pytest.raises(ValueError):
+                apply(preset_values=invalid)
+            assert 'set_parameters_atomically' not in calls and current['gain'] == 1.
+        calls.clear()
+        client.call.reset_mock()
+        result = apply()
+        assert result['applied'] and result['values'] == result['requested'] == {'gain': 3., 'window': 4}
+        assert [item['name'] for item in result['items']] == ['gain', 'window']
+        assert calls == ['describe_parameters', 'get_parameters', 'set_parameters_atomically', 'get_parameters']
+        for call in client.call.call_args_list:
+            if 'names' in call.kwargs:
+                assert call.kwargs['names'] == ['gain', 'window']
+        calls.clear()
+        fail_after_set = True
+        with pytest.raises(ValueError, match='timeout'):
+            apply()
+        assert calls.count('set_parameters_atomically') == 1
+
+
+ARRAY_CASES = [(kind, [], []) for kind in range(5, 10)] + [
+    (5, [0, 127, 255], [bytes([n]) for n in (0, 127, 255)]),
+    (6, [True, False], [True, False]), (7, [0, -1], [0, -1]),
+    (8, [0, 1.5], [0., 1.5]), (9, ['a', 'b'], ['a', 'b']),
+]
+
+
+def test_array_messages_preserve_declared_type_and_byte_values_in_json():
+    module = load_bridge_module()
+    with patch.object(module, 'Parameter') as parameter:
+        for kind, json_value, ros_value in ARRAY_CASES:
+            enum = SimpleNamespace(value=kind)
+            parameter.Type.return_value = parameter.return_value.type_ = enum
+            module.parameter_message('setting', json_value, {'type': kind})
+            parameter.assert_called_with('setting', enum, ros_value)
+            parameter.Type.assert_called_with(kind)
+            if kind == 5:
+                returned = module.parameter_value(SimpleNamespace(type=5, byte_array_value=ros_value))
+                assert json.loads(json.dumps(returned)) == json_value
+        parameter.reset_mock()
+        for invalid in ([True], [-1], [256], [0.5], ['0']):
+            with pytest.raises(ValueError, match='byte'):
+                module.parameter_message('setting', invalid, {'type': 5})
+            parameter.assert_not_called()
+
+
+def test_parameter_arrays_round_trip_through_installed_ros_messages():
+    # Run with the actual parameter and generated message classes under colcon.
+    real = pytest.importorskip('rclpy.parameter').Parameter
+    module = load_bridge_module()
+    with patch.object(module, 'Parameter', real):
+        for kind, json_value, _ in ARRAY_CASES:
+            message = module.parameter_message('setting', json_value, {'type': kind})
+            assert message.value.type == kind
+            assert module.parameter_value(message.value) == json_value
+
+
 @pytest.fixture
 def live_bridge():
     node = object.__new__(load_bridge_module().BridgeNode)
     node.identity = dict(environment='gazebo', instance_id='one-run')
     node.operation_lock = RLock()
+    node.observation_lock = RLock()
     node.cache = Cache()
     node.gazebo_window = GazeboDriveWindow(2.5)
     node.allowed = {'/atd_gazebo_control': ['operator_paused']}

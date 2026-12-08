@@ -27,6 +27,7 @@ class RecordingObservationTests(unittest.TestCase):
         self.node = object.__new__(self.module.BridgeNode)
         self.node.cache = Cache()
         self.node.operation_lock = threading.RLock()
+        self.node.observation_lock = threading.Lock()
         self.node.identity = {'instance_id': 'recording-bridge'}
         self.node.get_clock = lambda: SimpleNamespace(now=lambda: SimpleNamespace(nanoseconds=200_000_000_000))
         self.logger = Mock()

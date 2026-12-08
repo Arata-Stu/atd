@@ -12,6 +12,11 @@
 .auto-stop {display:flex;align-items:baseline;gap:5px 12px;flex-wrap:wrap;padding:10px 13px;border-left:3px solid #a74430;background:#fff2eb;color:#733522;font-size:13px;}
 .auto-stop.past {background:#faf6ef;color:#6b563f;border-color:#b69363;}
 .auto-stop time,.auto-stamps,.auto-trace-grid {font-variant-numeric:tabular-nums;}
+.speed-limit-notice {display:flex; flex:none; flex-wrap:wrap; align-items:baseline; gap:3px 14px; padding:7px 12px;
+  border-left:4px solid #b07513; background:#fff3d2; color:#67440e; font-size:13px; font-variant-numeric:tabular-nums;}
+.speed-limit-notice[data-level="stop"] {background:#ffebe6; color:#832b22; border-color:#b54335;}
+.speed-limit-notice[data-level="past"] {background:#f3f3eb; color:#575b4a; border-color:#858873;}
+.speed-limit-notice time {margin-inline-start:auto; font-size:12px;}
 .auto-reason {margin:0;font-size:13px;color:#6b563f;}
 .auto-readings {grid-template-columns:minmax(150px,1fr) minmax(0,2fr);align-items:start;gap:20px;}
 .auto-speed-current {grid-template-columns:repeat(2,minmax(0,1fr));}

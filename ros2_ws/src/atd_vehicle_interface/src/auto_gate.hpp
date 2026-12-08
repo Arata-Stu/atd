@@ -28,6 +28,13 @@ inline bool fresh(int64_t now, int64_t stamp, int64_t ttl)
 }
 
 using Identity = std::tuple<std::string, std::string, std::string, uint32_t>;
+struct SpeedLimit
+{
+  double planned, cap;
+  bool forward_output_limited;
+  bool operator==(const SpeedLimit &) const = default;
+};
+
 struct Input
 {
   int64_t stamp{};
@@ -37,6 +44,7 @@ struct Input
   bool valid{}, has_steering{}, has_speeds{};
   double validity{}, estimated{}, angle{}, target{}, ff{}, raw{};
   std::string run, proposal;
+  std::optional<SpeedLimit> limit;
 
   Identity identity() const {return {map_sha, hdmap_sha, session, epoch};}
 
@@ -56,6 +64,7 @@ struct SpeedPair
   double estimated, target;
   std::string session;
   uint32_t epoch;
+  std::optional<SpeedLimit> limit;
 };
 
 class DriveSpeeds
@@ -95,13 +104,14 @@ public:
     auto & rows = kind == localization ? loc_ : speed_;
     if (!rows.empty() && stamp <= rows.rbegin()->first) {
       const auto & [last_stamp, last] = *rows.rbegin();
-      if (stamp != last_stamp || last.estimated != msg.estimated || last.target != msg.target || last.ttl != ttl) {
+      if (stamp != last_stamp || last.estimated != msg.estimated || last.target != msg.target ||
+        last.ttl != ttl || last.limit != msg.limit) {
         clear(last_stamp);
       }
       return;
     }
     if (rows.size() >= kMaxPending) {rows.erase(rows.begin());}
-    rows.emplace(stamp, Row{msg.estimated, msg.target, ttl, steady + ttl - (wall - stamp)});
+    rows.emplace(stamp, Row{msg.estimated, msg.target, ttl, steady + ttl - (wall - stamp), msg.limit});
   }
 
   std::optional<SpeedPair> latest(int64_t wall, int64_t steady) const
@@ -118,19 +128,19 @@ public:
         return std::nullopt;
       }
       return SpeedPair{stamp, ttl, loc.estimated, speed_data.target, std::get<2>(*identity_),
-        std::get<3>(*identity_)};
+        std::get<3>(*identity_), speed_data.limit};
     }
     return std::nullopt;
   }
 
 private:
-  struct Row {double estimated, target; int64_t ttl, expires;};
+  struct Row {double estimated, target; int64_t ttl, expires; std::optional<SpeedLimit> limit;};
   int64_t floor_{};
   std::optional<Identity> identity_;
   std::map<int64_t, Row> loc_, speed_;
 };
 
-struct Stop {int64_t stamp; std::string reason;};
+struct Stop {int64_t stamp; std::string reason; std::optional<double> overspeed;};
 
 template<typename Calibration>
 class AutoGate
@@ -142,7 +152,7 @@ public:
   {
     if (map_id.empty() || !drive_line(line)) {throw std::invalid_argument("地図 ID と保存済み走行ラインを選択してください");}
     if (!(0. < ceiling && ceiling <= atd_control::kMapDriveMaxSpeedMps)) {
-      throw std::invalid_argument("地図走行の速度上限は 0 より大きく 1.5 m/s 以下で指定してください");
+      throw std::invalid_argument("地図走行の速度上限は 0 より大きく 10.0 m/s 以下で指定してください");
     }
   }
 
@@ -159,10 +169,13 @@ public:
     switching_ = active;
   }
 
-  void invalidate(std::string reason)
+  void invalidate(std::string reason, std::optional<double> overspeed = std::nullopt)
   {
     for (auto & rows : samples_) {rows.clear();}
-    if (host_since && fault.empty()) {fault = std::move(reason);}
+    if (host_since && fault.empty()) {
+      fault = std::move(reason);
+      fault_overspeed_ = overspeed;
+    }
   }
 
   bool receive(Kind kind, Input msg, int64_t wall, int64_t steady)
@@ -213,7 +226,11 @@ public:
         invalidate("目標速度が低速前進の許可範囲外です");
         return false;
       }
-      if (!(-kStandstill <= msg.estimated && msg.estimated <= speed_ceiling &&
+      if (std::isfinite(msg.estimated) && msg.estimated > speed_ceiling) {
+        invalidate("推定速度が起動時の速度上限を超えました", msg.estimated);
+        return false;
+      }
+      if (!(-kStandstill <= msg.estimated && std::isfinite(msg.estimated) &&
         0. <= msg.ff && msg.ff <= 2047. && 0. <= msg.raw && msg.raw <= 2047.))
       {
         invalidate("速度制御が報告した推定速度または CH2 指令が範囲外です");
@@ -236,7 +253,11 @@ public:
     }
     if (is_loc) {
       velocity_ = Velocity{ns, steady, msg.estimated};
-      if (msg.estimated < -kStandstill || msg.estimated > speed_ceiling) {
+      if (msg.estimated > speed_ceiling) {
+        invalidate("推定速度が起動時の速度上限を超えました", msg.estimated);
+        return false;
+      }
+      if (msg.estimated < -kStandstill) {
         invalidate("推定速度が低速前進の許可範囲外です");
         return false;
       }
@@ -247,9 +268,10 @@ public:
   }
 
   template<typename Board>
-  std::string trip(Board & board, std::string reason, int64_t wall, int64_t steady)
+  std::string trip(Board & board, std::string reason, int64_t wall, int64_t steady,
+    std::optional<double> overspeed = std::nullopt)
   {
-    if (requested || rc_seen) {last_stop = Stop{wall, reason};}
+    if (requested || rc_seen) {last_stop = Stop{wall, reason, overspeed};}
     if (requested) {
       if (active && velocity_ && velocity_->value > kStandstill &&
         fresh(wall, velocity_->stamp, kMaxAgeNs + 100000000) &&
@@ -262,6 +284,7 @@ public:
     }
     requested = active = rc_seen = switching_ = false;
     fault = reason;
+    fault_overspeed_ = overspeed;
     return reason + "。停止を要求しました。操作権スイッチをプロポ側へ戻してください";
   }
 
@@ -289,7 +312,7 @@ public:
       if (released || !sample || (sample->report.fault != 0 && sample->report.fault != 8)) {rc_seen = false;}
       return "Pico の操作経路を確認中";
     }
-    if (!fault.empty()) {return trip(board, fault, wall, steady);}
+    if (!fault.empty()) {return trip(board, fault, wall, steady, fault_overspeed_);}
     if (!rc_seen) {return "操作権スイッチを一度プロポ側にしてから HOST に切り替えてください";}
     if (!host_since) {host_since = {wall, steady};}
     int64_t stamp{};
@@ -385,6 +408,7 @@ private:
   std::array<std::map<int64_t, Observation>, 3> samples_;
   std::optional<Identity> identity_;
   std::optional<Velocity> velocity_;
+  std::optional<double> fault_overspeed_;
   int64_t settings_stamp_{}, last_drive_expires_{};
   bool switching_{};
 };

@@ -11,16 +11,26 @@ def _counter(values, key):
     return int(value) if len(value) <= 20 and value.isascii() and value.isdecimal() else None
 
 
+def remaining_s(sample, now_ns, freshness_s):
+    source_age = (now_ns - sample['stamp_ns']) / 1e9
+    if source_age < 0:
+        return 0.
+    age = max(source_age, sample['source_age_s'] + sample['age_s'])
+    return max(0., freshness_s - age)
+
+
 def ingress_sample(message, gid, previous):
     stamp = message.header.stamp
     stamp_ns = stamp.sec * 1_000_000_000 + stamp.nanosec
-    if stamp_ns <= 0:
+    if stamp_ns <= 0 or not 0 <= stamp.nanosec < 1_000_000_000:
         return None
-    if previous and not previous['stale'] and previous['gid'] == gid:
+    if previous and previous['gid'] == gid:
         interval = (stamp_ns - previous['stamp_ns']) / 1e9
         if interval == 0:
             return None
-        previous_rows = {row['stream']: row for row in previous['streams']} if interval > 0 else {}
+        if interval < 0 and not previous['stale']:
+            return None
+        previous_rows = {} if previous['stale'] else {row['stream']: row for row in previous['streams']}
     else:
         interval, previous_rows = 0, {}
     rows = {}

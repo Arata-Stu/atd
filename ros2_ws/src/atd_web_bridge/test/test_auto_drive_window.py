@@ -21,7 +21,7 @@ def packet(stamp, state='driving'):
 
 def test_original_times_units_and_expiry_survive_heartbeats_and_paused_wall_clock():
     window = AutoDriveWindow()
-    data = dict(packet(START), max_speed_mps=1.5)
+    data = dict(packet(START), max_speed_mps=10.)
     window.receive(data, 'gid', START, 0)
     frame = window.current('gid', START, 0)['current']
     assert frame['speed']['estimated_mps'] == -.02
@@ -36,6 +36,71 @@ def test_original_times_units_and_expiry_survive_heartbeats_and_paused_wall_cloc
     assert at(148)['command'] and at(149)['command'] is None
     assert at(246)['speed'] and at(247)['speed'] is None
     assert at(600) is None
+
+
+def test_controller_limit_decisions_follow_the_original_speed_sample_and_run():
+    window = AutoDriveWindow()
+    data = dict(packet(START), max_speed_mps=4., launch_speed_cap_mps=10.)
+    limit = dict(planned_mps=6., cap_mps=4., target_limited=True, forward_output_limited=False)
+    data['speed'].update(target_mps=4., limit=limit)
+    window.receive(data, 'driver', START, 0)
+    frame = window.current('driver', START, 0)['current']
+    assert frame['launch_speed_cap_mps'] == 10.
+    assert frame['speed']['limit'] == limit
+
+    # Reaching the target exactly and clipping the throttle are independent.
+    stamp = START + 20 * MS
+    data = dict(packet(stamp), max_speed_mps=4., launch_speed_cap_mps=10.)
+    throttle = dict(limit, planned_mps=4., target_limited=False, forward_output_limited=True)
+    data['speed'].update(target_mps=4., limit=throttle)
+    window.receive(data, 'driver', stamp, 20 * MS)
+    report = window.current('driver', stamp, 20 * MS)
+    assert [frame['speed']['limit'] for frame in report['history']] == [limit, throttle]
+    assert report['current']['speed']['limit'] == throttle
+    data['stamp_ns'] += 240 * MS
+    window.receive(data, 'driver', data['stamp_ns'], 260 * MS)
+    report = window.current('driver', data['stamp_ns'] + 7 * MS, 267 * MS)
+    assert report['current'] and report['current']['speed'] is None
+
+    other = dict(packet(START + 300 * MS), session_id='new-run')
+    window.receive(other, 'driver', other['stamp_ns'], 300 * MS)
+    report = window.current('driver', other['stamp_ns'], 300 * MS)
+    assert len(report['history']) == 1 and report['current']['launch_speed_cap_mps'] is None
+    assert 'limit' not in report['current']['speed']
+    window.receive(data, 'driver', other['stamp_ns'], 300 * MS)
+    assert window.current('driver', other['stamp_ns'], 300 * MS) == report
+
+
+def test_missing_invalid_or_mismatched_limit_readings_keep_speed_but_do_not_invent_limit_status():
+    window = AutoDriveWindow()
+    valid = dict(planned_mps=.7, cap_mps=.5, target_limited=True, forward_output_limited=True)
+    for i, patch in enumerate([dict(cap_mps=.6), dict(target_limited=False), dict(planned_mps=.4),
+                               dict(planned_mps=float('inf')), dict(forward_output_limited=1), None]):
+        stamp = START + i * MS
+        data = dict(packet(stamp), launch_speed_cap_mps=.4)
+        if patch is not None:
+            data['speed']['limit'] = valid | patch
+        window.receive(data, 'driver', stamp, i * MS)
+        report = window.current('driver', stamp, i * MS)['current']
+        assert report['speed']['target_mps'] == .5 and 'limit' not in report['speed']
+        assert report['launch_speed_cap_mps'] is None
+
+
+def test_overspeed_stop_requires_recorded_cause_and_original_launch_ceiling():
+    window = AutoDriveWindow()
+    recorded = dict(estimated_mps=1.02, cap_mps=1.)
+    for i, cause in enumerate([None, dict(recorded, estimated_mps=1.), dict(recorded, cap_mps=.5), recorded]):
+        stamp = START + i * MS
+        data = dict(packet(stamp, 'latched_stop'), launch_speed_cap_mps=1.)
+        data['last_stop'] = dict(stamp_ns=stamp, reason='推定速度が低速前進の許可範囲外です', overspeed=cause)
+        window.receive(data, 'driver', stamp, i * MS)
+        result = window.current('driver', stamp, i * MS)['last_stop']
+        assert result['reason'] == data['last_stop']['reason']
+        assert result.get('overspeed') == (recorded if cause == recorded else None)
+    data = dict(packet(stamp + MS, 'propo'), launch_speed_cap_mps=1.)
+    window.receive(data, 'driver', stamp + MS, 4 * MS)
+    assert window.current('driver', stamp + MS, 4 * MS)['last_stop']['overspeed'] == recorded
+    assert window.current(None, stamp + MS, 4 * MS, 0)['last_stop'] is None
 
 
 def test_ch3_handoff_standby_drive_brake_fault_and_short_latch_between_polls():
@@ -103,7 +168,9 @@ def test_publisher_session_clock_and_history_boundaries():
     window = AutoDriveWindow()
     for i in range(800):
         stamp = START + i * 20 * MS
-        window.receive(packet(stamp), 'gid', stamp, stamp - START)
+        data = dict(packet(stamp), launch_speed_cap_mps=10.)
+        data['speed']['limit'] = dict(planned_mps=.7, cap_mps=.5, target_limited=True, forward_output_limited=True)
+        window.receive(data, 'gid', stamp, stamp - START)
     report = window.current('gid', stamp, stamp - START)
     assert len(report['history']) == 751
     assert len(json.dumps(report, ensure_ascii=False).encode()) < 1024 * 1024

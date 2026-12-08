@@ -210,7 +210,7 @@ export function AutoCalibrationEditor({measuredWheelbase, analysisRun}: {measure
             {tables.data && <button type="button" className="button small" onClick={tables.refresh}>FF 表を更新</button>}
             {draft.table && <button type="button" className="button small" onClick={() => change({table: ''})}>選択を解除</button>}
           </div>
-          {draft.table && <Field label="地図走行の速度上限 [m/s]"><input type="number" required min=".001" max="1.5" step="any"
+          {draft.table && <Field label="地図走行の速度上限 [m/s]"><input type="number" required min=".001" max="10" step="any"
             value={draft.speedLimit} onChange={e => change({speedLimit: e.target.value})}/></Field>}
         </fieldset>
       </fieldset>

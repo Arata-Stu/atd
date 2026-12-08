@@ -31,9 +31,10 @@ def test_rates_use_independent_sdk_callback_counts_and_keep_loss_evidence():
 def test_rate_rebases_on_resets_and_ignores_duplicate_diagnostics():
     first = dict(ingress_sample(report(10, 100, 450), 'publisher', None), stale=False)
     assert ingress_sample(report(10, 100, 450), 'publisher', first) is None
+    assert ingress_sample(report(9, 180, 850), 'publisher', first) is None
     scenarios = [
         ('publisher', report(11, 12, 450), first),
-        ('publisher', report(9, 180, 850), first),
+        ('publisher', report(9, 180, 850), dict(first, stale=True)),
         ('replacement', report(11, 180, 850), first),
         ('publisher', report(11, 180, 850), dict(first, stale=True)),
     ]

@@ -1,9 +1,10 @@
 """Live observations and input/role configuration; no driving commands."""
 from __future__ import annotations
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Query, Request
 
 from .jetson_bridge import BridgeUnavailable, gazebo_request, request as bridge_request
+from .parameter_presets import validate_preset
 
 router = APIRouter()
 
@@ -44,14 +45,33 @@ def live_status(request: Request):
 
 
 @router.get('/live/parameters')
-def parameters(request: Request, node: str = ''):
-    return call(request, '/live/parameters', 'POST', {'operation': 'get', 'node': node})
+def parameters(request: Request, node: str = '', names: list[str] | None = Query(default=None, max_length=64)):
+    body = {'operation': 'get', 'node': node}
+    if names is not None:
+        body['names'] = names
+    return call(request, '/live/parameters', 'POST', body)
 
 
 @router.post('/live/parameters')
 def set_parameters(request: Request, body: dict):
     if not isinstance(body.get('node'), str) or not isinstance(body.get('values'), dict) or not body['values']:
         raise HTTPException(status_code=422, detail='node と values の指定が必要です')
+    if 'preset' in body:
+        target = request.query_params.get('target', 'jetson')
+        if body['preset'] is not True or not isinstance(body.get('instance_id'), str) or not body['instance_id']:
+            raise HTTPException(status_code=422, detail='プリセットの適用には現在の接続先の確認が必要です')
+        validate_preset(body['node'], body['values'], target)
+        # Older bridges interpret any request with "values" as a write. With a
+        # separate key an old bridge can only read, including on custom nodes.
+        result = call(request, '/live/parameters', 'POST', dict(operation='preset', node=body['node'],
+                      target=target, instance_id=body['instance_id'], preset_values=body['values']))
+        identity = result.get('identity', {})
+        if (type(result.get('applied')) is not bool or not isinstance(result.get('values'), dict)
+                or result.get('node') != body['node'] or result.get('requested') != body['values']
+                or identity.get('environment') != target or identity.get('instance_id') != body['instance_id']
+                or (result['applied'] and result['values'] != body['values'])):
+            raise HTTPException(status_code=409, detail='プリセットの反映を確認できません。bridge の版と現在値を確認してください')
+        return result
     return call(request, '/live/parameters', 'POST', {**body, 'operation': 'set'})
 
 

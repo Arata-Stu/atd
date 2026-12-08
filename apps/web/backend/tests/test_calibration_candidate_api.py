@@ -97,6 +97,12 @@ def test_auto_drive_export_checks_measured_points_and_optional_ff_range(api):
     answer = api.post(endpoint, json=checked)
     assert answer.status_code == 200, answer.text
     assert api.post(endpoint, json=checked | dict(max_speed_mps=1.)).status_code == 400
+    full = checked | dict(forward_throttle=[dict(ch2_raw=992, esc_us=1500), dict(ch2_raw=684, esc_us=1300)])
+    assert api.post(endpoint, json=full | dict(max_speed_mps=4.74)).status_code == 200
+    outside_table = api.post(endpoint, json=full | dict(max_speed_mps=10.))
+    assert outside_table.status_code == 400 and 'FF 表の速度域' in outside_table.json()['detail']
+    outside_limit = api.post(endpoint, json=full | dict(max_speed_mps=10.01))
+    assert outside_limit.status_code == 400 and '10 m/s 以下' in outside_limit.json()['detail']
     short = [*doc['forward_throttle'][:1], dict(ch2_raw=920, esc_us=1450)]
     answer = api.post(endpoint, json=checked | dict(forward_throttle=short))
     assert answer.status_code == 400 and 'カバーしていません' in answer.json()['detail']

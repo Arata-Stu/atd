@@ -97,7 +97,9 @@ public:
     manual_selected_ = false;
     if (board.braking()) {return "制動の終了を待機中";}
     if (!automatic.fault.empty()) {
-      auto_selected_ = false;
+      if (std::exchange(auto_selected_, false)) {
+        return automatic.step(board, sample, wall, steady);
+      }
       return automatic.fault + "。操作権スイッチをプロポ側へ戻してください";
     }
     if (auto_press && !manual_press && !auto_selected_) {

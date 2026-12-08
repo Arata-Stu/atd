@@ -5,11 +5,13 @@ set -euo pipefail
 usage() {
     cat <<'EOF'
 使い方: atd setup-status [--host notebook|pc|jetson]
+        atd setup-status [--map MAP_ID]
         atd setup-status [--vehicle-profile PATH] [--auto-calibration-path PATH] [--feedforward-path PATH]
 
 この端末のセットアップ進捗と次の作業を表示します。
 ホストでは Docker 診断を保存し、稼働中の ATD コンテナでも確認します。
 Docker 内ではマウント中のデータと既定の設定を使います。
+Notebook で --map を指定すると、その地図と元 bag の進捗を表示します。
 Jetson の bringup で設定ファイルを変更した場合は、同じコンテナ内の絶対パスを指定してください。
 EOF
 }
@@ -17,14 +19,18 @@ EOF
 project="$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)"
 source "$project/scripts/lib/detect_host.sh"
 host=''
+map_id=''
 vehicle_profile='' auto_calibration_path='' feedforward_path=''
-path_options=()
+container_options=()
 while (($#)); do
     case "$1" in
         --help|-h) usage; exit 0 ;;
         --host)
             [[ $# -ge 2 && -n "${2:-}" ]] || { usage >&2; exit 2; }
             host="$2"; shift 2 ;;
+        --map)
+            [[ "${2:-}" =~ ^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,95}$ ]] || { printf 'エラー: --map に有効な地図 ID を指定してください。\n' >&2; exit 2; }
+            map_id="$2"; container_options+=("$1" "$2"); shift 2 ;;
         --vehicle-profile|--auto-calibration-path|--feedforward-path)
             [[ "${2:-}" = /* ]] || { printf 'エラー: %s にはコンテナ内の絶対パスを指定してください。\n' "$1" >&2; exit 2; }
             case "$1" in
@@ -32,7 +38,7 @@ while (($#)); do
                 --auto-calibration-path) auto_calibration_path="$2" ;;
                 --feedforward-path) feedforward_path="$2" ;;
             esac
-            path_options+=("$1" "$2"); shift 2 ;;
+            container_options+=("$1" "$2"); shift 2 ;;
         *) usage >&2; exit 2 ;;
     esac
 done
@@ -48,6 +54,10 @@ case "$host" in
     jetson) device=Jetson ;;
     *) usage >&2; exit 2 ;;
 esac
+if [[ "$host" != pc && -n "$map_id" ]]; then
+    printf 'エラー: --map は Notebook 専用です。\n' >&2
+    exit 2
+fi
 if [[ "$host" != jetson && -n "${vehicle_profile}${auto_calibration_path}${feedforward_path}" ]]; then
     printf 'エラー: 車両設定のパスは Jetson 専用です。\n' >&2
     exit 2
@@ -68,7 +78,7 @@ if ! "$inside"; then
     fi
     source "$project/scripts/lib/container.sh"
     atd_container_exec "$project" "$host" false /workspaces/atd/scripts/tools/setup-status.sh --host "$host" \
-        ${path_options[@]+"${path_options[@]}"}
+        ${container_options[@]+"${container_options[@]}"}
     exit
 fi
 
@@ -102,7 +112,7 @@ else
 fi
 
 # 双方の画面で同じ判定を使う。Jetson では colcon 前にも、この checkout の校正定義を読める。
-"${ATD_SYSTEM_PYTHON:-/usr/bin/python3}" -I -B - "$project" "$host" "$vehicle_profile" "$auto_calibration_path" "$feedforward_path" <<'PY'
+"${ATD_SYSTEM_PYTHON:-/usr/bin/python3}" -I -B - "$project" "$host" "$vehicle_profile" "$auto_calibration_path" "$feedforward_path" "$map_id" <<'PY'
 import os
 from pathlib import Path
 import sys
@@ -114,7 +124,7 @@ try:
         sys.path.insert(0, str(project))
         from tools.setup_progress.notebook import notebook_progress
         report = notebook_progress(Path(os.environ.get('ATD_WEB_RECORD_ROOT', '/data/record')) / 'rosbags',
-                                   Path(os.environ.get('ATD_WEB_RESULT_ROOT', '/data/results')))
+                                   Path(os.environ.get('ATD_WEB_RESULT_ROOT', '/data/results')), map_id=sys.argv[6] or None)
     else:
         source = project / 'ros2_ws/src'
         packages = ('atd_web_bridge', 'atd_vehicle_description', 'atd_vehicle_interface', 'atd_control')

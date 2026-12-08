@@ -72,6 +72,11 @@ class GazeboDriveWindow:
             if row['state'] == 'driving' and (type(value) not in (int, float) or not math.isfinite(value)):
                 return
             row[key] = value
+        # A closed-loop decision carries both its original plan and its applied target.
+        planned = data.get('profile_target_mps')
+        if (row['state'] == 'driving' and type(planned) in (int, float)
+                and math.isfinite(planned) and planned >= row['target_mps'] > 0.):
+            row['planned_mps'] = planned
         with self.lock:
             if gid != self.gid or self.history and stamp < self.history[-1]['stamp_s']:
                 self.history.clear()

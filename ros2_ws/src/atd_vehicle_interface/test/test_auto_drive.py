@@ -193,12 +193,16 @@ def test_retune_requires_new_matched_frame_and_keeps_physical_speed_ceiling():
     run.sample(T+9)
     run.step(T+11, ARMED)
     assert run.board.writes[-1] == (0., 0.) and not run.gate.fault
-    run.sample(T+12, line='raceline', measured=.32, target_speed_mps=.25)
+    run.sample(T+12, line='raceline', measured=.32, target_speed_mps=.25,
+               planned_speed_mps=.4, speed_cap_mps=.25, forward_output_limited=False)
     run.step(T+13, ARMED)
     assert run.board.writes[-1] == (.3, .2) and not run.gate.switching
+    assert run.gate.speeds.latest(T+13, T+13)['limit'] == dict(planned_mps=.4, cap_mps=.25,
+                                                               target_limited=True, forward_output_limited=False)
     run.gate.receive('localization', message('localization', T+14, measured=.51), T+14, T+14)
     run.step(T+15, ARMED)
     assert run.board.writes[-1] == 'brake'
+    assert run.gate.last_stop['overspeed'] == dict(estimated_mps=.51, cap_mps=.5)
 
 
 def test_repeated_retuning_cannot_extend_the_last_command_or_rearm_after_loss():
@@ -329,3 +333,16 @@ def test_speed_plot_does_not_join_other_epochs_or_conflicting_same_stamp():
     run.sample(T+1, measured=.1)
     run.gate.receive('speed', message('speed', T+1, measured=.2), T+1, T+1)
     assert run.gate.speeds.latest(T+1, T+1) is None
+
+
+def test_limit_report_expires_or_disappears_with_unusable_speed_sample():
+    run = Run()
+    run.step(T, RC)
+    kwargs = dict(target_speed_mps=.5, planned_speed_mps=.5, speed_cap_mps=.5, forward_output_limited=True)
+    run.sample(T+1, **kwargs)
+    assert run.gate.speeds.latest(T+1, T+1)['limit'] == dict(planned_mps=.5, cap_mps=.5,
+                                                             target_limited=False, forward_output_limited=True)
+    assert run.gate.speeds.latest(T+MAX_AGE_NS+1, T+MAX_AGE_NS+1) is None
+    for i, different in enumerate(({'valid': False}, {'speed_cap_mps': .6}, {'planned_speed_mps': .4}), start=2):
+        run.sample(T+i, **(kwargs | different))
+        assert 'limit' not in run.gate.speeds.latest(T+i, T+i)

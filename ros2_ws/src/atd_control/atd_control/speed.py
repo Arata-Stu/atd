@@ -11,7 +11,8 @@ from .manual_inputs import PROPO_MAX_AGE_NS, manual_reading
 PID_MAX_GAP_NS = 500_000_000
 DRIVE_FEEDBACK_TTL_NS = 300_000_000
 DEFAULT_FEEDFORWARD_PATH = '/data/results/runs/vehicle/throttle_feedforward.json'
-MAP_DRIVE_MAX_SPEED_MPS = 1.5
+MAP_DRIVE_DEFAULT_SPEED_MPS = 1.5
+MAP_DRIVE_MAX_SPEED_MPS = 10.0
 
 
 def _finite(value):
@@ -24,7 +25,7 @@ def _finite(value):
 def limited_target(target, limit):
     """0 は監視用の無制限。無効な目標を上限値に置き換えない。"""
     if not _finite(limit) or not 0 <= limit <= MAP_DRIVE_MAX_SPEED_MPS:
-        raise ValueError('地図走行の速度上限は 0 超〜1.5 m/s、監視の制限なしは 0 を指定してください')
+        raise ValueError(f'地図走行の速度上限は 0 超〜{MAP_DRIVE_MAX_SPEED_MPS:g} m/s、監視の制限なしは 0 を指定してください')
     return min(target, limit) if limit and _finite(target) else target
 
 
@@ -178,7 +179,8 @@ class SpeedController:
         if identity != self.identity:
             self.reset()
         if self.stamp_ns is not None and stamp_ns <= self.stamp_ns:
-            if (stamp_ns == self.stamp_ns and target == self.last['target_speed_mps']
+            last_plan = self.last.get('planned_speed_mps', self.last['target_speed_mps'])
+            if (stamp_ns == self.stamp_ns and target_speed_mps == last_plan
                     and measured == self.last['estimated_speed_mps']):
                 return self.last.copy()
             return invalid('速度観測の元時刻が逆行または重複しています')
@@ -209,5 +211,8 @@ class SpeedController:
         self.last = dict(valid=True, reason='', target_speed_mps=target, estimated_speed_mps=measured,
                          speed_error_mps=target - measured, feedforward_raw=ff, p_raw=p, i_raw=i, d_raw=d,
                          calculated_raw=float(output), saturated=not lo <= unconstrained <= hi)
+        if self.speed_limit:
+            self.last.update(planned_speed_mps=target_speed_mps, speed_cap_mps=self.speed_limit,
+                             forward_output_limited=unconstrained > hi if sign > 0 else unconstrained < lo)
         self.stamp_ns, self.identity = stamp_ns, identity
         return self.last.copy()

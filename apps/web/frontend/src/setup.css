@@ -7,6 +7,8 @@
 .setup-controls { display: flex; flex-wrap: wrap; align-items: center; justify-content: end; gap: 6px 12px; }
 .setup-count { white-space: nowrap; font-variant-numeric: tabular-nums; color: #43614f; font-size: 12px; }
 .setup-message, .setup-unavailable { padding: 16px 20px; overflow-wrap: anywhere; }
+.setup-map-selector { padding: 16px 20px 0; margin: 0; }
+.setup-map-selector > span { color: #465b50; font-size: 12px; }
 .setup-unavailable { background: #f7f9f8; }
 .setup-unavailable p { margin: 5px 0; }
 .setup-unavailable .button { margin-top: 8px; }

@@ -31,6 +31,8 @@ export function GazeboDrivePanel({data, enabled, captureMap}: {
   data: LiveStatus['gazebo']; enabled: boolean; captureMap?: ReactNode;
 }) {
   const row = data?.current, end = data?.now_s ?? 0, history = data?.history ?? [];
+  const limited = enabled && row?.state === 'driving' && row.target_mps != null &&
+    row.planned_mps !== undefined && row.planned_mps > row.target_mps;
   const speeds = [series(history,'target_mps',end), series(history,'estimated_mps',end)];
   const speedValues = speeds.flat(2).map(p => p[1]);
   const steering = series(history,'steering_rad',end);
@@ -43,7 +45,10 @@ export function GazeboDrivePanel({data, enabled, captureMap}: {
         {row && <> · {row.map_id} · {LINE_NAMES[row.line]}</>}
         {data && <> · シミュレーション時刻 {end.toFixed(2)} s</>}</span>
     </header>
-    <p className="auto-notice gazebo-control-reason">{row?.reason}</p>
+    {limited && row ? <div className="speed-limit-notice" role="status" aria-label="速度制限の状態">
+      <strong>目標速度を制限</strong><span>計画 {value(row.planned_mps)} → 上限 {value(row.target_mps)} m/s</span>
+      <span>観測 {value(row.stamp_s)} s</span>
+    </div> : <p className="auto-notice gazebo-control-reason">{row?.reason}</p>}
     <div className="auto-body">
       <dl className="auto-speed-current">
         <div><dt>目標速度</dt><dd>{value(row?.target_mps)} <small>m/s</small></dd></div>

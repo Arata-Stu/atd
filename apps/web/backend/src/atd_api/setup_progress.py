@@ -12,14 +12,14 @@ router = APIRouter(prefix='/setup/progress')
 
 
 @router.get('/notebook')
-def notebook(request: Request):
+def notebook(request: Request, map_id: str | None = None):
     # atd-web のカレントディレクトリに依存せず、ホスト CLI と同じ判定を使う。
     repo = str(Path(__file__).resolve().parents[5])
     if repo not in sys.path:
         sys.path.insert(0, repo)
     from tools.setup_progress.notebook import notebook_progress
     store = request.app.state.store
-    return notebook_progress(store.record_root, store.result_root)
+    return notebook_progress(store.record_root, store.result_root, map_id)
 
 
 @router.get('/jetson')

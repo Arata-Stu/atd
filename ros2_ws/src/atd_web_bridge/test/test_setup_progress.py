@@ -79,13 +79,14 @@ def test_auto_requires_both_actual_files_and_checks_directions(tmp_path, documen
 
 
 @pytest.mark.parametrize('direction,raw_start,raw_end,speed_min,speed_max,ff_state,auto_state', [
-    ('increasing', 1080, 1230, 2., 4., 'pending', 'pending'),
+    ('increasing', 1080, 1230, 2., 4., 'ready', 'ready'),
+    ('increasing', 1080, 1230, 10.01, 12., 'pending', 'pending'),
     ('increasing', 1080, 1230, 0., 1., 'pending', 'pending'),  # 速度0の点はFF表の仕様外。
     ('increasing', 1310, 1400, .3, 1., 'ready', 'pending'),  # 実測 raw 上限1300を超える。
     ('decreasing', 790, 720, .3, 1., 'ready', 'pending'),  # 実測 raw 下限800を下回る。
     ('increasing', 1280, 1450, .3, 3., 'ready', 'ready'),  # 低速側の一部だけが共通する。
     ('decreasing', 810, 720, .3, 3., 'ready', 'ready'),
-    ('increasing', 1300, 1450, MAP_DRIVE_MAX_SPEED_MPS, 3., 'ready', 'ready'),  # 共通の端点は有効。
+    ('increasing', 1300, 1450, 10., 12., 'ready', 'ready'),  # 共通の端点は有効。
 ])
 def test_checks_overlap_with_available_forward_speed_and_measured_raw(
         tmp_path, documents, direction, raw_start, raw_end, speed_min, speed_max, ff_state, auto_state):

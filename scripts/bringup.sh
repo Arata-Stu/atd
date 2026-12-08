@@ -50,7 +50,7 @@ launch引数あり・非TTYでは保存設定/指定値で直接起動し、--co
 joy-drive/manual はスイッチが HOST の時に Jetson の USB 制御ポートから DualSense の操作を Pico に送ります。
 プロポ側では Pico が CH1/CH2 で運転します。manual を監視専用にするには joy_drive:=false を指定します。
 localization は既定で監視専用です。DualSense 走行を併用するには joy_drive:=true を指定します。
-autonomous の目標速度上限は max_speed_mps:=1.5（最大 1.5 m/s）。操作権スイッチをプロポ側に戻すと Pico が手動操作を引き継ぎます。
+autonomous の速度上限は max_speed_mps で指定します（既定 1.5 m/s、校正範囲内で最大 10.0 m/s）。操作権スイッチをプロポ側に戻すと Pico が手動操作を引き継ぎます。
 対話端末では切替操作をプロポ／DualSenseから選びます。joy_modes:=false|true の明示指定で選択を省略できます。非対話の既定はプロポです。
 自動走行用の実測校正は auto_calibration_path:=/data/results/runs/vehicle/auto_drive.yaml、速度 FF 表は feedforward_path で指定します。
 Rev6 が 1 台であればポートは自動選択します。複数台の場合は pico_serial:= で対象を指定します。

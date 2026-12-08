@@ -76,7 +76,7 @@ public:
     lookahead_.validate();
     const auto limit = declare_parameter("max_target_speed_mps", 0., fixed);
     if (!std::isfinite(limit) || limit < 0. || limit > kMapDriveMaxSpeedMps) {
-      throw std::invalid_argument("地図走行の速度上限は 0 超〜1.5 m/s、監視の制限なしは 0 を指定してください");
+      throw std::invalid_argument("地図走行の速度上限は 0 超〜10.0 m/s、監視の制限なしは 0 を指定してください");
     }
     low_speed_ = limit > 0.;
     const auto path = declare_parameter<std::string>("profile", "/data/results/runs/vehicle/layout.yaml", fixed);

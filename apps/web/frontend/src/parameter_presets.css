@@ -1,0 +1,11 @@
+.preset-dialog { display: grid; gap: 12px; }
+.preset-dialog .field { margin: 0; }
+.preset-dialog input:not([type="checkbox"]), .preset-dialog select { width: 100%; min-width: 0; }
+.preset-source, .preset-actions, .preset-save { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.preset-source code { color: #526859; overflow-wrap: anywhere; }
+.preset-values { display: grid; gap: 10px; }
+.preset-value { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); align-items: center; gap: 2px 10px; }
+.preset-value > div { display: flex; align-items: center; gap: 6px; overflow-wrap: anywhere; }
+.preset-value small { grid-column: 2; color: #526859; }
+.preset-save { border-top: 1px solid var(--line); padding-top: 12px; align-items: end; }
+.preset-save .field { flex: 1; }

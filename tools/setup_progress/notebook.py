@@ -9,6 +9,7 @@ import stat
 from apps.web.backend.src.atd_api.connection import DEFAULT_CONNECTION, connection
 from apps.web.processing.atd_processing.vgl_assets import validate_map_layout
 from ros2_ws.src.atd_planning.atd_planning.core import LINE_KEYS, ReferenceLine
+from tools.vgl.bundle import validate_id
 
 
 STEPS = {
@@ -190,53 +191,86 @@ def _line(folder, doc):
     raise ValueError('点列・弧長・速度の対応を確認できる走行ラインがありません。')
 
 
-def _map_steps(maps, records):
+def _map_folders(maps):
+    if not maps.exists():
+        return []
+    folders = []
+    for folder in sorted(maps.iterdir()):
+        if folder.is_symlink() or not folder.is_dir():
+            continue
+        try:
+            validate_id(folder.name)
+        except ValueError:
+            continue
+        folders.append(folder)
+    return folders
+
+
+def _map_steps(folders, records, target):
     selected = None
     best = []
     best_rank = (-1, False)
-    issue = None
-    if maps.exists():
-        for folder in sorted(maps.iterdir()):
-            if folder.name.startswith('.') or folder.is_symlink() or not folder.is_dir():
-                continue
-            try:
-                doc = _document(_path(folder, 'hdmap/map.json'))
-            except FileNotFoundError:
-                continue
-            except (OSError, ValueError) as error:
-                issue = f'{folder.name} の地図を読み取れません。{error}'
-                continue
-            source = doc.get('source')
-            if not isinstance(source, dict) or source.get('kind') != 'nvidia_offline':
-                continue
-            steps = []
-            for key, inspect, args in (('cuvslam', _cuvslam, (folder, doc)), ('vgl', _vgl, (folder,)),
-                                       ('pointcloud', _pointcloud, (folder, source)), ('line', _line, (folder, doc))):
-                if steps and steps[-1]['state'] != 'ready':
-                    steps.append(_step(key, steps[-1]['state'], f'{folder.name} の前の準備段階から確認してください。'))
-                else:
-                    steps.append(_check(key, inspect, *args))
-            score = sum(step['state'] == 'ready' for step in steps)
-            if score > best_rank[0] or (score == best_rank[0] and not best_rank[1]):
-                bag = _check('bag', _bag, records, source)
-                rank = (score, bag['state'] == 'ready')
-                if rank > best_rank:
-                    selected, best, best_rank = (folder.name, bag), steps, rank
-                if rank == (len(MAP_STEPS), True):
-                    break
+    state = 'pending'
+    issue = f'選択した地図 {target} が保存先にありません。' if target else 'bag から作成した NVIDIA 保存地図がありません。'
+    for folder in folders:
+        if target is not None and folder.name != target:
+            continue
+        try:
+            doc = _document(_path(folder, 'hdmap/map.json'))
+        except FileNotFoundError:
+            if target:
+                issue = f'{target} の hdmap/map.json がありません。'
+            continue
+        except (OSError, ValueError) as error:
+            state, issue = 'unknown', f'{folder.name} の地図を読み取れません。{error}'
+            continue
+        source = doc.get('source')
+        if target and doc.get('id') != target:
+            issue = f'{target} の地図 ID が保存先と一致しません。'
+            continue
+        if not isinstance(source, dict) or source.get('kind') != 'nvidia_offline':
+            if target:
+                issue = f'{target} に bag から作成した NVIDIA 地図の記録がありません。'
+            continue
+        steps = []
+        for key, inspect, args in (('cuvslam', _cuvslam, (folder, doc)), ('vgl', _vgl, (folder,)),
+                                   ('pointcloud', _pointcloud, (folder, source)), ('line', _line, (folder, doc))):
+            if steps and steps[-1]['state'] != 'ready':
+                steps.append(_step(key, steps[-1]['state'], f'{folder.name} の前の準備段階から確認してください。'))
+            else:
+                steps.append(_check(key, inspect, *args))
+        score = sum(step['state'] == 'ready' for step in steps)
+        if score > best_rank[0] or (score == best_rank[0] and not best_rank[1]):
+            bag = _check('bag', _bag, records, source)
+            rank = (score, bag['state'] == 'ready')
+            if rank > best_rank:
+                selected, best, best_rank = (folder.name, bag), steps, rank
+            if rank == (len(MAP_STEPS), True):
+                break
     if selected:
         return *selected, best
-    return None, None, [_step(key, 'unknown' if issue else 'pending',
-                              issue or 'bag から作成した NVIDIA 保存地図がありません。') for key in MAP_STEPS]
+    return target, None, [_step(key, state, issue) for key in MAP_STEPS]
 
 
-def notebook_progress(record_root: Path, result_root: Path) -> dict:
+def notebook_progress(record_root: Path, result_root: Path, map_id: str | None = None) -> dict:
     records, results = Path(record_root), Path(result_root)
+    if map_id is not None:
+        validate_id(map_id)
+    folders = []
     try:
-        map_id, bag, steps = _map_steps(_path(results, 'maps'), records)
+        folders = _map_folders(_path(results, 'maps'))
+        selected, bag, steps = _map_steps(folders, records, map_id)
     except (OSError, ValueError) as error:
-        map_id, bag, steps = None, None, [_step(key, 'unknown', str(error)) for key in MAP_STEPS]
-    detail = (f'保存手順が最も進んだ地図 {map_id} とその元 bag を表示しています。' if map_id
-              else 'Notebook の記録・結果保存先を確認しました。')
-    return dict(host='notebook', available=True, map_id=map_id, detail=detail,
-                steps=[_check('connection', _connection, results), bag or _check('bag', _bag, records, None), *steps])
+        selected, bag, steps = map_id, None, [_step(key, 'unknown', str(error)) for key in MAP_STEPS]
+    if map_id is not None:
+        detail = f'選択した地図 {map_id} とその元 bag の進捗です。'
+        if bag is None:
+            bag = _step('bag', steps[0]['state'], f'{map_id} の元 bag を特定できません。{steps[0]["detail"]}')
+            bag['action'] = '対象地図の選択と保存先を確認し、元 bag から作成した地図を指定してください。'
+    else:
+        detail = (f'保存手順が最も進んだ地図 {selected} とその元 bag を表示しています。' if selected
+                  else 'Notebook の記録・結果保存先を確認しました。')
+        if bag is None:
+            bag = _check('bag', _bag, records, None)
+    return dict(host='notebook', available=True, map_id=selected, map_ids=[folder.name for folder in folders],
+                detail=detail, steps=[_check('connection', _connection, results), bag, *steps])

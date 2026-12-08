@@ -64,7 +64,7 @@ def _command(doc, now):
     return dict(stamp_s=stamp / NS, kind=kind, steering=steer, throttle=throttle, servo_us=servo, esc_us=esc)
 
 
-def _speed(doc, now):
+def _speed(doc, now, cap):
     if not isinstance(doc, dict) or not _number(doc.get('validity_s'), 1e-9, .25):
         return None
     stamp = _stamp(doc, now, doc['validity_s'])
@@ -72,8 +72,20 @@ def _speed(doc, now):
             or not _number(doc.get('target_mps'), 0, sys.float_info.max)
             or not _number(doc.get('estimated_mps'), -sys.float_info.max, sys.float_info.max)):
         return None
-    return dict(stamp_s=stamp / NS, **{k: doc[k] for k in ('tracking_session_id', 'epoch', 'validity_s',
-                                                           'target_mps', 'estimated_mps')})
+    result = dict(stamp_s=stamp / NS, **{k: doc[k] for k in ('tracking_session_id', 'epoch', 'validity_s',
+                                                            'target_mps', 'estimated_mps')})
+    limit = doc.get('limit')
+    if isinstance(limit, dict):
+        planned = limit.get('planned_mps')
+        # Only the controller knows which end of its calibrated throttle range was clipped.
+        # All reported fields must describe this speed sample and its active configuration.
+        if (_number(planned, 0., sys.float_info.max) and _number(limit.get('cap_mps'), cap, cap)
+                and doc['target_mps'] == min(planned, cap)
+                and limit.get('target_limited') is (planned > cap)
+                and type(limit.get('forward_output_limited')) is bool):
+            result['limit'] = dict(planned_mps=planned, cap_mps=cap, target_limited=limit['target_limited'],
+                                   forward_output_limited=limit['forward_output_limited'])
+    return result
 
 
 def _source(board, state, command):
@@ -104,9 +116,12 @@ def _frame(data, wall_ns):
         return None
     board = _pico(data.get('pico'), stamp)
     command = _command(data.get('command'), stamp)
+    cap = data['max_speed_mps']
+    launch_cap = data.get('launch_speed_cap_mps')
     return dict(stamp_s=stamp / NS, state=state, reason=data['reason'][:192], map_id=data['map_id'],
+                launch_speed_cap_mps=launch_cap if _number(launch_cap, cap, MAP_DRIVE_MAX_SPEED_MPS) else None,
                 line=data['line'], max_speed_mps=data['max_speed_mps'], board=board, source=_source(board, state, command),
-                command=command, speed=_speed(data.get('speed'), stamp))
+                command=command, speed=_speed(data.get('speed'), stamp, cap))
 
 
 class AutoDriveWindow:
@@ -131,6 +146,8 @@ class AutoDriveWindow:
                 return
             key = (gid, data['session_id'], data['map_id'], data['line'])
             stamp = data['stamp_ns']
+            if self.key and gid == self.key[0] and wall_ns >= self.wall_ns and stamp < self.stamp_ns:
+                return
             if key != self.key or wall_ns < self.wall_ns:
                 self.clear()
             if stamp <= self.stamp_ns:
@@ -139,6 +156,13 @@ class AutoDriveWindow:
             if (isinstance(stop, dict) and _integer(stop.get('stamp_ns'), 1, stamp)
                     and isinstance(stop.get('reason'), str) and stop['reason']):
                 self.last_stop = dict(stamp_s=stop['stamp_ns'] / NS, reason=stop['reason'][:192])
+                overspeed = stop.get('overspeed')
+                if isinstance(overspeed, dict):
+                    measured, cap = overspeed.get('estimated_mps'), overspeed.get('cap_mps')
+                    if (_number(cap, 0., MAP_DRIVE_MAX_SPEED_MPS) and cap > 0.
+                            and cap == frame['launch_speed_cap_mps']
+                            and _number(measured, cap, sys.float_info.max) and measured > cap):
+                        self.last_stop['overspeed'] = dict(estimated_mps=measured, cap_mps=cap)
             self.key = key
             self.stamp_ns, self.wall_ns, self.steady_ns = stamp, wall_ns, steady_ns
             self.expiry = {

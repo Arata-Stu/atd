@@ -183,6 +183,9 @@ def test_pursuit_pid_to_pwm_tracking_loss_and_ch3_override(circuit):
     driving = observed()['current']
     assert driving['state'] == 'driving'
     assert (driving['speed']['target_mps'], driving['speed']['estimated_mps']) == (.5, .25)
+    assert driving['launch_speed_cap_mps'] == .5
+    assert driving['speed']['limit'] == dict(planned_mps=1.5, cap_mps=.5, target_limited=True,
+                                            forward_output_limited=True)
     for channel in ('servo_us', 'esc_us'):
         assert driving['board'][channel] == sample[channel]
     circuit.apply()

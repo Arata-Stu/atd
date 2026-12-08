@@ -6,6 +6,7 @@ import tempfile
 import threading
 import types
 import unittest
+from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -46,6 +47,7 @@ class TeleopRouteTests(unittest.TestCase):
         self.node = object.__new__(self.bridge.BridgeNode)
         self.node.cache = Cache()
         self.node.operation_lock = threading.RLock()
+        self.node.observation_lock = threading.Lock()
         self.node.identity = {'instance_id': 'test_bridge'}
         self.node.teleop_profiles = TeleopProfileStore(Path(self.folder.name) / 'teleop.yaml')
         self.clients = {name: Mock() for name in ('configure', 'reload')}
@@ -101,7 +103,7 @@ class TeleopRouteTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.dispatch(route, 'PUT', dict(table=table))
 
-    def test_live_auto_history_requires_one_matching_driver_and_fresh_payload(self):
+    def prepare_live(self):
         node = self.node
         node.auto_drive = self.bridge.AutoDriveWindow()
         node.jetson_load = self.bridge.JetsonLoadWindow(node.cache.fresh_s)
@@ -116,15 +118,98 @@ class TeleopRouteTests(unittest.TestCase):
         node.nodes = lambda: []
         endpoint = types.SimpleNamespace(node_name='atd_auto_drive', node_namespace='/', endpoint_gid=b'writer')
         node.get_publishers_info_by_topic = Mock(return_value=[endpoint])
+        return endpoint
+
+    def test_camera_delivery_delay_monotonic_expiry_and_writer_changes(self):
+        from test_realsense import report
+        self.prepare_live()
+        node = self.node
+        node.settings['realsense_diagnostics_topic'] = '/diagnostics'
+        camera = types.SimpleNamespace(node_namespace='/camera', node_name='camera', endpoint_gid=b'camera')
+        node.get_publishers_info_by_topic.return_value = [camera]
+        clock = node.get_clock().now()
+        info = {'publisher_gid': {'data': b'camera'}}
+
+        def publish(stamp):
+            node.receive_realsense(report(stamp, stamp * 90, stamp * 400), info)
+
+        def read(at=100):
+            clock.nanoseconds = at * 1_000_000_000
+            return self.dispatch('/live/status', 'GET')['realsense']
+
+        with patch('time.monotonic', return_value=10.) as steady:
+            publish(101)
+            self.assertIsNone(read(101))  # Future reports cannot become current later.
+            clock.nanoseconds = 100_000_000_000
+            publish(80)
+            self.assertEqual(read()['remaining_s'], 0.)
+            publish(99)
+            self.assertEqual(read()['remaining_s'], 1.5)
+            self.assertIsNone(read()['streams'][0]['received_hz'])
+            publish(98)
+            self.assertEqual(read()['remaining_s'], 1.5)
+            node.get_publishers_info_by_topic.return_value = [camera, camera]
+            self.assertEqual(read()['remaining_s'], 0.)
+            node.get_publishers_info_by_topic.return_value = [camera]
+            steady.return_value += .25
+            self.assertEqual(read()['remaining_s'], 1.25)
+            self.assertEqual(read(98)['remaining_s'], 0.)
+            self.assertEqual(read(102)['remaining_s'], 0.)
+            steady.return_value += 1.25
+            self.assertEqual(read()['remaining_s'], 0.)
+            publish(99)
+            self.assertEqual(read()['remaining_s'], 0.)
+
+    def test_status_reads_finish_while_parameter_service_and_other_mutations_wait(self):
+        self.prepare_live()
+        service_requested = threading.Event()
+        mutation_started = threading.Event()
+        response = Future()
+
+        def list_parameters(*args, **kwargs):
+            service_requested.set()
+            return response
+
+        self.node.client = Mock(return_value=Mock(call=list_parameters))
+        self.node.wait = self.bridge.BridgeNode.wait.__get__(self.node)
+        self.node.configure_teleop = Mock(return_value={'applied': True})
+
+        def configure():
+            mutation_started.set()
+            return self.dispatch('/teleop/configure', 'POST', {'enabled': True})
+
+        with ThreadPoolExecutor(max_workers=3) as workers:
+            query = workers.submit(self.dispatch, '/live/parameters', 'POST', {'node': '/atd_joy'})
+            try:
+                self.assertTrue(service_requested.wait(1))
+                mutation = workers.submit(configure)
+                self.assertTrue(mutation_started.wait(1))
+                for route, key in (('/live/status', 'auto_drive'), ('/vehicle/status', 'ready')):
+                    self.assertIn(key, workers.submit(self.dispatch, route, 'GET').result(timeout=1))
+                self.node.configure_teleop.assert_not_called()
+            finally:
+                if not response.done():
+                    response.set_result(types.SimpleNamespace(result=types.SimpleNamespace(names=[])))
+            self.assertEqual(query.result()['items'], [])
+            self.assertTrue(mutation.result()['applied'])
+
+    def test_live_auto_history_requires_one_matching_driver_and_fresh_payload(self):
+        node = self.node
+        endpoint = self.prepare_live()
         info = {'publisher_gid': {'data': b'writer'}}
         data = dict(state='propo', active=False, braking=False, reason='', map_id='map', line='centerline',
-                    max_speed_mps=.5, session_id='driver', stamp_ns=100_000_000_000)
+                    max_speed_mps=.5, launch_speed_cap_mps=10., session_id='driver', stamp_ns=100_000_000_000)
+        limit = dict(planned_mps=.8, cap_mps=.5, target_limited=True, forward_output_limited=False)
+        data['speed'] = dict(stamp_ns=data['stamp_ns'], tracking_session_id='loc', epoch=1,
+                             validity_s=.25, estimated_mps=.4, target_mps=.5, limit=limit)
         msg = types.SimpleNamespace(data=json.dumps(data))
         read = lambda: node.dispatch('/live/status', 'GET', {})['auto_drive']
         with patch.object(self.bridge.time, 'time_ns', return_value=data['stamp_ns']), \
                 patch.object(self.bridge.time, 'monotonic_ns', return_value=100):
             node.receive_auto_drive(msg, info)
             self.assertEqual(read()['current']['state'], 'propo')
+            self.assertEqual(read()['current']['launch_speed_cap_mps'], 10.)
+            self.assertEqual(read()['current']['speed']['limit'], limit)
             node.get_publishers_info_by_topic.return_value = [endpoint, endpoint]
             self.assertEqual((read()['publishers'], read()['current']), (2, None))
             node.get_publishers_info_by_topic.return_value = [endpoint]
@@ -246,6 +331,7 @@ class ManualMonitorTests(unittest.TestCase):
         self.node.identity = {'environment': 'jetson', 'instance_id': 'test_bridge'}
         self.node.cache = Cache()
         self.node.operation_lock = threading.RLock()
+        self.node.observation_lock = threading.Lock()
         self.node.settings = dict(teleop_node='/atd_teleop_node', teleop_command_topic='/teleop/command',
                                   joy_drive_status_topic='/vehicle/joy_drive/status', pico_status_topic='/vehicle/pico/status')
         self.info = {'publisher_gid': {'data': b'writer'}}

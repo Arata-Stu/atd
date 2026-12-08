@@ -35,7 +35,7 @@ def test_revision_requires_verified_writer_and_fresh_matching_plan():
     send(stamp_ns=110)
     assert len(applied) == 1
     endpoints.pop()
-    send(max_speed_mps=1.51, stamp_ns=120)
+    send(max_speed_mps=10.01, stamp_ns=120)
     assert warnings and output.stamp_ns == 100
     for msg in (status(99), status(100), status(101, 'centerline')):
         output.publish(msg)
@@ -47,9 +47,9 @@ def test_revision_requires_verified_writer_and_fresh_matching_plan():
     output.publish(status(101))
     output.publish(status(101, valid=False))
     assert [(m.tuning_stamp_ns, m.status.valid) for m in published] == [(100, True), (100, False)]
-    send(line='centerline', stamp_ns=202)
+    send(line='centerline', max_speed_mps=10., stamp_ns=202)
     output.publish(status(204))
     output.publish(status(202, 'centerline'))
     output.publish(status(203, 'centerline'))
     assert [m.tuning_stamp_ns for m in published] == [100, 100, 202]
-    assert applied[-1].line == 'centerline'
+    assert applied[-1].line == 'centerline' and applied[-1].max_speed_mps == 10.

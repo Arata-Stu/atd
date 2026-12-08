@@ -459,6 +459,8 @@ def create_app(record_root=None, result_root=None, static_dir=None):
     app.include_router(setup_progress_router, prefix='/api')
     from .live_input import router
     app.include_router(router, prefix='/api')
+    from .parameter_presets import router as preset_router
+    app.include_router(preset_router, prefix='/api')
     static = Path(static_dir or os.environ.get('ATD_WEB_STATIC_DIR', Path(__file__).resolve().parents[3] / 'frontend/dist'))
     if (static / 'index.html').is_file():
         if (static / 'assets').is_dir():

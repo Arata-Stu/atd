@@ -123,11 +123,22 @@ Json telemetry(const AutoGate<AutoCalibration> & gate, const std::optional<Board
   if (const auto pair = gate.speeds.latest(wall, steady)) {
     speed = {{"stamp_ns", pair->stamp}, {"target_mps", pair->target}, {"estimated_mps", pair->estimated},
       {"validity_s", pair->ttl * 1e-9}, {"tracking_session_id", pair->session}, {"epoch", pair->epoch}};
+    if (pair->limit) {
+      const auto & limit = *pair->limit;
+      speed["limit"] = {{"planned_mps", limit.planned}, {"cap_mps", limit.cap},
+        {"target_limited", limit.planned > limit.cap}, {"forward_output_limited", limit.forward_output_limited}};
+    }
   }
-  if (gate.last_stop) {stopped = {{"stamp_ns", gate.last_stop->stamp}, {"reason", gate.last_stop->reason}};}
+  if (gate.last_stop) {
+    stopped = {{"stamp_ns", gate.last_stop->stamp}, {"reason", gate.last_stop->reason}};
+    if (gate.last_stop->overspeed) {
+      stopped["overspeed"] = {{"estimated_mps", *gate.last_stop->overspeed}, {"cap_mps", gate.speed_ceiling}};
+    }
+  }
   return {{"state", state}, {"reason", reason}, {"active", gate.active}, {"braking", braking}, {"pico", pico},
     {"map_id", gate.map_id}, {"line", gate.line}, {"max_speed_mps", gate.max_speed}, {"session_id", session},
-    {"stamp_ns", wall}, {"command", command}, {"speed", speed}, {"last_stop", stopped}};
+    {"launch_speed_cap_mps", gate.speed_ceiling}, {"stamp_ns", wall},
+    {"command", command}, {"speed", speed}, {"last_stop", stopped}};
 }
 }  // namespace detail
 
@@ -163,10 +174,10 @@ public:
       const auto cap = overrides.find("max_speed_mps");
       rcl_interfaces::msg::FloatingPointRange limits;
       limits.from_value = calibration_->table.speeds.front();
-      limits.to_value = cap == overrides.end() ? atd_control::kMapDriveMaxSpeedMps : cap->second.get<double>();
+      limits.to_value = cap == overrides.end() ? atd_control::kMapDriveDefaultSpeedMps : cap->second.get<double>();
       if (limits.from_value <= limits.to_value) {tune.floating_point_range.push_back(limits);}
     }
-    ceiling_ = declare_parameter("max_speed_mps", atd_control::kMapDriveMaxSpeedMps, tune);
+    ceiling_ = declare_parameter("max_speed_mps", atd_control::kMapDriveDefaultSpeedMps, tune);
     gate_.emplace(map_id_, initial_line_, ceiling_, *calibration_);
     if (tuning_enabled_) {
       configure_tuning(declare_parameter<std::string>("results_root", "/data/results", fixed));
@@ -371,6 +382,13 @@ private:
     if constexpr(std::is_same_v<Message, TunedSteer> || std::is_same_v<Message, TunedSpeed>) {
       if (message.tuning_stamp_ns != tuning_stamp_) {return;}
       value = input(message.status);
+      if constexpr(std::is_same_v<Message, TunedSpeed>) {
+        if (value.valid && message.speed_cap_mps == gate_->max_speed && std::isfinite(message.planned_speed_mps) &&
+          value.target == std::min(message.planned_speed_mps, message.speed_cap_mps))
+        {
+          value.limit = SpeedLimit{message.planned_speed_mps, message.speed_cap_mps, message.forward_output_limited};
+        }
+      }
     } else {
       value = input(message);
     }

@@ -75,6 +75,8 @@ def test_tuned_outputs_share_a_revision_and_stop_on_invalid_plan(tmp_path, contr
         observe('raceline')
         assert lateral[-1].tuning_stamp_ns == longitudinal[-1].tuning_stamp_ns == first
         assert lateral[-1].status.requested_lookahead_m == .4 and longitudinal[-1].status.target_speed_mps == .5
+        assert longitudinal[-1].planned_speed_mps == .8 and longitudinal[-1].speed_cap_mps == .5
+        assert longitudinal[-1].forward_output_limited
         second = select('centerline', .3, .22)
         plans.publish(plan)  # 変更前の観測を再送する。
         observe('centerline')
@@ -86,6 +88,7 @@ def test_tuned_outputs_share_a_revision_and_stop_on_invalid_plan(tmp_path, contr
         plans.publish(plan)  # 有効な計画と同じ画像時刻の無効化。
         wait(lambda: all(rows[-1].status.reason == '追跡喪失' for rows in (lateral, longitudinal)))
         assert not lateral[-1].status.valid and not longitudinal[-1].status.valid
+        assert longitudinal[-1].speed_cap_mps == 0. and not longitudinal[-1].forward_output_limited
     finally:
         executor.shutdown()
         owner.destroy_node()

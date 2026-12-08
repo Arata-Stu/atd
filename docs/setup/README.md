@@ -32,9 +32,11 @@ Notebook・Jetson のホストまたは Docker 内で `atd setup-status` を実�
 | 対象 | 確認するもの | 次に作業する場所 |
 | --- | --- | --- |
 | Jetson・車両 TF | `layout.yaml` の実測ホイールベース、カメラの取付位置と姿勢の6値、取付 TF の有効化 | 「車両設定」で保存し、bringup の再起動後に適用状態を確認する。[車両配置と TF](../vehicle_layout.md) |
-| Jetson・前進速度 | `throttle_feedforward.json` の校正表に、実車の速度上限 1.5 m/s 以下で使える範囲があるか | 「車両校正」で採用した表を「ライブ」で Jetson に適用する。[速度フィードフォワード表](../vehicle_calibration.md#6-別の走行で確かめる) |
+| Jetson・前進速度 | `throttle_feedforward.json` の校正表に、実車で設定可能な 10.0 m/s 以下で使える範囲があるか | 「車両校正」で採用した表を「ライブ」で Jetson に適用する。[速度フィードフォワード表](../vehicle_calibration.md#6-別の走行で確かめる) |
 | Jetson・出力校正 | `auto_drive.yaml` の操舵・前進スロットル・制動の実測値、FF 表と一致する CH2 の方向、両方に共通する入力範囲 | 「車両校正」で YAML を作成し、Jetson に配置する。既定の3ファイルは `/data/results/runs/vehicle/` にある。[出力校正の手順](../vehicle_calibration.md#7-低速自動走行用の出力を校正する) |
-| Notebook・地図準備 | Jetson の接続先、元 bag、cuVSLAM 地図、VGL 地図、取得した点群、速度付きライン | 「データ転送」で bag を受信し、「地図とライン」で同じ地図の準備を進める。複数あるときは準備が最も進んだ NVIDIA 保存地図の ID が表示される。 |
+| Notebook・地図準備 | Jetson の接続先、元 bag、cuVSLAM 地図、VGL 地図、取得した点群、速度付きライン | 「データ転送」で bag を受信し、「地図とライン」で対象地図の準備を進める。 |
+
+複数の地図を並行して準備するときは、Notebook 欄の「対象地図」で作業中の地図 ID を選ぶ。同じブラウザで Studio を開き直してもその地図と元 bag の進捗を表示する。選んだ地図が削除されても選択は保持される。「自動」に戻すと、準備が最も進んだ NVIDIA 保存地図を表示する。Notebook の CLI では `atd setup-status --map 地図ID` でその実行の対象を指定できる。
 
 Jetson の欄を UI で読むには、Jetson で `atd build --packages-up-to atd_bringup` を実行し、更新した観測 bridge を起動する。`manual` などで使用中の場合は停車後にその bringup を再起動する。bridge だけを起動するには `atd bringup bridge` を使う。Notebook の画面は Docker 内で `atd-web prepare` 後に `atd-web` で開く。Jetson へ接続できないときも Notebook の進捗は確認できる。
 

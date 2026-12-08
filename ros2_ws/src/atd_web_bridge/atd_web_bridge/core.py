@@ -353,7 +353,14 @@ def validate_range(value, descriptor):
 
 
 def prepare_parameter_value(value, descriptor):
-    """Keep the current ROS type when JSON drops the decimal notation."""
+    """Convert JSON numbers and arrays to the input expected by the declared ROS type."""
+    if descriptor['type'] == 5:
+        if not isinstance(value, list) or any(type(v) is not int or not 0 <= v <= 255 for v in value):
+            raise ValueError('byte 配列は 0〜255 の整数で指定してください')
+        return [bytes([v]) for v in value]
+    if descriptor['type'] == 7 and (not isinstance(value, list) or
+            any(type(v) is not int or not -(2**63) <= v < 2**63 for v in value)):
+        raise ValueError('整数配列は int64 の範囲で指定してください')
     if descriptor['type'] == 3 and type(value) is int:
         value = float(value)
     if descriptor['type'] == 8 and isinstance(value, list) and all(type(v) in (int, float) for v in value):

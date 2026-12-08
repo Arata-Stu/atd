@@ -88,3 +88,9 @@ export function tuningChanges(items: Parameter[], draft: TuningDraft) {
     issue = '先読みの最大距離は最小距離以上にしてください。';
   return {values, issue};
 }
+
+export function fieldTitle(name: string) {
+  if (name === 'line') return '参照ライン';
+  const field = tuningFields[name as NumericTuningKey];
+  return Object.hasOwn(tuningFields, name) ? field.label + ' [' + field.unit + ']' : name;
+}

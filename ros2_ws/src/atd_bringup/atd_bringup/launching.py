@@ -81,7 +81,7 @@ def description(manual=False, localization=False, camera=True, autonomous=False,
         defaults['recording_placement'] = 'separate'
     if localization:
         from atd_control.core import LookaheadConfig
-        from atd_control.speed import DEFAULT_FEEDFORWARD_PATH, MAP_DRIVE_MAX_SPEED_MPS, PIDConfig
+        from atd_control.speed import DEFAULT_FEEDFORWARD_PATH, MAP_DRIVE_DEFAULT_SPEED_MPS, PIDConfig
         from atd_planning.core import DEFAULT_HORIZON_M
         tuning = ('min_lookahead_m', 'lookahead_time_s', 'max_lookahead_m')
         controller = LookaheadConfig()
@@ -94,7 +94,7 @@ def description(manual=False, localization=False, camera=True, autonomous=False,
                            **{'speed_' + k: str(getattr(pid, k)) for k in ('kp', 'ki', 'kd')}}
         defaults.update(speed_arguments)
     if autonomous:
-        defaults.update(auto_drive_port='', max_speed_mps=str(MAP_DRIVE_MAX_SPEED_MPS), joy_modes='false',
+        defaults.update(auto_drive_port='', max_speed_mps=str(MAP_DRIVE_DEFAULT_SPEED_MPS), joy_modes='false',
                         auto_calibration_path='/data/results/runs/vehicle/auto_drive.yaml')
     ftg_streams = ('enable_infra1', 'enable_infra2', 'enable_depth', 'enable_gyro') if ftg else ()
     if ftg:

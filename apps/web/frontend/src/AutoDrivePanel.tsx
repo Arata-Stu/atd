@@ -89,7 +89,7 @@ export function AutoDrivePanel({data, enabled, connected, requestStartedAt, capt
   const history = data?.publishers === 1 && data.session_id && data.history.length > 0 ? data : null;
   const stop = data?.publishers === 1 && data.session_id ? data.last_stop : null;
   const atStop = live.state?.state === 'latched_stop' || live.state?.state === 'braking';
-  const stopMessage = (atStop || stop) && <div className={'auto-stop' + (atStop ? '' : ' past')} role="status">
+  const stopMessage = (atStop || stop) && !(observed && stop?.overspeed) && <div className={'auto-stop' + (atStop ? '' : ' past')} role="status">
     <strong>{atStop ? '停止要求' : '直近の停止要求'}</strong>
     {stop && <time>{clockText(stop.stamp_s)}</time>}<span>{stop?.reason || state?.reason}</span>
   </div>;
@@ -98,7 +98,8 @@ export function AutoDrivePanel({data, enabled, connected, requestStartedAt, capt
       : !live.state ? '新しい自動走行状態を待っています。' : '');
   return <section className="content-card auto-drive-panel" aria-label="自動走行モニター">
     <header className="card-heading"><h3>自動走行モニター</h3>
-      {state && <span>{!capture && <>Jetson 取得 {clockText(data?.now_s)} · </>}{state.map_id} · {LINE_NAMES[state.line]} · 上限 {value(state.max_speed_mps,2)} m/s</span>}</header>
+      {state && <span>{!capture && <>Jetson 取得 {clockText(data?.now_s)} · </>}{state.map_id} · {LINE_NAMES[state.line]} · 設定上限 {value(state.max_speed_mps,2)} m/s
+        {state.launch_speed_cap_mps != null && <> · 過速度停止 {value(state.launch_speed_cap_mps,2)} m/s 超</>}</span>}</header>
     {capture && <dl className="capture-timing" aria-label="観測時刻と取得時間">
       <div><dt>{!enabled ? 'Jetson 前回取得' : 'Jetson 取得'}</dt><dd>{clockText(data?.now_s)}</dd></div>
       <div><dt>Notebook 受信</dt><dd>{observed && receivedAtMs !== undefined ? clock.format(receivedAtMs) : '—'}</dd></div>

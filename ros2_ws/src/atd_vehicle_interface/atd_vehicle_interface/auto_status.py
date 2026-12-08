@@ -20,7 +20,7 @@ class DriveSpeeds:
         for rows in self.rows.values():
             rows.clear()
 
-    def receive(self, kind, msg, wall, steady):
+    def receive(self, kind, msg, wall, steady, cap):
         if kind not in self.rows:
             return
         stamp = msg.header.stamp
@@ -48,7 +48,14 @@ class DriveSpeeds:
                     or not math.isfinite(msg.validity_s) or msg.validity_s <= 0):
                 self.clear(ns)
                 return
-            values = (msg.estimated_speed_mps, msg.target_speed_mps)
+            limit = None
+            planned = getattr(msg, 'planned_speed_mps', None)
+            forward = getattr(msg, 'forward_output_limited', None)
+            if (msg.valid and getattr(msg, 'speed_cap_mps', None) == cap and type(planned) in (int, float)
+                    and math.isfinite(planned) and msg.target_speed_mps == min(planned, cap) and type(forward) is bool):
+                limit = dict(planned_mps=planned, cap_mps=cap, target_limited=planned > cap,
+                             forward_output_limited=forward)
+            values = (msg.estimated_speed_mps, msg.target_speed_mps, limit)
             ttl = min(self.max_age, round(min(1., msg.validity_s) * 1e9))
         rows = self.rows[kind]
         if rows and ns <= max(rows):
@@ -65,12 +72,15 @@ class DriveSpeeds:
         if not stamp:
             return None
         (estimated,), loc_ttl, loc_end = loc[stamp]
-        (reference, target), speed_ttl, speed_end = speed[stamp]
+        (reference, target, limit), speed_ttl, speed_end = speed[stamp]
         ttl = min(loc_ttl, speed_ttl)
         if estimated != reference or not 0 <= wall - stamp < ttl or steady >= min(loc_end, speed_end):
             return None
-        return dict(stamp_ns=stamp, target_mps=target, estimated_mps=estimated, validity_s=ttl * 1e-9,
-                    tracking_session_id=self.identity[2], epoch=self.identity[3])
+        result = dict(stamp_ns=stamp, target_mps=target, estimated_mps=estimated, validity_s=ttl * 1e-9,
+                      tracking_session_id=self.identity[2], epoch=self.identity[3])
+        if limit is not None:
+            result['limit'] = limit.copy()
+        return result
 
 
 def snapshot(gate, board, session_id, reason, wall_ns, steady_ns):
@@ -95,6 +105,7 @@ def snapshot(gate, board, session_id, reason, wall_ns, steady_ns):
     else:
         state = 'standby' if pico else 'disconnected'
     return dict(state=state, reason=reason, active=gate.active, braking=braking, pico=pico, map_id=gate.map_id,
-                line=gate.line, max_speed_mps=gate.max_speed, session_id=session_id, stamp_ns=wall_ns,
+                line=gate.line, max_speed_mps=gate.max_speed, launch_speed_cap_mps=gate.speed_ceiling,
+                session_id=session_id, stamp_ns=wall_ns,
                 command=board.latest_command(wall_ns, steady_ns) if board else None,
                 speed=gate.speeds.latest(wall_ns, steady_ns), last_stop=gate.last_stop)

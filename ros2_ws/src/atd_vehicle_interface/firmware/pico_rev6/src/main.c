@@ -24,7 +24,7 @@
  * Main takes short IRQ-disabled snapshots; USB/parsing/formatting stay outside. */
 #define REV6_WATCHDOG_MS 100U
 #define REV6_STATUS_PERIOD_MS 50U
-#define REV6_SENSOR_PERIOD_MS 20U
+#define REV6_SENSOR_PERIOD_MS 10U
 #define REV6_RX_BUDGET 128U
 
 typedef struct {
@@ -259,7 +259,7 @@ static void send_led_status(void) {
 static void diagnostic_line(const char *line) {
   if (strcmp(line, "STREAM ON") == 0) {
     sensor_stream = true;
-    send_text(1U, "OK STREAM 50Hz; IMU=DISABLED\r\n");
+    send_text(1U, "OK STREAM 100Hz; IMU=DISABLED\r\n");
   } else if (strcmp(line, "STREAM OFF") == 0) {
     sensor_stream = false;
     send_text(1U, "OK STREAM OFF\r\n");

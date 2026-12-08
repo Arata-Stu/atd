@@ -46,7 +46,8 @@ public:
     boot_id_ = std::to_string(std::chrono::system_clock::now().time_since_epoch().count()) + "-" + std::to_string(::getpid());
     telemetry_pub_ = create_publisher<atd_interfaces::msg::PicoTelemetry>("vehicle/pico/telemetry", rclcpp::QoS(1).reliable());
     status_pub_ = create_publisher<std_msgs::msg::String>("vehicle/pico/status", rclcpp::QoS(1).reliable());
-    io_timer_ = create_wall_timer(std::chrono::milliseconds(10), [this]() {poll();});
+    // Poll faster than the 10 ms board interval to limit batching at the host timestamp.
+    io_timer_ = create_wall_timer(std::chrono::milliseconds(5), [this]() {poll();});
     scan_timer_ = create_wall_timer(std::chrono::milliseconds(scan_ms), [this]() {scan();});
     status_timer_ = create_wall_timer(std::chrono::milliseconds(100), [this]() {status();});
     scan();
@@ -128,7 +129,7 @@ private:
       if (!info_seen_) {throw std::runtime_error("invalid Pico drive settings");}
       return;
     }
-    if (line.starts_with("OK STREAM 50Hz") && info_seen_) {
+    if (info_seen_ && supported_telemetry_stream(line)) {
       stream_confirmed_ = true;
       return;
     }

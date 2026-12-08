@@ -24,7 +24,7 @@ Linux の `/sys/class/tty` から VID/PID `CAFE:4002`、product `JPBB Rev6 Pico`
 
 非ブロッキング raw TTY と排他制御を使う。切断・入力途絶時は閉じて再探索し、再接続ごとに INFO / STREAM ON の応答を待つ。古いFIFOの残りを新しい操作として渡さないため、stream応答以前の telemetry は採用しない。USB 接続、JPX1 stream、S.BUS 入力の有効性は別の状態として表示する。
 
-CSV の40フィールド（CRCを除く）、CRC16/CCITT-FALSE、数値範囲・bool値を検証する。過長行・NUL・非ASCII制御文字は区切りまで破棄し、切り詰めた文字列を受理しない。10ms周期の受信 callback が50msを超えて途切れた場合は、読み出す前に接続を閉じる。これは `telemetry_timeout_s`（既定0.3秒）とは独立したRC鮮度の上限であり、100ms等の停止後にOSへ滞留したボタン変化を新しい操作として渡さないための条件。再接続でsessionを更新し、INFO / STREAM応答後の新しい入力を下流の初期状態として受け取る。CRC不正・重複／逆順seqで鮮度を更新しない。32bit seq のwrapは許容し、64bit `board_us` の逆行は基板再起動として session を更新する。
+CSV の40フィールド（CRCを除く）、CRC16/CCITT-FALSE、数値範囲・bool値を検証する。過長行・NUL・非ASCII制御文字は区切りまで破棄し、切り詰めた文字列を受理しない。100 Hzの基板送信を5 ms周期で読み取り、旧版の50 Hzストリームも受理する。受信 callback が50 msを超えて途切れた場合は、読み出す前に接続を閉じる。これは `telemetry_timeout_s`（既定0.3秒）とは独立したRC鮮度の上限であり、100 ms等の停止後にOSへ滞留したボタン変化を新しい操作として渡さないための条件。再接続でsessionを更新し、INFO / STREAM応答後の新しい入力を下流の初期状態として受け取る。CRC不正・重複／逆順seqで鮮度を更新しない。32bit seq のwrapは許容し、64bit `board_us` の逆行は基板再起動として session を更新する。
 
 ## ROS の契約
 

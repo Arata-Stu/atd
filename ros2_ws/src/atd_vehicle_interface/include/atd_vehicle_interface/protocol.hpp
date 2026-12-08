@@ -27,6 +27,12 @@ inline bool supported_telemetry_info(std::string_view line)
   return known_firmware && line.find("; CDC1=JPX1;") != std::string_view::npos;
 }
 
+inline bool supported_telemetry_stream(std::string_view line)
+{
+  const auto response = line.substr(0, line.find(';'));
+  return response == "OK STREAM 100Hz" || response == "OK STREAM 50Hz";
+}
+
 struct Telemetry
 {
   uint32_t sequence{};

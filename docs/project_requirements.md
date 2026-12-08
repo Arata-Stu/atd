@@ -314,7 +314,7 @@ bringup 実行中の可視化は今回の要件に含むが、アプリからの
 | 手動操作 | Pico が S.BUS から操舵・ESC のパルスを生成し、プロポ／HOST の最終選択も実行。Jetson／USB がなくても手動処理を継続できる設計 |
 | チャンネル既定値 | CH1＝操舵、CH2＝ESC、CH5＝2位置の操作権。操作権と手動操舵の中立 PWM は Pico のビルドで設定し、Web UI に基板の設定値を表示する |
 | USB CDC0 / if00 | JPB1 制御・状態。状態は20 Hz、選択済み3chの µs 相当値と出力・操作権・異常を配信。制御 C フレームを受けてから状態配信を開始 |
-| USB CDC1 / if02 | `INFO` 応答の版表記は `v0.2.0-led`。`STREAM ON` で JPX1 の50 Hz監視を開始し、全16chの raw 値・受信状態・時刻・基板状態を取得する。読み取り専用の `LED` で現在の表示状態とその理由を確認できる |
+| USB CDC1 / if02 | `INFO` 応答の版表記は `v0.2.0-led`。`STREAM ON` で JPX1 の100 Hz監視を開始し、全16chの raw 値・受信状態・時刻・基板状態・RPM 生情報を取得する。Jetson は既存の50 Hzファームウェアも受理する。読み取り専用の `LED` で現在の表示状態とその理由を確認できる |
 | Pico 本体 LED（GP25） | 待機、USB 認識、S.BUS 受信済み・制御開始待ち、プロポ制御、USB 制御、異常の6状態を点滅で表示する。[点滅パターンと診断値](../ros2_ws/src/atd_vehicle_interface/firmware/pico_rev6/LED_SIGNALS.md) |
 | 入力品質 | 監視 raw は frame_lost 付きのフレームでも更新され得る。`sbus_fresh` だけでなく frame_lost / failsafe と受信の進行を検査し、同じ値の再配信を新しい押下として扱わない |
 | 制御値 | `JPB1,C` は操舵 −1000〜1000、前進／後退／brake 0〜1000 の正規化値を受け、Pico がパルス幅へ変換。µs を直接送る入口は別の `SET` / `STREAM` CLI。ESC 手順試験は JPB1 を使用し、Pico がパルス幅へ変換する |

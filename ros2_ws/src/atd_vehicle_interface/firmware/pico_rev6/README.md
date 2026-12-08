@@ -113,7 +113,7 @@ flags bit0＝指令有効、bit1＝HOST要求。新しい中立要求は4つの�
 
 対話コマンド`PING / HEARTBEAT / STATUS / HELP / MANUAL / SET / STREAM / AUTO`も使えます。`SET 1500 1500`→`AUTO`でHOSTをarmし、以後200 ms以内に`STREAM <servo> <esc>`、500 ms以内に`HEARTBEAT`を送ります。`MANUAL`はHOSTの解除で、実際の手動選択はプロポスイッチに従います。JPB1のSは最初のCを受けてから送信します。
 
-CDC1の`INFO`は版名`v0.2.0-led`を返します。読み取り専用の`LED`で現在の表示状態と電源・受信・USB・arm・faultを確認できます。初期状態ではセンサstreamはOFFです。`STREAM ON`で50 Hzの`JPX1,T`を送信し、`STREAM OFF`で終了します。ATD の監視用nodeはCDC1へ`INFO`と`STREAM ON`を送り、全16chを受け取ります。
+CDC1の`INFO`は版名`v0.2.0-led`を返します。読み取り専用の`LED`で現在の表示状態と電源・受信・USB・arm・faultを確認できます。初期状態ではセンサstreamはOFFです。`STREAM ON`で100 Hz（10 ms周期）の`JPX1,T`を送信し、`STREAM OFF`で終了します。ATD の監視用nodeはCDC1へ`INFO`と`STREAM ON`を送り、全16chを受け取ります。更新時は先にJetson側の `atd_vehicle_interface` を更新・ビルドしてください。更新済みnodeは旧版の50 Hz応答も受理します。
 
 ```text
 JPX1,T,seq,board_us,sbus_age_ms,sbus_frames,sbus_lost_frames,sbus_failsafe_frames,uart_errors,flags,

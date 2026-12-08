@@ -144,7 +144,14 @@ atd bringup localization recording_profile:=calibration
 `rpm_gyro_topic:=/camera/camera/imu` を指定する。後輪軸中心から実測した
 カメラ取付 TF とカメラ内部 TF が必要。成分はメッセージのフレームから車体に回転して使う。
 Pico の基板時刻差とエッジ数の差から区間の平均速度を求め、同じ受信時刻区間に対応するジャイロを積分する。
-初回の回転検出後、両入力がそろうごとに `/localization/rpm_imu/odom` を配信する。
+初回の回転検出後、Pico テレメトリの各区間に対応するジャイロがそろうごとに EKF を更新し、`/localization/rpm_imu/odom` を配信する。更新済み Pico では両 topic とも最大約 100 Hz、旧ファームウェアでは約 50 Hz となる。Jetson の Docker 内で計測する。
+
+```bash
+ros2 topic hz /vehicle/pico/telemetry
+ros2 topic hz /localization/rpm_imu/odom
+```
+
+10 ms 区間では低速時にパルス数が 0 または 1 になりやすい。EKF は区間が短くなるほどパルス数の量子化に由来する速度分散を大きく扱う。
 RPM のヘッダーは Jetson の受信時刻なので、画像や IMU との比較には USB 転送の遅延が含まれる。
 空転は車速の過大推定になり、回転検出後のセンサー断線はエッジ数だけでは停止と区別できない。
 計測ノイズと速度変化の分散は初期設定で、車両での同定が必要。

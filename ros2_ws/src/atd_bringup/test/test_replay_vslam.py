@@ -35,8 +35,9 @@ class ReplaySessionTests(unittest.TestCase):
         replay.run_session(Mock(), 'two words/run', 0.5, self.config, ground_truth, result, **options)
 
     def test_eof_keeps_viewer_open_until_closed(self):
-        def resume(node, *, player_name, check_running, ground_truth, vio, rviz_name, bag_input, visualize_reference):
+        def resume(node, *, player_name, check_running, ground_truth, vio, rviz_name, bag_input, visualize_reference, rgbd):
             self.assertFalse(vio)
+            self.assertFalse(rgbd)
             self.assertFalse(ground_truth)
             self.assertEqual(rviz_name, '/rviz2')
             check_running()
@@ -86,7 +87,7 @@ class ReplaySessionTests(unittest.TestCase):
         observer = Mock(spin_once=spin)
         overlay = self.stack.enter_context(patch.object(replay, 'ground_truth_viewer', return_value=nullcontext(observer)))
 
-        def resume(node, *, player_name, check_running, ground_truth, vio, rviz_name, bag_input, visualize_reference):
+        def resume(node, *, player_name, check_running, ground_truth, vio, rviz_name, bag_input, visualize_reference, rgbd):
             check_running()
             self.assertTrue(ground_truth)
             overlay.assert_called_once_with(trace, result, visualize=True)
@@ -183,6 +184,8 @@ class ReplaySessionTests(unittest.TestCase):
                 run.assert_called_with('bag', .5, slam_max_map_size=limit, tracking='vo', headless=False)
             self.assertEqual(replay.main(['bag', '--tracking', 'vio', '--headless']), 0)
             run.assert_called_with('bag', .5, slam_max_map_size=0, tracking='vio', headless=True)
+            self.assertEqual(replay.main(['bag', '--tracking', 'rgbd']), 0)
+            run.assert_called_with('bag', .5, slam_max_map_size=0, tracking='rgbd', headless=False)
             select.reset_mock()
             for invalid in ('-1', '2147483648', '3.5'):
                 with self.subTest(invalid=invalid), self.assertRaises(SystemExit), redirect_stderr(StringIO()):
@@ -199,8 +202,15 @@ class ReplaySessionTests(unittest.TestCase):
         self.assertIn('imu_frame:=camera_gyro_optical_frame', launch)
         self.assertTrue(self.ready.call_args.kwargs['vio'])
 
-
-
+    def test_rgbd_waits_for_depth_and_reports_replayed_frames(self):
+        self.source.finished = True
+        self.source.counts.return_value['depth_published'] = 19
+        self.tick.side_effect = lambda _: setattr(self.rviz, 'returncode', 0)
+        self.session(rgbd=True)
+        self.assertIn('tracking_mode:=2', self.spawn.call_args_list[0].args[0])
+        self.assertTrue(self.ready.call_args.kwargs['rgbd'])
+        self.assertFalse(self.ready.call_args.kwargs['vio'])
+        self.assertIn('Depth 19 件', self.output.getvalue())
 
     def test_playback_failure_after_resume_is_reported(self):
         self.source.spin.side_effect = RuntimeError('bag 再生に失敗')

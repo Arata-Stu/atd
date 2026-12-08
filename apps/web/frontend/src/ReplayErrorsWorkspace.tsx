@@ -16,6 +16,7 @@ function mapLimitLabel(limit?: number) {
 }
 function trackingLabel(run: ReplayRun) {
   if (run.tracking === 'vio' && run.imu_hz) return `VIO · IMU ${run.imu_hz.toFixed(0)} Hz`;
+  if (run.tracking === 'rgbd') return 'RGB-D';
   return run.tracking?.toUpperCase() ?? '方式未記録';
 }
 function dateLabel(iso: string) {

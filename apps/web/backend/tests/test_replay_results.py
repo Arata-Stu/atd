@@ -128,7 +128,7 @@ def test_unavailable_run_and_symlinks(saved):
         moved.rename(path)
 
 
-@pytest.mark.parametrize('tracking', ['vo', 'vio'])
+@pytest.mark.parametrize('tracking', ['vo', 'vio', 'rgbd'])
 def test_real_recorder_to_ui_and_partial_result(tmp_path, monkeypatch, tracking):
     source = Path(__file__).resolve().parents[4] / 'ros2_ws/src'
     for pkg in ('atd_bringup', 'atd_mapping', 'atd_localization'):
@@ -142,7 +142,7 @@ def test_real_recorder_to_ui_and_partial_result(tmp_path, monkeypatch, tracking)
     trace = Trace((0, 1_000_000_000, 2_000_000_000),
                   tuple(PlanarPose(x, 2., 0.) for x in (0., 1., 2.)))
     imu = ImuProfile('camera_gyro_optical_frame', 400.) if tracking == 'vio' else None
-    recorder = ReplayResult(results, 'manual-selection', .5, trace, {}, imu=imu, ekf=[
+    recorder = ReplayResult(results, 'manual-selection', .5, trace, {}, imu=imu, tracking=tracking, ekf=[
         (0, 'ekf', (5., 10., 0.)),
         (100_000_000, 'ekf', (5.2, 10., 0.)),
     ])

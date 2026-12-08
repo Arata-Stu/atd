@@ -283,6 +283,7 @@ class CompositionTests(unittest.TestCase):
             live, = setup.function(context)
             self.assertEqual(len(live.composable_node_descriptions), 1)
             container, = setup.function(dict(context, bag_path='drive', tracking_mode='1'))
+            rgbd, = setup.function(dict(context, bag_path='drive', tracking_mode='2'))
         tracker, source = container.composable_node_descriptions
         self.assertEqual(source.plugin, 'atd_localization::StereoBagInput')
         self.assertEqual(source.extra_arguments, [{'use_intra_process_comms': True}])
@@ -299,11 +300,21 @@ class CompositionTests(unittest.TestCase):
                      'enable_landmarks_view', 'publish_map_to_odom_tf', 'publish_odom_to_base_tf'):
             self.assertIs(params[flag], True)
         self.assertEqual(params['path_max_size'], 50000)
-        self.assertEqual(mode.choices, ['0', '1'])
-        for arg, key, type_ in ((mode, 'tracking_mode', int), (frame, 'imu_frame', str),
-                                (frequency, 'calibration_frequency', float)):
+        self.assertEqual(mode.choices, ['0', '1', '2'])
+        self.assertEqual(params['tracking_mode'], 1)
+        self.assertNotIn('visual_slam/depth_0', dict(tracker.remappings))
+        for arg, key, type_ in ((frame, 'imu_frame', str), (frequency, 'calibration_frequency', float)):
             self.assertEqual((params[key].args[0].name, params[key].value_type), (arg.args[0], type_))
         self.assertEqual(dict(tracker.remappings)['visual_slam/imu'], '/camera/camera/imu')
+        tracker, source = rgbd.composable_node_descriptions
+        params, = tracker.parameters
+        self.assertEqual((params['tracking_mode'], params['num_cameras'], params['min_num_images']), (2, 2, 2))
+        self.assertTrue(params['depth_enable_stereo_tracking'])
+        self.assertEqual(params['depth_scale_factor'], 1000.)
+        depth = '/camera/camera/depth/image_rect_raw'
+        self.assertEqual(dict(tracker.remappings)['visual_slam/depth_0'], depth)
+        self.assertEqual(source.parameters[0]['depth_topic'].args[0], depth)
+        self.assertEqual(source.parameters[0]['imu_topic'].args[0], '')
         self.assertEqual((limit.args[0], limit.default_value), ('slam_max_map_size', '0'))
         self.assertEqual((params['slam_max_map_size'].args[0].name, params['slam_max_map_size'].value_type),
                          (limit.args[0], int))

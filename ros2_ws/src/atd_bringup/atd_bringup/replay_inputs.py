@@ -1,6 +1,7 @@
 """Notebook の VSLAM 再生に使う記録の選択と、ステレオ入力の事前検査。"""
 
 from datetime import datetime, timedelta, timezone
+from itertools import product
 import json
 import math
 import os
@@ -24,6 +25,11 @@ STEREO_WORKFLOW = {
 }
 STEREO_TOPICS = tuple(STEREO_WORKFLOW.values())
 IMU_TOPIC = '/camera/camera/imu'
+DEPTH_TOPIC = '/camera/camera/depth/image_rect_raw'
+DEPTH_INFO = '/camera/camera/depth/camera_info'
+RGBD_SYNC_MS = 5.0
+INFRA_FRAMES = ('camera_infra1_optical_frame', 'camera_infra2_optical_frame')
+DEPTH_FRAME = 'camera_depth_optical_frame'
 SLAM_ODOMETRY = '/visual_slam/vis/slam_odometry'
 LOOP_CLOSURE_CLOUD = '/visual_slam/vis/loop_closure_cloud'
 GROUND_TRUTH_PATH = '/atd/replay/ground_truth_path'
@@ -190,12 +196,82 @@ def recorded_imu(path):
     return ImuProfile(frame, 1e9 / period_ns)
 
 
-def validate_bag(path, *, vio=False):
+def _validate_rgbd(path, metadata):
+    """Verify D455 Depth matches the left rectified IR grid, without reprojection."""
+    from rclpy.serialization import deserialize_message
+    from rclpy.time import Time
+    import rosbag2_py
+    from sensor_msgs.msg import CameraInfo, Image
+    from tf2_msgs.msg import TFMessage
+    from tf2_ros import Buffer, TransformException
+
+    entries = {row['topic_metadata']['name']: row for row in metadata['topics_with_message_count']}
+    for topic, kind in ((DEPTH_TOPIC, 'Image'), (DEPTH_INFO, 'CameraInfo')):
+        entry = entries.get(topic)
+        if not entry or entry['topic_metadata']['type'] != f'sensor_msgs/msg/{kind}' or not entry['message_count']:
+            raise ValueError(f'RGB-D に必要な {topic} の記録がありません。Depth を含めて収録してください')
+
+    left_info = STEREO_WORKFLOW['left_info']
+    tf_static = STEREO_WORKFLOW['tf_static']
+    image_frames = dict(zip((STEREO_WORKFLOW['left_image'], STEREO_WORKFLOW['right_image'], DEPTH_TOPIC),
+                            (*INFRA_FRAMES, DEPTH_FRAME)))
+    samples = {topic: [] for topic in image_frames}
+    sample_size = {topic: min(32, entries[topic]['message_count']) for topic in image_frames}
+    infos = {}
+    tf = Buffer()
+    tf_remaining = entries[tf_static]['message_count']
+    reader = rosbag2_py.SequentialReader()
+    reader.open(rosbag2_py.StorageOptions(uri=str(path), storage_id=metadata['storage_identifier']),
+                rosbag2_py.ConverterOptions('', ''))
+    reader.set_filter(rosbag2_py.StorageFilter(topics=[*samples, left_info, DEPTH_INFO, tf_static]))
+    while reader.has_next():
+        topic, raw, _ = reader.read_next()
+        if topic == tf_static:
+            for transform in deserialize_message(raw, TFMessage).transforms:
+                tf.set_transform_static(transform, 'bag')
+            tf_remaining -= 1
+        elif topic in samples:
+            if len(samples[topic]) < sample_size[topic]:
+                msg = deserialize_message(raw, Image)
+                if msg.header.frame_id != image_frames[topic] or (topic == DEPTH_TOPIC and msg.encoding != '16UC1'):
+                    raise ValueError(f'RGB-D の画像形式または光学フレームが不正です: {topic}')
+                stamp = msg.header.stamp.sec * 10**9 + msg.header.stamp.nanosec
+                samples[topic].append((stamp, msg.width, msg.height))
+        elif topic not in infos:
+            infos[topic] = deserialize_message(raw, CameraInfo)
+        if tf_remaining <= 0 and len(infos) == 2 and all(len(samples[t]) == sample_size[t] for t in samples):
+            break
+
+    if len(infos) != 2 or not all(samples.values()):
+        raise ValueError('RGB-D に必要な画像と CameraInfo を bag から読み出せません')
+    left, depth = infos[left_info], infos[DEPTH_INFO]
+    size = (left.width, left.height)
+    if (min(size) <= 0 or left.header.frame_id != INFRA_FRAMES[0] or depth.header.frame_id != DEPTH_FRAME
+            or (depth.width, depth.height) != size or left.p[0] <= 0 or left.p[5] <= 0
+            or any(not math.isclose(a, b, rel_tol=0., abs_tol=1e-3) for a, b in zip(left.p, depth.p))
+            or any((w, h) != size for stream in samples.values() for _, w, h in stream)):
+        raise ValueError('Depth と左 IR の画素対応を確認できません。左右 IR と Depth を同じ解像度で収録してください')
+    try:
+        transform = tf.lookup_transform(INFRA_FRAMES[0], DEPTH_FRAME, Time()).transform
+    except TransformException as exc:
+        raise ValueError('Depth と左 IR の静的 TF を確認できません') from exc
+    t, q = transform.translation, transform.rotation
+    if not all(math.isclose(v, 0., abs_tol=1e-6) for v in (t.x, t.y, t.z, q.x, q.y, q.z, abs(q.w) - 1.)):
+        raise ValueError('Depth と左 IR の光学座標系が一致しません')
+
+    stamps = [[stamp for stamp, _, _ in stream] for stream in samples.values()]
+    if not any(max(group) - min(group) < RGBD_SYNC_MS * 1e6 for group in product(*stamps)):
+        raise ValueError(f'bag 冒頭に左右 IR と Depth の同期フレームがありません（許容差 {RGBD_SYNC_MS:g} ms）')
+
+
+def validate_bag(path, *, vio=False, rgbd=False):
     """再生に使うセンサーと車体の固定 TF を検査する。"""
     imu = recorded_imu(path) if vio else None
-    inspect_bag(path, dict(STEREO_WORKFLOW, imu=IMU_TOPIC), {
+    _, metadata = inspect_bag(path, dict(STEREO_WORKFLOW, imu=IMU_TOPIC), {
         'tracking_mode': int(vio), 'imu_frame': imu.frame if imu else None,
         'base_frame': 'base_link',
-        'camera_optical_frames': ['camera_infra1_optical_frame', 'camera_infra2_optical_frame'],
+        'camera_optical_frames': list(INFRA_FRAMES),
     })
+    if rgbd:
+        _validate_rgbd(path, metadata)
     return imu

@@ -53,6 +53,7 @@ ros-lyrical-tf2-msgs
 ros-lyrical-geometry-msgs
 ros-lyrical-nav-msgs
 ros-lyrical-tf2-ros
+ros-lyrical-tf2-ros-py
 
 # 記録・入力・観測・DDS
 ros-lyrical-ros2bag

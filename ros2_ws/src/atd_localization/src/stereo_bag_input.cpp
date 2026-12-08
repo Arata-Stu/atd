@@ -110,6 +110,11 @@ public:
       imu_ = create_publisher<Imu>(imu_name_, rclcpp::SensorDataQoS().keep_last(512));
       filter.topics.push_back(imu_name_);
     }
+    depth_name_ = declare_parameter<std::string>("depth_topic", "");
+    if (!depth_name_.empty()) {
+      depth_ = create_publisher<Image>(depth_name_, rclcpp::SensorDataQoS().keep_last(12));
+      filter.topics.push_back(depth_name_);
+    }
     rosbag2_storage::StorageOptions storage;
     storage.uri = uri;
     reader_ = rosbag2_transport::ReaderWriterFactory::make_reader(storage);
@@ -173,6 +178,7 @@ private:
   {
     return images_[0]->get_intra_process_subscription_count() >= required_readers_ &&
            images_[1]->get_intra_process_subscription_count() >= required_readers_ &&
+           (!depth_ || depth_->get_intra_process_subscription_count() >= required_readers_) &&
            (!imu_ || imu_->get_intra_process_subscription_count() > 0);
   }
 
@@ -184,7 +190,12 @@ private:
       << ",\"right_intra_readers\":" << images_[1]->get_intra_process_subscription_count()
       << ",\"left_info_published\":" << info_counts_[0] << ",\"right_info_published\":" << info_counts_[1]
       << ",\"imu_published\":" << imu_count_ << ",\"imu_intra_readers\":"
-      << (imu_ ? imu_->get_intra_process_subscription_count() : 0) << "}";
+      << (imu_ ? imu_->get_intra_process_subscription_count() : 0);
+    if (depth_) {
+      s << ",\"depth_published\":" << depth_count_ << ",\"depth_intra_readers\":"
+        << depth_->get_intra_process_subscription_count();
+    }
+    s << "}";
     return s.str();
   }
 
@@ -206,7 +217,10 @@ private:
         return;
       }
     }
-    if (imu_ && sample.topic_name == imu_name_) {
+    if (depth_ && sample.topic_name == depth_name_) {
+      depth_->publish(read_sample<Image>(sample));
+      ++depth_count_;
+    } else if (imu_ && sample.topic_name == imu_name_) {
       imu_->publish(read_sample<Imu>(sample));
       ++imu_count_;
     } else if (tf_ && sample.topic_name == tf_name_) {
@@ -225,7 +239,8 @@ private:
         }
         if (!stopping_) { publish(*sample); }
       }
-      success = image_counts_[0] > 0 && image_counts_[1] > 0 && (!imu_ || imu_count_ > 0);
+      success = image_counts_[0] > 0 && image_counts_[1] > 0 &&
+        (!depth_ || depth_count_ > 0) && (!imu_ || imu_count_ > 0);
     } catch (const std::exception & e) {
       RCLCPP_ERROR(get_logger(), "bag センサー再生に失敗しました: %s", e.what());
     }
@@ -240,11 +255,12 @@ private:
 
   std::shared_ptr<rclcpp::Node> control_;
   std::array<std::string, 2> image_names_, info_names_;
-  std::string tf_name_, imu_name_;
+  std::string tf_name_, imu_name_, depth_name_;
   std::array<rclcpp::Publisher<Image>::SharedPtr, 2> images_;
   std::array<rclcpp::Publisher<Info>::SharedPtr, 2> infos_;
   std::array<rclcpp::Publisher<Header>::SharedPtr, 2> traces_;
   rclcpp::Publisher<Imu>::SharedPtr imu_;
+  rclcpp::Publisher<Image>::SharedPtr depth_;
   rclcpp::Publisher<TF>::SharedPtr tf_;
   rclcpp::Publisher<Clock>::SharedPtr clock_pub_;
   rclcpp::Publisher<Bool>::SharedPtr finished_;
@@ -255,7 +271,7 @@ private:
   rclcpp::Service<Trigger>::SharedPtr connections_;
   size_t required_readers_;
   std::array<std::atomic<size_t>, 2> image_counts_{}, info_counts_{};
-  std::atomic<size_t> imu_count_{0};
+  std::atomic<size_t> imu_count_{0}, depth_count_{0};
   std::atomic<bool> stopping_{false}, complete_{false};
   std::unique_ptr<rosbag2_cpp::Reader> reader_;
   std::unique_ptr<rosbag2_cpp::TimeControllerClock> clock_;

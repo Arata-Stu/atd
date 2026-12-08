@@ -235,7 +235,8 @@ run_from_menu() {
         replay)
             title="$title / 再生方式"
             options=(vo 'VO（左右画像・RViz）' vio 'VIO（左右画像＋統合 IMU・RViz）'
-                     saved-map '保存地図で自己位置を検証（ステレオ・等速・RViz 表示可）') ;;
+                     saved-map '保存地図で自己位置を検証（ステレオ・等速・RViz 表示可）'
+                     rgbd 'RGB-D（左右 IR＋Depth・RViz）') ;;
         display)
             options=(status '現在の設定を表示' cui '次回起動を CUI に設定' gui '次回起動を GUI に設定') ;;
         performance)

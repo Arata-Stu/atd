@@ -14,17 +14,18 @@ while (($#)); do
     case "$1" in
         --help|-h)
             cat <<'EOF'
-使い方: atd replay [BAG] [--tracking vo|vio] [--headless] [--rate RATE] [--slam-max-map-size N] [--dry-run]
+使い方: atd replay [BAG] [--tracking vo|vio|rgbd] [--headless] [--rate RATE] [--slam-max-map-size N] [--dry-run]
 
 Linux Notebook の Isaac ROS コンテナで cuVSLAM と RViz を起動し、rosbag を再生します。
-対話端末の atd replay では、VO・VIO による RViz 再生、または保存地図での自己位置検証を選べます。
+対話端末の atd replay では、VO・VIO・RGB-D による RViz 再生、または保存地図での自己位置検証を選べます。
 BAG を省略すると対話端末で記録を選べます。直接指定する場合はコンテナ内の bag パスを使います。
 RViz では cuVSLAM の直近の推定姿勢を橙の矢印で表示します。Gazebo の正解軌跡は青で重ねます。
 画像時刻ごとの誤差は /data/results/runs/replay/ に保存し、Notebook UI の「VSLAM 軌跡誤差」で確認できます。
 正解軌跡が2周以上ある周回記録では、再生末尾に cuVSLAM の姿勢グラフで周回間の閉路を照合します。
 --rate 0.5 は半速再生、--dry-run は起動コマンドの表示です。
 --tracking vio は左右画像と /camera/camera/imu を使用します。既定の vo はステレオ画像で追跡します。
---headless は RViz を開かずに Gazebo の正解軌跡との誤差を保存し、再生の末尾で終了します。
+--tracking rgbd は同じ左右 IR と、左 IR に画素が対応する D455 の Depth を使用します。
+--headless は RViz を開かずに Gazebo の正解軌跡または記録済み RPM＋IMU EKF との差を保存し、再生の末尾で終了します。
 --slam-max-map-size は SLAM 地図の姿勢数上限です。既定の 0 は無制限で、300 を指定すると従来の条件で比較できます。
 別プロセス間の DDS は Fast DDS 共有メモリが既定です。UDP 比較は ATD_REPLAY_DDS=udp atd replay を使います。
 通常の再生は ROS domain 75（ATD_REPLAY_ROS_DOMAIN_ID で変更可能）、保存地図の検証は既定 95 です。

@@ -5,13 +5,13 @@ from atd_localization.replay_player import (
 )
 
 from atd_bringup.replay_inputs import (
-    GROUND_TRUTH_ERROR, GROUND_TRUTH_NODE, GROUND_TRUTH_PATH, IMU_TOPIC,
+    DEPTH_TOPIC, GROUND_TRUTH_ERROR, GROUND_TRUTH_NODE, GROUND_TRUTH_PATH, IMU_TOPIC,
     SLAM_ODOMETRY, STEREO_WORKFLOW,
 )
 
 
 def _missing_endpoints(node, player_name, rviz_name, ground_truth=False, vio=False, bag_input=None,
-                       *, visualize_reference=True):
+                       *, visualize_reference=True, rgbd=False):
     inputs = {
         STEREO_WORKFLOW['left_image']: 'sensor_msgs/msg/Image',
         STEREO_WORKFLOW['right_image']: 'sensor_msgs/msg/Image',
@@ -22,6 +22,8 @@ def _missing_endpoints(node, player_name, rviz_name, ground_truth=False, vio=Fal
     }
     if vio:
         inputs[IMU_TOPIC] = 'sensor_msgs/msg/Imu'
+    if rgbd:
+        inputs[DEPTH_TOPIC] = 'sensor_msgs/msg/Image'
     missing = []
     nodes = [_name(name, namespace) for name, namespace in node.get_node_names_and_namespaces()]
     overlay = '/' + GROUND_TRUTH_NODE
@@ -77,13 +79,13 @@ def _missing_endpoints(node, player_name, rviz_name, ground_truth=False, vio=Fal
 
 def wait_and_resume(node, player_name='/rosbag2_player', timeout_s=90.0, *,
                     rviz_name='/rviz2', check_running=None, ground_truth=False, vio=False, bag_input=None,
-                    visualize_reference=True):
+                    visualize_reference=True, rgbd=False):
     player_name = '/' + player_name.strip('/')
     if rviz_name:
         rviz_name = '/' + rviz_name.strip('/')
     def missing():
         return _missing_endpoints(node, player_name, rviz_name, ground_truth, vio, bag_input,
-                                  visualize_reference=visualize_reference)
+                                  visualize_reference=visualize_reference, rgbd=rgbd)
 
     initialize = None
     connections = {}

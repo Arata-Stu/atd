@@ -41,7 +41,8 @@ def estimated_only_config(preset, directory):
     return output
 
 
-def run_session(node, bag, rate, rviz_config, ground_truth=None, result=None, *, slam_max_map_size=0, imu=None):
+def run_session(node, bag, rate, rviz_config, ground_truth=None, result=None, *,
+                slam_max_map_size=0, imu=None, rgbd=False):
     from .replay_readiness import wait_and_resume
 
     with ExitStack() as children:
@@ -58,6 +59,8 @@ def run_session(node, bag, rate, rviz_config, ground_truth=None, result=None, *,
                        f'slam_max_map_size:={slam_max_map_size}']
         if imu:
             launch_args.extend(['tracking_mode:=1', f'imu_frame:={imu.frame}', f'imu_frequency:={imu.frequency}'])
+        if rgbd:
+            launch_args.append('tracking_mode:=2')
         launch = start(launch_args)
         rviz = None
         if rviz_config is not None:
@@ -80,6 +83,8 @@ def run_session(node, bag, rate, rviz_config, ground_truth=None, result=None, *,
                 raise ViewerClosed()
 
         tracking = f'VIO (IMU {imu.frequency:g} Hz, {imu.frame})' if imu else 'VO'
+        if rgbd:
+            tracking = 'RGB-D (左右 IR + Depth)'
         consumers = 'cuVSLAM と RViz' if rviz is not None else 'cuVSLAM と軌跡比較用ノード'
         print(f'{bag} ({rate:g} 倍速)  {tracking}  slam_max_map_size={slam_max_map_size}'
               f'\n{consumers} の購読準備を待っています。', flush=True)
@@ -89,7 +94,7 @@ def run_session(node, bag, rate, rviz_config, ground_truth=None, result=None, *,
                 node, player_name=f'/{player_name}', check_running=check_viewer,
                 ground_truth=spin_overlay is not None, vio=imu is not None,
                 rviz_name='/rviz2' if rviz is not None else None, bag_input=bag_input,
-                visualize_reference=visualize_reference)
+                visualize_reference=visualize_reference, rgbd=rgbd)
             if result is not None:
                 result.summary.update(sensor_input_transport='ros2_intra_process', bag_input_connections=connections)
             print('bag を再生しています。' + ('終了するには RViz を閉じるか Ctrl+C を押してください。'
@@ -97,8 +102,9 @@ def run_session(node, bag, rate, rviz_config, ground_truth=None, result=None, *,
             while True:
                 if not finished and bag_input.finished:
                     counts = bag_input.counts(check_viewer, 5.)
+                    depth_count = f" / Depth {counts['depth_published']}" if rgbd else ''
                     print(f"bag センサー発行: 左 {counts['left_published']} / 右 {counts['right_published']}"
-                          f" / IMU {counts['imu_published']} 件", flush=True)
+                          f" / IMU {counts['imu_published']}{depth_count} 件", flush=True)
                     if result is not None:
                         result.summary['sensor_input_counts'] = counts
                     if rviz is None:
@@ -160,7 +166,8 @@ def run(bag, rate, *, slam_max_map_size=0, tracking='vo', headless=False):
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError as exc:
             raise ValueError(f'ROS domain {domain} では既に atd replay が実行中です') from exc
-        imu = validate_bag(bag, vio=tracking == 'vio')
+        rgbd = tracking == 'rgbd'
+        imu = validate_bag(bag, vio=tracking == 'vio', rgbd=rgbd)
         root = Path(os.environ.get('ATD_REPLAY_RESULTS_ROOT', '/data/results')).expanduser().resolve()
         trace = None
         try:
@@ -195,12 +202,12 @@ def run(bag, rate, *, slam_max_map_size=0, tracking='vo', headless=False):
             course = load_course(bag, ground_truth, root) if ground_truth is not None else {}
             result = stack.enter_context(ReplayResult(root, bag, rate, trace, course,
                                                      slam_max_map_size=slam_max_map_size, imu=imu,
-                                                     ekf=ekf, reference_source=source))
+                                                     ekf=ekf, reference_source=source, tracking=tracking))
             result.summary.update(backend='cuvslam', mode='mapping', alignment_source='first_estimate',
                                   metadata_sha256=hashlib.sha256((bag / 'metadata.yaml').read_bytes()).hexdigest())
             reference = f'Gazebo 正解軌跡: {ground_truth}' if ground_truth else '基準軌跡: RPM＋IMU EKF'
             print(f'{reference}\n比較結果の保存先: {result.directory}', flush=True)
-        run_session(node, bag, rate, config, trace, result, slam_max_map_size=slam_max_map_size, imu=imu)
+        run_session(node, bag, rate, config, trace, result, slam_max_map_size=slam_max_map_size, imu=imu, rgbd=rgbd)
 
 
 def main(argv=None):
@@ -208,8 +215,8 @@ def main(argv=None):
     parser.add_argument('bag', nargs='?', help='/data/record/rosbags からの相対パス、または絶対パス')
     parser.add_argument('--rate', type=float, default=0.5, help='再生倍率（既定 0.5）')
     parser.add_argument('--headless', action='store_true', help='RViz を開かずに基準軌跡と比較し、bag 末尾で保存して終了')
-    parser.add_argument('--tracking', choices=('vo', 'vio'), default='vo',
-                        help='vo はステレオのみ（既定）、vio は統合 IMU も使用')
+    parser.add_argument('--tracking', choices=('vo', 'vio', 'rgbd'), default='vo',
+                        help='vo は左右画像（既定）、vio は統合 IMU、rgbd は D455 の Depth を追加')
     parser.add_argument('--slam-max-map-size', type=int, default=0,
                         help='SLAM 地図の姿勢数上限（既定 0 は無制限）')
     args = parser.parse_args(argv)

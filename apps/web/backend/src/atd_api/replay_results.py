@@ -59,7 +59,7 @@ def _summary(folder):
             raise ValueError('replay の基準軌跡の種類が不正です')
         summary['reference_source'] = value['reference_source']
     if 'tracking' in value:
-        if value['tracking'] not in ('vo', 'vio'):
+        if value['tracking'] not in ('vo', 'vio', 'rgbd'):
             raise ValueError('replay の追跡方式が不正です')
         summary['tracking'] = value['tracking']
         if value['tracking'] == 'vio':

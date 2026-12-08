@@ -88,6 +88,19 @@ atd replay --tracking vio
 
 `vo`（既定）は左右画像、`vio` は左右画像と統合 IMU を使う。VIO 起動時は bag に記録された統合 IMU のフレーム名・時刻から座標系と周期を読み取る。以前のステレオ専用 bag は `vo` で評価できる。統合 IMU がない走行を `vio` と比較するには、IMU を有効にして収録する。Notebook UI の「VSLAM 軌跡誤差」で方式と地図上限を確認し、同じ周回・区間の GT 誤差を比較する。
 
+### D455 の Depth を使う比較
+
+同じ実車 bag を同じ倍率で、`vo` と `rgbd` で順に再生する。`rgbd` は cuVSLAM の RGB-D モードでステレオ追跡も有効にし、VO と同じ左右 IR に左 IR と画素対応する Depth を加える。`atd replay` の対話メニューからも選べる。
+
+```bash
+atd replay '親ディレクトリ/bag名' --tracking vo --rate 0.5
+atd replay '親ディレクトリ/bag名' --tracking rgbd --rate 0.5
+```
+
+左右 IR、Depth、各 CameraInfo、`/tf_static` を収録する。[手動記録の例](recording.md#手動で-1-条件ずつ実行)で `mode=full` を選び、撮影レートをそろえる場合は実機が対応する共通の解像度と FPS を左右 IR と Depth に指定する（例 `infra_profile:=640x480x30 depth_profile:=640x480x30`）。RGB-D 起動時は左 IR と Depth の投影・静的 TF、bag 冒頭の画像形式と左右 IR・Depth の同期を確認する。
+
+実車 bag で `--headless` と Web UI の誤差比較を使う場合は、full 構成をコピーし、`topics` に `/localization/rpm_imu/odom` を追加して `recording_config` に渡す。RPM 校正済みの車両で EKF が配信されていれば、同じ基準軌跡との差を保存できる。
+
 ### Notebook UI で区間別の誤差を見る
 
 Notebook の Isaac ROS コンテナでは、初回に `atd build --packages-up-to atd_bringup` を実行する。Web 環境を初めて準備する場合は `atd-web prepare` を使う。GT のある bag を `atd replay` で再生すると、比較結果が自動で `/data/results/runs/replay/<実行ID>/` に保存される。再生ごとに新しい ID が付く。

@@ -242,6 +242,8 @@ exit 130
         self.assert_call('replay.sh', '--tracking', 'vio')
         self.menu('replay', picks=['vo'])
         self.assert_call('replay.sh', '--tracking', 'vo')
+        self.menu('replay', picks=['rgbd'])
+        self.assert_call('replay.sh', '--tracking', 'rgbd')
         self.menu('replay', picks=['cancel'])
         self.assertFalse(self.calls.exists())
         self.menu('replay', '--tracking', 'vio', picks=[])

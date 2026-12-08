@@ -12,15 +12,18 @@ def sensor_ingress(sim_time):
 
 
 def stereo_container(sim_time, *, live_sensors=False, bag_input=None, mapping=False, visualize_landmarks=False, slam_max_map_size=0,
-                     tracking_mode=0, imu_frame='camera_gyro_optical_frame', imu_frequency=200.0):
+                     tracking_mode=0, imu_frame='camera_gyro_optical_frame', imu_frequency=200.0,
+                     depth_topic='', sync_threshold_ms=5.0):
     mapping_params = {'slam_max_map_size': slam_max_map_size} if mapping else {}
     if visualize_landmarks:
         mapping_params.update(enable_slam_visualization=True, enable_landmarks_view=True, path_max_size=50000)
+    depth_params = dict(depth_camera_id=0, depth_scale_factor=1000.0, depth_enable_stereo_tracking=True,
+                        sync_matching_threshold_ms=sync_threshold_ms) if depth_topic else {}
     tracker = ComposableNode(
         package='isaac_ros_cuvslam', plugin='nvidia::isaac_ros::visual_slam::VisualSlamNode',
         name='visual_slam',
         parameters=[{
-            **mapping_params,
+            **mapping_params, **depth_params,
             'use_sim_time': sim_time,
             'num_cameras': 2, 'min_num_images': 2, 'tracking_mode': tracking_mode,
             'imu_frame': imu_frame, 'calibration_frequency': imu_frequency, 'imu_qos': 'SENSOR_DATA',
@@ -37,6 +40,7 @@ def stereo_container(sim_time, *, live_sensors=False, bag_input=None, mapping=Fa
             ('visual_slam/image_1', '/camera/camera/infra2/image_rect_raw'),
             ('visual_slam/camera_info_0', '/camera/camera/infra1/camera_info'),
             ('visual_slam/camera_info_1', '/camera/camera/infra2/camera_info'),
+            *([('visual_slam/depth_0', depth_topic)] if depth_topic else []),
         ],
         extra_arguments=[{'use_intra_process_comms': True}],
     )

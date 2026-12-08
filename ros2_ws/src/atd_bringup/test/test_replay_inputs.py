@@ -10,7 +10,10 @@ import unittest
 from unittest.mock import Mock, patch
 
 from atd_bringup.replay_gt_source import store_ground_truth
-from atd_bringup.replay_inputs import IMU_TOPIC, ImuProfile, recorded_ekf, select_bag, validate_bag
+from atd_bringup.replay_inputs import (
+    DEPTH_FRAME, DEPTH_INFO, DEPTH_TOPIC, IMU_TOPIC, INFRA_FRAMES, STEREO_WORKFLOW,
+    ImuProfile, recorded_ekf, select_bag, validate_bag,
+)
 
 
 class RecordedEkfTests(unittest.TestCase):
@@ -228,3 +231,46 @@ class ReplayInputValidationTests(unittest.TestCase):
             else:
                 with self.assertRaisesRegex(ValueError, 'Missing static TF.*' + imu_frame):
                     validate_bag(self.bag, vio=True)
+
+    def test_rgbd_requires_recorded_depth_with_matching_geometry_and_time(self):
+        self.write_metadata()
+        self.set_static_frames(INFRA_FRAMES)
+        tf = self.reader.read_next.return_value
+        buffer = Mock()
+        transform = SimpleNamespace(translation=SimpleNamespace(x=0., y=0., z=0.),
+                                    rotation=SimpleNamespace(x=0., y=0., z=0., w=1.))
+        buffer.lookup_transform.return_value = SimpleNamespace(transform=transform)
+        modules = {'rclpy.time': SimpleNamespace(Time=object),
+                   'tf2_ros': SimpleNamespace(Buffer=lambda: buffer, TransformException=RuntimeError),
+                   'sensor_msgs.msg': SimpleNamespace(CameraInfo=object(), Image=object())}
+
+        def image(frame, offset=0, encoding='mono8'):
+            header = SimpleNamespace(frame_id=frame, stamp=SimpleNamespace(sec=1, nanosec=offset))
+            return SimpleNamespace(width=640, height=480, header=header, encoding=encoding)
+
+        with patch.dict(sys.modules, modules):
+            with self.assertRaisesRegex(ValueError, DEPTH_TOPIC):
+                validate_bag(self.bag, rgbd=True)
+            self.topics.update({DEPTH_TOPIC: 'sensor_msgs/msg/Image', DEPTH_INFO: 'sensor_msgs/msg/CameraInfo'})
+            self.write_metadata()
+            left_info, depth_info = image(INFRA_FRAMES[0]), image(DEPTH_FRAME)
+            left_info.p = depth_info.p = [400., 0., 320., 0., 0., 400., 240., 0., 0., 0., 1., 0.]
+            depth_image = image(DEPTH_FRAME, encoding='16UC1')
+            samples = [tf, (STEREO_WORKFLOW['left_info'], left_info, 0), (DEPTH_INFO, depth_info, 0),
+                       (STEREO_WORKFLOW['left_image'], image(INFRA_FRAMES[0]), 0),
+                       (STEREO_WORKFLOW['right_image'], image(INFRA_FRAMES[1]), 0), (DEPTH_TOPIC, depth_image, 0)]
+
+            def validate():
+                self.reader.has_next.side_effect = [True, False, *([True] * len(samples)), False]
+                self.reader.read_next.side_effect = [tf, *samples]
+                return validate_bag(self.bag, rgbd=True)
+
+            self.assertIsNone(validate())
+            with patch.object(depth_image, 'encoding', '32FC1'), self.assertRaisesRegex(ValueError, '画像形式'):
+                validate()
+            with patch.object(depth_info, 'width', 848), self.assertRaisesRegex(ValueError, '画素対応'):
+                validate()
+            with patch.object(transform.translation, 'x', .02), self.assertRaisesRegex(ValueError, '光学座標系'):
+                validate()
+            with patch.object(depth_image.header.stamp, 'nanosec', 8_000_000), self.assertRaisesRegex(ValueError, '同期'):
+                validate()

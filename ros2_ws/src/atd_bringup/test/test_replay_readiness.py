@@ -4,7 +4,8 @@ import unittest
 from unittest.mock import Mock, patch
 
 from atd_bringup.replay_inputs import (
-    GROUND_TRUTH_ERROR, GROUND_TRUTH_NODE, GROUND_TRUTH_PATH, LOOP_CLOSURE_CLOUD, SLAM_ODOMETRY, STEREO_WORKFLOW,
+    DEPTH_TOPIC, GROUND_TRUTH_ERROR, GROUND_TRUTH_NODE, GROUND_TRUTH_PATH, LOOP_CLOSURE_CLOUD,
+    SLAM_ODOMETRY, STEREO_WORKFLOW,
 )
 from atd_bringup.replay_readiness import _missing_endpoints, wait_and_resume
 
@@ -60,6 +61,14 @@ class GateTests(unittest.TestCase):
         self.assertIn(topic, ' '.join(_missing_endpoints(self.node, self.player, self.rviz, vio=True)))
         self.subs[topic].append(endpoint('/visual_slam', kind))
         self.assertFalse(_missing_endpoints(self.node, self.player, self.rviz, vio=True))
+
+    def test_rgbd_requires_depth_subscription_before_resume(self):
+        kind = 'sensor_msgs/msg/Image'
+        self.pubs[DEPTH_TOPIC], self.subs[DEPTH_TOPIC] = [endpoint(self.player, kind)], []
+        self.assertFalse(_missing_endpoints(self.node, self.player, self.rviz))
+        self.assertIn(DEPTH_TOPIC, ' '.join(_missing_endpoints(self.node, self.player, self.rviz, rgbd=True)))
+        self.subs[DEPTH_TOPIC].append(endpoint('/visual_slam', kind))
+        self.assertFalse(_missing_endpoints(self.node, self.player, self.rviz, rgbd=True))
 
     def test_composed_bag_checks_image_and_imu_ipc_before_resuming(self):
         source = Mock(source='/atd_sensor_bag_input')

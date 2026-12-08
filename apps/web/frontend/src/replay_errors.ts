@@ -7,7 +7,7 @@ export interface ReplayRun {
   reason: string | null;
   sample_count: number;
   slam_max_map_size?: number;
-  tracking?: 'vo' | 'vio';
+  tracking?: 'vo' | 'vio' | 'rgbd';
   imu_hz?: number;
   reference_source?: 'gazebo' | 'rpm_imu_ekf';
   laps: number | null;

@@ -61,7 +61,7 @@ Jetson で `./scripts/build.sh --packages-up-to atd_bringup` の後、`./scripts
 
 ```bash
 mkdir -p /data/results/runs/vehicle
-cp -n /workspaces/atd/ros2_ws/src/atd_bringup/config/ftg.example.yaml /data/results/runs/vehicle/ftg.yaml
+cp --update=none /workspaces/atd/ros2_ws/src/atd_bringup/config/ftg.example.yaml /data/results/runs/vehicle/ftg.yaml
 ```
 
 プロポ側で起動し、Pico が最初の RPM パルスを検出して新しい車速が得られてから停車する。停止を確認して操作権スイッチを HOST 側に入れると、切替後の有効な進路・車速と Pico の中立がそろってから発進する。入力した目標速度と FTG が計算した速度の小さい方を目標とし、スロットルは入力上限まで緩やかに増やす。未計測の車速は発進条件に使えない。

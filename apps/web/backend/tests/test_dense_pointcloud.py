@@ -111,6 +111,7 @@ def test_dense_map_reuses_mesh_published_by_occupancy_job(tmp_path, monkeypatch)
                  b'property float y\nproperty float z\nend_header\n1.0 2.0 3.0\n')
     image_data = b'\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR' + struct.pack('>II', 20, 30)
     commands = []
+    logs = []
 
     def reconstruct(args, env=None):
         commands.append(args[0])
@@ -125,7 +126,7 @@ def test_dense_map_reuses_mesh_published_by_occupancy_job(tmp_path, monkeypatch)
             assert Path(args[1]).name == 'occupancy_metadata.py'
             publish_metadata(Path(args[2]), Path(args[3]))
 
-    task = SimpleNamespace(check=lambda: None, log=lambda _: None, run=reconstruct)
+    task = SimpleNamespace(check=lambda: None, log=logs.append, run=reconstruct)
     request = {'id': 'track', 'revision': 1}
     assert worker.execute(store, task, 'occupancy', request) == {'map': 'track', 'occupancy_ready': True}
     assert commands == ['ros2', '/usr/bin/python3']
@@ -153,8 +154,10 @@ def test_dense_map_reuses_mesh_published_by_occupancy_job(tmp_path, monkeypatch)
     frames.write_bytes(original_frames)
     assert client.get(route).json() == expected
 
+    logs.clear()
     assert worker.execute(store, task, 'dense_pointcloud', request) == {'map': 'track', 'point_count': 1}
     assert commands == ['ros2', '/usr/bin/python3']
+    assert '地面合わせ前メッシュを再利用します' in logs[0]
     np.testing.assert_array_equal(read_xyz_pcd(folder / occupancy.DENSE_DIRECTORY / occupancy.PCD), [[1, 2, 3]])
     assert client.get('/api/maps/track/occupancy/image').content == image_data
     assert mesh.read_bytes() == mesh_data
@@ -210,7 +213,8 @@ def test_dense_map_job_requires_new_unadjusted_mesh(tmp_path, monkeypatch, mesh_
     assert client.post(route, json={'revision': 1}).json() == {'id': 'dense-job'}
     action, payload, resources = calls[0]
     assert action == 'dense_pointcloud' and {'map:track', 'offline-mapping', 'ros-domain:93'} == set(resources)
-    task = SimpleNamespace(check=lambda: None, log=lambda _: None, run=reconstruct)
+    logs = []
+    task = SimpleNamespace(check=lambda: None, log=logs.append, run=reconstruct)
 
     if mesh_generated:
         assert worker.execute(store, task, action, payload) == {'map': 'track', 'point_count': 1}
@@ -226,6 +230,7 @@ def test_dense_map_job_requires_new_unadjusted_mesh(tmp_path, monkeypatch, mesh_
             worker.execute(store, task, action, payload)
         assert client.get(route + '/file').status_code == 404
 
+    assert '3Dメッシュを再構築します' in logs[0]
     assert stale.read_text() == 'stale mesh'
     assert (overlay / occupancy.IMAGE).read_bytes() == b'existing grid'
     assert store.load_map('track')['revision'] == 1

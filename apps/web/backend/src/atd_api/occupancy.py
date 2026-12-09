@@ -198,6 +198,7 @@ def generate_dense(store, task, request):
             task.log('Occupancy Grid 作成時の地面合わせ前メッシュを再利用します')
         else:
             require_reconstruction_inputs(source.parent, store.load_map(key))
+            task.log('再利用できるメッシュがないため、FoundationStereo と Nvblox で3Dメッシュを再構築します')
             run_reconstruction(task, source, run)
             mesh = confined(run, MAP_MESH, exists=False)
             if not mesh.is_file():

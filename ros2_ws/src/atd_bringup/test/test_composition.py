@@ -1,5 +1,6 @@
 from contextlib import contextmanager
 import json
+import math
 import os
 from pathlib import Path
 import runpy
@@ -632,7 +633,9 @@ class CompositionTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, '両方'):
                 setup({**arguments, 'ftg_target_speed_mps': '0.3'})
             config = Path(directory) / 'ftg.yaml'
-            limits = {'ftg_target_speed_mps': '0.3', 'ftg_throttle_max': '0.08'}
+            limits = {'ftg_target_speed_mps': '0.3', 'ftg_throttle_max': '0.08',
+                      'vehicle_profile': str(Path(directory) / 'absent-layout.yaml'),
+                      'auto_calibration_path': str(Path(directory) / 'absent-output.yaml')}
             with patch('atd_bringup.ftg.DEFAULT_FTG_CONFIG', str(config)):
                 with self.assertRaisesRegex(ValueError, r'見つかりません: .*ftg\.yaml.*ftg\.example\.yaml'):
                     setup({**arguments, **limits})
@@ -669,6 +672,45 @@ class CompositionTests(unittest.TestCase):
                 self.assertEqual(planner.parameters[-1]['wheelbase'], 0.27)
                 with self.assertRaisesRegex(ValueError, '標準の RPM'):
                     setup({**driving, 'ftg_odometry_topic': '/some_odom'})
+
+    def test_ftg_uses_measured_layout_and_steering_for_unset_fields(self):
+        from atd_bringup.ftg import measured_parameters
+        from atd_vehicle_layout.profile import default_profile, save
+
+        with TemporaryDirectory() as directory:
+            ftg = Path(directory) / 'ftg.yaml'
+            layout = Path(directory) / 'layout.yaml'
+            output = Path(directory) / 'auto_drive.yaml'
+            ftg.write_text('''/depth_ftg:
+  ros__parameters:
+    vehicle_width: 0.2
+    body_height: null
+    rear_axle_height: 0.04
+    speed_tau: 0.35
+    deceleration: 1.1
+    planning_hz: 20.0
+''')
+            profile = default_profile()
+            for key, distance in dict(wheelbase=.26, body_length=.43, body_width=.19,
+                                      body_height=.13, rear_overhang=.06).items():
+                profile['dimensions'][key] = {'value_m': distance, 'source': 'manual'}
+            profile['dimensions']['body_height']['source'] = 'cad_candidate'
+            save(layout, profile)
+            output.write_text('''schema: atd.auto_drive.v1
+steering:
+  - {angle_deg: -22, servo_us: 1350}
+  - {angle_deg: 0, servo_us: 1500}
+  - {angle_deg: 18, servo_us: 1620}
+''')
+            with self.assertRaisesRegex(ValueError, '項目: body_height。'):
+                measured_parameters(ftg, layout, output)
+            profile['dimensions']['body_height']['source'] = 'manual'
+            save(layout, profile)
+            self.assertEqual(measured_parameters(ftg, layout, output), {
+                'wheelbase': .26, 'vehicle_length': .43, 'vehicle_width': .2, 'rear_axle_to_rear': .06,
+                'rear_axle_height': .04, 'body_height': .13, 'steering_limit': math.radians(18),
+                'speed_tau': .35, 'deceleration': 1.1, 'planning_hz': 20.,
+            })
 
     def test_autonomous_uses_one_pico_writer_and_one_speed_limit(self):
         launch = Path(__file__).resolve().parents[1] / 'launch/autonomous.launch.py'

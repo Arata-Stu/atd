@@ -57,12 +57,16 @@ Jetson で `./scripts/build.sh --packages-up-to atd_bringup` の後、`./scripts
 
 `ftg_config` の既定は `/data/results/runs/vehicle/ftg.yaml`。`depth_ftg` の `ros__parameters` に実測の `wheelbase`、`vehicle_length`、`vehicle_width`、`rear_axle_to_rear`、`rear_axle_height`、`body_height` [m]、`steering_limit` [rad]、`speed_tau` [s]、`deceleration` [m/s²] を指定する。`auto_calibration_path` の既定は `/data/results/runs/vehicle/auto_drive.yaml` で、実測の `steering`、`brake_level`、`brake_hold_s` を読み込む。FTG 走行のスロットルは速度誤差の PI 制御で調整するため、前進 CH2 の変換表と速度 FF 表の導入は不要。実車での追従性と停止距離は測定が必要。
 
-実測設定を別の場所に保存している場合は、起動時に `ftg_config:=コンテナ内の絶対パス` を指定する。初回は Jetson のコンテナ内で次のひな型をコピーし、`null` の項目を対象車両の実測値で埋める。
+実測設定を別の場所に保存している場合は、起動時に `ftg_config:=コンテナ内の絶対パス` を指定する。初回は Jetson のコンテナ内で次のひな型をコピーする。
 
 ```bash
 mkdir -p /data/results/runs/vehicle
 cp --update=none /workspaces/atd/ros2_ws/src/atd_bringup/config/ftg.example.yaml /data/results/runs/vehicle/ftg.yaml
 ```
+
+空欄の車体寸法5項目は、`vehicle_profile`（既定 `/data/results/runs/vehicle/layout.yaml`）に保存した実測値で補える。`vehicle_length`、`vehicle_width`、`rear_axle_to_rear` は、それぞれ `body_length`、`body_width`、`rear_overhang` に対応する。空欄の `steering_limit` は `auto_drive.yaml` にある左右の実測舵角のうち小さい側の絶対値を使う。`ftg.yaml` に記入した数値を優先する。
+
+`rear_axle_height` は路面から後輪軸中心までの高さ。`speed_tau` は停止モデルの低速側で使う速度減衰の時定数、`deceleration` は減速度の大きさで、校正時と同じ制動条件で得た実車の速度履歴から求める。エラーに残る項目に実測値を入力する。
 
 プロポ側で起動し、Pico が最初の RPM パルスを検出して新しい車速が得られてから停車する。停止を確認して操作権スイッチを HOST 側に入れると、切替後の有効な進路・車速と Pico の中立がそろってから発進する。入力した目標速度と FTG が計算した速度の小さい方を目標とし、スロットルは入力上限まで緩やかに増やす。未計測の車速は発進条件に使えない。
 

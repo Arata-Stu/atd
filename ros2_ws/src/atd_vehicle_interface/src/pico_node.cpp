@@ -40,7 +40,7 @@ public:
     sysfs_ = declare_parameter<std::string>("sysfs_dir", "/sys/class/tty", fixed);
     dev_ = declare_parameter<std::string>("device_dir", "/dev", fixed);
     timeout_ = declare_parameter<double>("telemetry_timeout_s", 0.3, fixed);
-    const auto telemetry_depth = declare_parameter<int>("telemetry_qos_depth", 10, fixed);
+    const auto telemetry_depth = declare_parameter<int>("telemetry_qos_depth", 50, fixed);
     const int scan_ms = declare_parameter<int>("scan_period_ms", 1000, fixed);
     if (!std::isfinite(timeout_) || timeout_ < 0.05 || timeout_ > 5.0 || scan_ms < 100 || scan_ms > 10000) {
       throw std::invalid_argument("telemetry_timeout_s: .05..5, scan_period_ms: 100..10000");

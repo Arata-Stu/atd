@@ -5,9 +5,13 @@ from pathlib import Path
 
 DEFAULT_FTG_CONFIG = '/data/results/runs/vehicle/ftg.yaml'
 FTG_CONFIG_EXAMPLE = '/workspaces/atd/ros2_ws/src/atd_bringup/config/ftg.example.yaml'
+LAYOUT_DIMENSIONS = {
+    'wheelbase': 'wheelbase', 'vehicle_length': 'body_length', 'vehicle_width': 'body_width',
+    'rear_axle_to_rear': 'rear_overhang', 'body_height': 'body_height',
+}
 
 
-def measured_parameters(path):
+def measured_parameters(path, vehicle_profile, output_calibration):
     import yaml
 
     content = yaml.safe_load(path.read_text())
@@ -15,6 +19,24 @@ def measured_parameters(path):
     for name in ('/**', 'depth_ftg', '/depth_ftg'):
         if isinstance(content, dict) and name in content:
             parameters.update(content[name]['ros__parameters'])
+    missing_dimensions = [key for key in LAYOUT_DIMENSIONS if parameters.get(key) is None]
+    if missing_dimensions and vehicle_profile and Path(vehicle_profile).is_file():
+        from atd_vehicle_layout.profile import load
+
+        dimensions = load(vehicle_profile)['dimensions']
+        for key in missing_dimensions:
+            field = dimensions[LAYOUT_DIMENSIONS[key]]
+            if field['source'] == 'manual':
+                parameters[key] = field['value_m']
+    if parameters.get('steering_limit') is None and output_calibration.is_file():
+        calibration = yaml.safe_load(output_calibration.read_text())
+        if isinstance(calibration, dict) and calibration.get('schema') == 'atd.auto_drive.v1':
+            steering = calibration.get('steering')
+            if isinstance(steering, list) and all(isinstance(point, dict) for point in steering):
+                angles = [point.get('angle_deg') for point in steering]
+                if (angles and all(type(angle) in (int, float) and -89.99 <= angle <= 89.99 for angle in angles)
+                        and min(angles) < 0 < max(angles) and 0 in angles):
+                    parameters['steering_limit'] = math.radians(min(-min(angles), max(angles)))
     keys = ('wheelbase', 'vehicle_length', 'vehicle_width', 'rear_axle_to_rear',
             'rear_axle_height', 'body_height', 'steering_limit', 'speed_tau', 'deceleration')
     invalid = [key for key in keys if type(parameters.get(key)) not in (int, float)
@@ -23,7 +45,8 @@ def measured_parameters(path):
         raise ValueError(f'FTG 設定 {path} の未設定または不正な項目: {", ".join(invalid)}。実測値を指定してください')
     if parameters.get('base_frame', 'base_link') != 'base_link':
         raise ValueError('FTG 走行の base_frame は base_link を指定してください')
-    return {key: float(parameters[key]) for key in keys}
+    parameters.update({key: float(parameters[key]) for key in keys})
+    return parameters
 
 
 def setup_ftg(context):
@@ -63,10 +86,12 @@ def setup_ftg(context):
         if not path.is_file():
             raise ValueError(f'FTG 設定ファイルが見つかりません: {path}。'
                              f'既存の実測設定は ftg_config:=絶対パス で指定してください。ひな型: {FTG_CONFIG_EXAMPLE}')
-        parameters.append(str(path))
         if drive:
-            measured = measured_parameters(path)
+            output_calibration = Path(value('auto_calibration_path'))
+            measured = measured_parameters(path, value('vehicle_profile'), output_calibration)
             parameters.append({**measured, 'base_frame': 'base_link', 'speed_limit': speed})
+        else:
+            parameters.append(str(path))
     else:
         actions.append(LogInfo(msg='FTG評価: シミュレーション既定寸法・減速値を使用します。実測設定は ftg_config で指定してください。'))
 
@@ -92,7 +117,6 @@ def setup_ftg(context):
             ('~/odometry', odometry),
         ], extra_arguments=intra_process))
     if drive:
-        output_calibration = Path(value('auto_calibration_path'))
         if not output_calibration.is_absolute() or not output_calibration.is_file():
             raise ValueError('実測の操舵・ブレーキを含む auto_calibration_path が必要です')
         nodes.append(ComposableNode(package='atd_vehicle_interface', plugin='atd_vehicle_interface::FtgDriveNode',

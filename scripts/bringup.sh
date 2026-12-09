@@ -56,7 +56,7 @@ autonomous の速度上限は max_speed_mps で指定します（既定 1.5 m/s�
 対話端末では切替操作をプロポ／DualSenseから選びます。joy_modes:=false|true の明示指定で選択を省略できます。非対話の既定はプロポです。
 自動走行用の実測校正は auto_calibration_path:=/data/results/runs/vehicle/auto_drive.yaml、速度 FF 表は feedforward_path で指定します。
 Rev6 が 1 台であればポートは自動選択します。複数台の場合は pico_serial:= で対象を指定します。
-Pico テレメトリの配信 QoS は pico_telemetry_qos_depth:=1〜100 で上書きできます（標準 10）。
+Pico テレメトリの配信 QoS は pico_telemetry_qos_depth:=1〜100 で上書きできます（標準 50）。
 制御ポートを明示するには手動走行で joy_drive_port、自動走行で auto_drive_port に CDC0 の by-id パスを指定します。
 録画はJoy・プロポの割当操作で開始します。
 記録設定: recording_profile:=mapping|calibration|inputs、recording_config:=絶対YAMLパス。

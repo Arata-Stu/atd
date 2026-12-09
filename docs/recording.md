@@ -38,17 +38,19 @@ Jetson ホストのプロジェクト直下で実行する。
 
 ### Pico テレメトリの配信キューを比較する
 
-Jetson で `atd build --packages-up-to atd_bringup` を実行する。下のコマンドを1回ずつ起動し、同じ D455 設定、記録プロファイル、記録時間・走行条件で別々の bag を記録する。各回で bag の保存を確認してから bringup を終了する。変更する設定は Pico テレメトリの配信側キュー深さのみで、既定は 10。
+Pico テレメトリの配信側キュー深さは既定で 50。校正プロファイルの短時間試験では、深さ 50 で 2,067 件を記録し、同一接続内の連番欠落が 0 件だった。
+
+比較する場合は、Jetson で `atd build --packages-up-to atd_bringup` を実行する。下のコマンドを1回ずつ起動し、同じ D455 設定、記録プロファイル、記録時間・走行条件で別々の bag を記録する。各回で bag の保存を確認してから bringup を終了する。変更する設定は Pico テレメトリの配信側キュー深さのみとする。
 
 ```bash
 atd bringup manual recording_profile:=calibration pico_telemetry_qos_depth:=1
-atd bringup manual recording_profile:=calibration pico_telemetry_qos_depth:=10
+atd bringup manual recording_profile:=calibration pico_telemetry_qos_depth:=50
 ```
 
 Notebook の Docker で `atd build --packages-up-to atd_vehicle_calibration` を実行し、ROS workspace を読み込んだ端末で比較する。引数には `metadata.yaml` と MCAP を含む bag ディレクトリを指定する。
 
 ```bash
-ros2 run atd_vehicle_calibration compare_pico_bags "/data/record/rosbags/<深さ1のbag>" "/data/record/rosbags/<深さ10のbag>"
+ros2 run atd_vehicle_calibration compare_pico_bags "/data/record/rosbags/<深さ1のbag>" "/data/record/rosbags/<深さ50のbag>"
 ```
 
 各 bag のメタデータに記録された配信深さ、同一 Pico 接続内の連番欠落率と欠落件数、最長の連続欠落、接続区間数が表示される。接続の切り替えは欠落率の集計から外す。出力を機械処理するときは `--json` を指定する。

@@ -3,6 +3,7 @@ import io
 import json
 from pathlib import Path
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -70,13 +71,59 @@ class TuiTests(unittest.TestCase):
                     patch('atd_sensors.tui.probe.validate', side_effect=lambda value, _: value) as validate, \
                     patch('os.execvp', side_effect=SystemExit(0)) as execute, self.assertRaises(SystemExit):
                 tui.main(['--bringup-profile', 'manual', '--', f'camera_config:={path}',
-                          'profile:=$(touch /never)', 'enable_depth:=true'])
+                          'profile:=$(touch /never)', 'enable_depth:=true', 'recording_profile:=inputs'])
             validate.assert_called_once()
             self.assertTrue(load(path)['streams']['depth']['enabled'])
             command = execute.call_args.args[1]
             self.assertEqual(command[:4], ['ros2', 'launch', 'atd_bringup', 'manual.launch.py'])
             self.assertIn('profile:=$(touch /never)', command)
+            self.assertIn('recording_profile:=inputs', command)
             self.assertNotIn('enable_depth:=true', command)
+
+    def test_manual_recording_menu_overrides_launch_arguments_without_changing_camera_settings(self):
+        installed = Path(tui.__file__).resolve().parents[2] / 'atd_recording'
+        packages = SimpleNamespace(get_package_share_directory=lambda _: str(installed),
+                                   PackageNotFoundError=LookupError)
+        custom = '/tmp/custom recording.yaml'
+        configurations = {
+            'calibration': {'recording_profile': 'calibration'},
+            'experiment_full': {'recording_profile': 'mapping',
+                                'recording_config': str(installed / 'config/experiment_full.yaml')},
+            'custom': {'recording_profile': 'inputs', 'recording_config': custom},
+        }
+        for selection, expected in configurations.items():
+            with self.subTest(selection=selection), tempfile.TemporaryDirectory() as temp:
+                path = Path(temp) / 'd455.yaml'
+                with patch('sys.stdin.isatty', return_value=True), patch('sys.stdout.isatty', return_value=True), \
+                        patch.object(tui.probe, 'devices', return_value=[device()]), \
+                        patch.object(tui, 'choose', side_effect=['recording_profile', selection, 'start']) as choose, \
+                        patch.object(tui, 'load', return_value=deepcopy(DEFAULTS)), \
+                        patch.object(tui.probe, 'validate', side_effect=lambda value, _: value), \
+                        patch.dict('sys.modules', {'ament_index_python.packages': packages}), \
+                        patch('os.execvp', side_effect=SystemExit(0)) as execute, self.assertRaises(SystemExit):
+                    tui.main(['--bringup-profile', 'manual', '--', f'camera_config:={path}',
+                              'recording_profile:=inputs', f'recording_config:={custom}',
+                              'recording_max_cache_bytes:=268435456'])
+                first_menu, profile_menu, last_menu = [call.args[1] for call in choose.call_args_list]
+                self.assertIn(custom, dict(first_menu)['recording_profile'])
+                self.assertEqual(set(dict(profile_menu)), {'mapping', 'calibration', 'inputs', 'experiment_full', 'custom'})
+                self.assertIn(dict(profile_menu)[selection], dict(last_menu)['recording_profile'])
+                arguments = execute.call_args.args[1][4:]
+                self.assertEqual(len(arguments), len(expected) + 2)
+                self.assertEqual(tui.launch_values(arguments), {
+                    **expected, 'recording_max_cache_bytes': '268435456', 'camera_config': str(path)})
+                self.assertEqual(load(path)['streams'], DEFAULTS['streams'])
+
+    def test_recording_menu_hidden_for_camera_only_and_disabled_recording(self):
+        for arguments in (['--bringup-profile', 'd455'],
+                          ['--bringup-profile', 'manual', '--', 'recording:=false']):
+            with self.subTest(arguments=arguments), patch('sys.stdin.isatty', return_value=True), \
+                    patch('sys.stdout.isatty', return_value=True), \
+                    patch.object(tui.probe, 'devices', return_value=[device()]), \
+                    patch.object(tui, 'load', return_value=deepcopy(DEFAULTS)), \
+                    patch.object(tui, 'choose', return_value='quit') as choose:
+                self.assertEqual(tui.main(arguments), 0)
+                self.assertNotIn('recording_profile', dict(choose.call_args.args[1]))
 
 
 if __name__ == '__main__':

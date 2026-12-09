@@ -11,6 +11,14 @@ from . import probe
 from .profile import DEFAULT_PATH, OVERRIDE_ARGUMENTS, STREAMS, VIDEO, load, mode, save, with_overrides
 
 
+RECORDING_PROFILES = {
+    'mapping': 'mapping（地図作成、左右 IR 必須）',
+    'calibration': 'calibration（車両校正、左右 IR・加速度・ジャイロ・Pico 必須）',
+    'inputs': 'inputs（操作入力、カメラ不要）',
+    'experiment_full': 'experiment_full（録画負荷比較、左右 IR・RGB・Depth・加速度・ジャイロ必須）',
+}
+
+
 class Cancelled(Exception):
     pass
 
@@ -89,11 +97,25 @@ def edit_stream(settings, device, key):
         settings['unite_imu_method'] = 0
 
 
-def launch_arguments(arguments, config_path):
-    # TUI edits replace incoming camera overrides; input/vehicle arguments remain literal and ordered.
-    owned = {'camera_config', 'camera_serial', *OVERRIDE_ARGUMENTS}
+def recording_arguments(profile):
+    if profile == 'custom':
+        return {}
+    config = None
+    if profile == 'experiment_full':
+        from ament_index_python.packages import PackageNotFoundError, get_package_share_directory
+        try:
+            config = str(Path(get_package_share_directory('atd_recording')) / 'config/experiment_full.yaml')
+        except PackageNotFoundError as error:
+            raise ValueError('experiment_full を使うには atd_recording をビルドしてください') from error
+        profile = 'mapping'
+    return {'recording_profile': profile, 'recording_config': config}
+
+
+def launch_arguments(arguments, config_path, **overrides):
+    overrides['camera_config'] = str(config_path)
+    owned = {'camera_serial', *OVERRIDE_ARGUMENTS, *overrides}
     return [argument for argument in arguments if argument.split(':=', 1)[0] not in owned] + [
-        'camera_config:=' + str(config_path)]
+        f'{key}:={value}' for key, value in overrides.items() if value is not None]
 
 
 def main(argv=None):
@@ -117,6 +139,14 @@ def main(argv=None):
     available = probe.devices()
     device = probe.select(available, settings['serial']) if settings['serial'] else select_device(available)
     settings['serial'] = device['serial']
+    recording_profiles = {}
+    recording_profile = values.get('recording_profile', 'mapping')
+    recording_overrides = {}
+    if args.bringup_profile == 'manual' and values.get('recording', 'true').strip().lower() not in ('0', 'false'):
+        recording_profiles = RECORDING_PROFILES.copy()
+        if config := values.get('recording_config'):
+            recording_profiles['custom'] = f'独自 YAML（{config}）'
+            recording_profile = 'custom'
     while True:
         print(f'\nD455: {device["name"]} / {device["serial"]} / USB {device.get("usb_type", "?")}', file=sys.stderr)
         print(f'保存先: {path}', file=sys.stderr)
@@ -124,6 +154,9 @@ def main(argv=None):
         if rejected:
             print('未対応の要求値: ' + ', '.join(rejected) + '（自動変更しません）', file=sys.stderr)
         choices = [('start', '保存して起動'), ('device', '接続するD455を選び直す')]
+        if recording_profiles:
+            label = recording_profiles.get(recording_profile, recording_profile)
+            choices.append(('recording_profile', f'記録プロファイル: {label}'))
         for key in STREAMS:
             value = settings['streams'][key]
             numbers = mode(value) if key in VIDEO else (value['fps'],)
@@ -139,6 +172,13 @@ def main(argv=None):
             if selected == 'device':
                 device = select_device(available)
                 settings['serial'] = device['serial']
+            elif selected == 'recording_profile':
+                try:
+                    profile = choose('記録プロファイル', list(recording_profiles.items()))
+                except Cancelled:
+                    continue
+                recording_overrides = recording_arguments(profile)
+                recording_profile = profile
             elif selected == 'infra_mode':
                 supported = infrared_modes(settings, device)
                 value = choose('Infra実機対応モード', [(str(index), mode_label(item))
@@ -159,7 +199,7 @@ def main(argv=None):
                 if selected == 'save':
                     return 0
                 command = ['ros2', 'launch', 'atd_bringup', args.bringup_profile + '.launch.py',
-                           *launch_arguments(forwarded, path)]
+                           *launch_arguments(forwarded, path, **recording_overrides)]
                 os.execvp(command[0], command)
         except Cancelled:
             return 0

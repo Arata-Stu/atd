@@ -15,7 +15,7 @@ Jetson ホストのプロジェクト直下で実行する。
 ./scripts/bringup.sh manual
 ```
 
-`manual` は D455・車両TF・Joy・Pico受信・役割処理・記録待機・bridge を起動する。D455 の設定 TUI は従来どおり利用できる。Pico 内で完結するプロポの手動走行と、Jetson の記録処理は独立している。
+`manual` は D455・車両TF・Joy・Pico受信・役割処理・記録待機・bridge を起動する。D455 の設定 TUI の「記録プロファイル」で録画設定を選び、「保存して起動」でその回に適用できる。`recording_config` を指定して `--configure` で開くと、指定した独自 YAML も選べる。Pico 内で完結するプロポの手動走行と、Jetson の記録処理は独立している。
 
 | bringup | 記録の既定 | 用途 |
 | --- | --- | --- |

@@ -89,6 +89,8 @@ TUI は Jetson Docker 内の librealsense SDK で接続中の D455 を列挙し�
 
 設定は `/data/results/runs/bringup/d455.yaml` に保存する。各ストリームは OFF にでき、無効にしたストリームのtopicは出ない。全OFFの直接起動ではSDK照会とdriver起動を省き、カメラ未接続でも車体TFなどを起動できる。IMUは既定で加速度・ジャイロの別topicを配信し、結合は行わない（`unite_imu_method=0`）。カメラの内部 static TF は RealSense driver が担当する。
 
+`manual` では「記録プロファイル」で `mapping`、`calibration`、`inputs`、負荷比較用の `experiment_full` を選べる。選択は「保存して起動」でその回に適用する。Depth と IMU を収録するには `experiment_full` を選び、左右 IR、RGB、Depth、加速度、ジャイロを有効にする。[記録の起動と操作](recording.md#起動)
+
 対応モードの列挙・同時構成検査の実装と、実カメラでの起動・実効FPS・画像欠落・IMU周期の確認は別である。TUI は実機のSDK応答が必要であり、`--dry-run` は TUI・SDK・ROS を実行しない。
 
 ## 引数と保存設定による直接起動

@@ -42,6 +42,7 @@ usage() {
     scripts/bringup.sh gazebo
 
 d455/manual は対話端末かつlaunch引数なしなら設定TUIへ進みます。
+manual の設定TUIでは「記録プロファイル」を選べます。
 launch引数あり・非TTYでは保存設定/指定値で直接起動し、--configureで明示編集できます。
 保存先: /data/results/runs/bringup/d455.yaml（camera_config:=絶対パスで変更）
 既定要求: Infra左右640x480@90、RGB640x480@30、accel200Hz/gyro400Hz ON、Depth OFF。

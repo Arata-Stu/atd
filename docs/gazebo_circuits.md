@@ -68,7 +68,7 @@ Gazebo 専用イメージを準備し、Notebook ホストで `atd dev` を実�
 atd gazebo map --course odaiba --speed 3 --laps 2 --resolution 1280x720 --camera-hz 30
 ```
 
-Gazebo と cuVSLAM がステレオ通信・初期追跡を確認してから発進し、指定周回の最終ゴールで地図を保存する。結果先の `maps/gazebo-odaiba-<run-id>/` に地図本体と `mapping.json` ができる。途中の追跡に途切れがある場合は `save.tracking.coverage` を確認する。次に VGL 地図や点群・HDMap まで作る場合は、元の bag と保存画像を利用できるオフラインの手順を使う。[Notebook の地図作成手順](../apps/web/README.md)
+Gazebo と cuVSLAM がステレオ通信・初期追跡を確認してから発進し、平面拘束を有効にして指定周回の最終ゴールで地図を保存する。結果先の `maps/gazebo-odaiba-<run-id>/` に地図本体と `mapping.json` ができる。途中の追跡に途切れがある場合は `save.tracking.coverage` を確認する。次に VGL 地図や点群・HDMap まで作る場合は、元の bag と保存画像を利用できるオフラインの手順を使う。[Notebook の地図作成手順](../apps/web/README.md)
 
 ## 保存地図とステレオ画像で閉ループ走行する
 

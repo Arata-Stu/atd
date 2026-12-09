@@ -68,7 +68,7 @@ def api(tmp_path, monkeypatch):
     store = app.state.store
     doc = store.create_map('circuit')
     source = dict(kind='nvidia_offline', bag='day1/lap', metadata_sha256=sha256(b'mapping').hexdigest(),
-                  inputs=dict(base_frame='base_link'))
+                  inputs=dict(base_frame='base_link'), mapping_options=dict(ground_constraint=True))
     root = store.folder('circuit')
     doc.update(source=source, lines=dict(raceline=dict(points=[[0., 0.], [1., 0.]])))
     atomic_json(root / 'hdmap/map.json', doc)
@@ -105,6 +105,18 @@ def test_options_and_preflight(api):
                      {'engine_dir':'models/vgl/unrelated'}, {'vgl_frequency':1.0}]:
         body = dict(map_id='circuit', revision=1, bag='day2/lap') | override
         assert api.post('/api/localization/runs', json=body).status_code == 400
+
+
+def test_preflight_requires_saved_planar_map(api):
+    store = api.app.state.store
+    document = store.load_map('circuit')
+    document['source']['mapping_options']['ground_constraint'] = False
+    atomic_json(store.folder('circuit') / 'hdmap/map.json', document)
+    options = api.get('/api/localization/options', params={'map_id': 'circuit'}).json()
+    circuit = next(item for item in options['maps'] if item['id'] == 'circuit')
+    assert not circuit['ready'] and '再生成' in circuit['issue']
+    result = api.post('/api/localization/runs', json=dict(map_id='circuit', revision=1, bag='day2/lap'))
+    assert result.status_code == 400 and '再生成' in result.text
 
 
 @pytest.mark.parametrize('outcome,mode,frequency', [

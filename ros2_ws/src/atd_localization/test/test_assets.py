@@ -33,7 +33,7 @@ def deployment(tmp_path):
     local = model / 'engines/orin/summer'
     notebook = model / 'engines/notebook/first'
     source = dict(kind='nvidia_offline', inputs=INPUTS, bag='day1/mapping', metadata_sha256='b'*64,
-                  mapping_options=dict(ground_constraint=False))
+                  mapping_options=dict(ground_constraint=True))
     write(folder / 'hdmap/map.json', dict(id='course', source=source, frame='map'))
     slam = folder / 'nvidia/cuvslam_map'
     write(slam / 'landmarks.mdb', '123')
@@ -88,6 +88,8 @@ def test_validated_target_and_tf_owner_for_both_clocks(deployment):
         assert slam['base_frame'] == vgl['base_frame'] == 'base_link'
         assert slam['use_sim_time'] is simulated and vgl['use_sim_time'] is simulated
         assert slam['slam_max_map_size'] == 300
+        assert slam['enable_ground_constraint_in_odometry'] is True
+        assert slam['enable_ground_constraint_in_slam'] is True
         assert slam['publish_map_to_odom_tf'] and slam['publish_odom_to_base_tf']
         assert not vgl['publish_map_to_base_tf'] and not vgl['publish_map_to_odom_tf']
         assert slam['enable_slam_visualization'] is landmarks
@@ -112,6 +114,8 @@ def test_vgl_owns_map_tf_with_independent_stereo_odometry(deployment, frequency,
             map_correction_source='vgl', vgl_frequency=frequency)
     slam, vgl = resolved['parameters']['cuvslam'], resolved['parameters']['vgl']
     assert slam['publish_odom_to_base_tf'] and not slam['publish_map_to_odom_tf']
+    assert slam['enable_ground_constraint_in_odometry'] is True
+    assert slam['enable_ground_constraint_in_slam'] is True
     assert not slam['enable_localization_n_mapping'] and not slam['enable_request_hint']
     assert not slam['load_map_folder_path'] and not slam['enable_landmarks_view']
     assert vgl['publish_map_to_odom_tf'] and not vgl['publish_map_to_base_tf']
@@ -120,6 +124,18 @@ def test_vgl_owns_map_tf_with_independent_stereo_odometry(deployment, frequency,
     assert ('visual_localization/trigger_localization', '/localization/request_hint') in resolved['remaps']['vgl']
     assert not any(dest in ('/localization/pose_hint', '/localization/request_hint')
                    for _, dest in resolved['remaps']['cuvslam'])
+
+
+@pytest.mark.parametrize('mapping_options', [{}, {'ground_constraint': False}, {'ground_constraint': 1}])
+def test_rejects_maps_without_enabled_ground_constraint(deployment, mapping_options):
+    _, folder, _ = deployment
+    path = folder / 'hdmap/map.json'
+    document = json.loads(path.read_bytes())
+    document['source']['mapping_options'] = mapping_options
+    write(path, document)
+    for source in ('cuvslam', 'vgl'):
+        with pytest.raises(ValueError, match='平面拘束.*再生成'):
+            prepare(deployment, map_correction_source=source)
 
 
 @pytest.mark.parametrize('changed', ['nvidia/cuvslam_map/landmarks.mdb', 'nvidia/cuvgl_map/bow_index.pb',

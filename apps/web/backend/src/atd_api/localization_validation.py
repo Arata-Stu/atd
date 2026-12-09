@@ -12,6 +12,7 @@ from fastapi import APIRouter, Request
 from pydantic import BaseModel, ConfigDict, Field
 
 from .jobs import ROS_SETUP
+from .offline import require_planar_map
 from .store import confined, identifier, read_json
 
 router = APIRouter()
@@ -60,6 +61,7 @@ def _check_map(reference, key):
     if (not isinstance(source.get('bag'), str) or not source['bag']
             or not re.fullmatch('[0-9a-f]{64}', str(source.get('metadata_sha256', '')))):
         raise ValueError('地図作成 bag の識別情報が不足しています')
+    require_planar_map(source)
     if not reference['map_sha256']:
         raise ValueError('この地図の VGL 準備を完了してください')
 

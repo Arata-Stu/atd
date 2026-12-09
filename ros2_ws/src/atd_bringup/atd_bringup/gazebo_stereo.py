@@ -31,6 +31,7 @@ def stereo_container(sim_time, *, live_sensors=False, bag_input=None, mapping=Fa
             'base_frame': 'base_link', 'odom_frame': 'odom',
             'camera_optical_frames': ['camera_infra1_optical_frame', 'camera_infra2_optical_frame'],
             'override_publishing_stamp': False,
+            'enable_ground_constraint_in_odometry': True, 'enable_ground_constraint_in_slam': True,
             'enable_localization_n_mapping': mapping, 'enable_request_hint': False,
             'publish_odom_to_base_tf': True, 'publish_map_to_odom_tf': mapping,
         }],

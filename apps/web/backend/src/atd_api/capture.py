@@ -16,6 +16,7 @@ import uuid
 
 from atd_processing.vgl_transaction import fingerprint
 from atd_processing.vgl_assets import validate_runtime_layout
+from .offline import require_planar_map
 from .store import atomic_json, confined, read_json
 
 
@@ -113,8 +114,7 @@ def preflight(store, key, bag=None, model_dir=None):
         required = ('left_image', 'right_image', 'left_info', 'right_info', 'base_frame', 'left_frame', 'right_frame')
         if any(not isinstance(inputs.get(k), str) or not inputs[k] for k in required):
             raise ValueError('地図生成時の topic / frame 設定がありません')
-        if type(source.get('mapping_options', {}).get('ground_constraint')) is not bool:
-            raise ValueError('地図生成時の平面拘束設定が未記録です。設定を記録する現行の地図作成から再準備してください')
+        require_planar_map(source)
     except (ValueError, OSError, KeyError) as error:
         result['issues'].append(str(error))
     try:

@@ -59,8 +59,9 @@ def tracking_workflow(inputs):
     workflow.setdefault('tf_static', '/tf_static')
     if workflow['tf_static'] != '/tf_static':
         raise ValueError('車体とステレオカメラを結ぶ /tf_static の入力が必要です')
-    if type(workflow.get('ground_constraint')) is not bool:
-        raise ValueError('地図作成時の ground_constraint を boolean で明示してください')
+    if workflow.get('ground_constraint') is not True:
+        raise ValueError('平面拘束が有効と記録された地図（ground_constraint=true）が必要です。'
+                         '元の rosbag から新しい地図 ID で再生成してください')
     return workflow
 
 
@@ -82,9 +83,7 @@ def component_configuration(config_dir, workflow, map_dir, map_root, model_dir, 
     slam.update(common, tracking_mode=0, load_map_folder_path='' if vgl_correction else str(map_dir),
                 save_map_folder_path='', localize_on_startup=False, enable_request_hint=not vgl_correction,
                 enable_localization_n_mapping=not vgl_correction,
-                publish_map_to_odom_tf=not vgl_correction, publish_odom_to_base_tf=True,
-                enable_ground_constraint_in_odometry=workflow['ground_constraint'],
-                enable_ground_constraint_in_slam=workflow['ground_constraint'])
+                publish_map_to_odom_tf=not vgl_correction, publish_odom_to_base_tf=True)
     if vgl_correction or not capture_visualization:
         slam.update(enable_slam_visualization=False, enable_landmarks_view=False)
     global_.update(common, map_dir=str(map_root / 'cuvgl_map'), model_dir=str(model_dir), config_dir=str(runtime_config))

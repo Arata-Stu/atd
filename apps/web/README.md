@@ -133,7 +133,7 @@ ros2 run isaac_ros_foundationstereo_models_install install_foundationstereo_mode
 
 成功した snapshot と manifest を `hdmap/captures/<capture_id>/` に保存し、revision と `source.pointcloud_status=ready` を更新してから編集可能にする。公式地図の生成成功と、表示用点群の取得成功は別の状態である。NVIDIA 地図は点群取得前の編集・ライン生成を禁止する。空の HDMap は手動編集を開始でき、任意の背景として `map` 座標・メートル単位の JSON 点群を読み込める。
 
-cuVSLAM 地図の内容 hash、VGL 地図・保存画像・モデルの対応情報、地図生成時の平面拘束設定がない旧資産は、開始前の検査で再生成を案内する。未記録値の推測や既存資産の自動移行は行わない。新規地図は平面拘束を無効と明示して記録し、点群取得もその記録と同じ設定を使う。
+cuVSLAM のオフライン地図生成では平面拘束を有効にし、`mapping.json` の `source.mapping_options.ground_constraint` に記録する。点群取得・保存地図での自己位置推定では、平面拘束を有効にして作成した地図を使う。作成時の平面拘束が無効または未記録の地図をこれらの処理で使うには、元の bag から新しい ID で地図を作成する。cuVSLAM 地図の内容 hash や、VGL 地図・保存画像・モデルの対応情報が不足する場合も、開始前の検査で再生成を案内する。
 
 Notebook の地図作成では `cuvslam.cfg_slam_max_map_size=0`、点群取得では `slam_max_map_size=0` を指定する。どちらも姿勢グラフの保持数が無制限になる。新規地図の作成値は `mapping.json` の `source.mapping_options.slam_max_map_size`、点群取得時の値は `snapshot.json` の `provenance.parameters.cuvslam.slam_max_map_size` で確認できる。すでに縮約された旧地図を全入力から比較し直すには、同じ bag を使って新しい地図 ID で作成する。[NVIDIA の release-5.0 地図作成設定](https://github.com/NVIDIA-ISAAC-ROS/isaac_ros_mapping_and_localization/blob/release-5.0/isaac_mapping_ros/configs/map_creation_config.yaml#L42-L46)
 

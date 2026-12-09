@@ -26,7 +26,7 @@ class CaptureConfigTests(unittest.TestCase):
         self.job = dict(map_id='map1', map_dir=str(root / 'nvidia/cuvslam_map'), bag=str(root/'bag'), output=str(root/'output'),
             workflow=dict(left_image='/left', right_image='/right', left_info='/left_info', right_info='/right_info',
                           base_frame='base_link', left_frame='left_optical', right_frame='right_optical', ros_domain_id=94,
-                          ground_constraint=False),
+                          ground_constraint=True),
             capture=dict(DEFAULT_CAPTURE), vgl=dict(map_root=str(root/'nvidia'), model_dir=str(root/'models'),
                           config_dir=str(root/'vgl_runtime_config'), input_shape=[1,3,480,640]))
 
@@ -39,8 +39,8 @@ class CaptureConfigTests(unittest.TestCase):
         self.assertFalse(slam['localize_on_startup'])
         self.assertEqual(slam['slam_max_map_size'], 0)
         self.assertTrue(slam['enable_request_hint'])
-        self.assertFalse(slam['enable_ground_constraint_in_odometry'])
-        self.assertFalse(slam['enable_ground_constraint_in_slam'])
+        self.assertTrue(slam['enable_ground_constraint_in_odometry'])
+        self.assertTrue(slam['enable_ground_constraint_in_slam'])
         self.assertEqual(slam['camera_optical_frames'], ['left_optical', 'right_optical'])
         self.assertTrue(slam['use_sim_time'])
         self.assertTrue(vgl['use_sim_time'])
@@ -57,13 +57,12 @@ class CaptureConfigTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, '通常ファイル'):
             resolve_capture(self.config, self.job)
 
-    def test_ground_constraint_is_explicit_and_matches_recorded_recipe(self):
-        self.job['workflow']['ground_constraint'] = True
-        resolved = resolve_capture(self.config, self.job)
-        self.assertTrue(resolved['parameters']['cuvslam']['enable_ground_constraint_in_odometry'])
-        self.assertTrue(resolved['parameters']['cuvslam']['enable_ground_constraint_in_slam'])
+    def test_ground_constraint_must_be_enabled_in_saved_recipe(self):
+        self.job['workflow']['ground_constraint'] = False
+        with self.assertRaisesRegex(ValueError, '再生成'):
+            resolve_capture(self.config, self.job)
         del self.job['workflow']['ground_constraint']
-        with self.assertRaisesRegex(ValueError, 'ground_constraint'):
+        with self.assertRaisesRegex(ValueError, '再生成'):
             resolve_capture(self.config, self.job)
 
     def test_capture_defaults_match_config_and_unknown_options_fail(self):

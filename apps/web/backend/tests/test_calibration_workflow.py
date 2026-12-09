@@ -93,9 +93,7 @@ def test_discover_and_revalidate_generation_source(store):
 @pytest.mark.parametrize('eligible, outcome', [(3, 'ok'), (0, 'no_eligible_samples')])
 def test_generate_reuse_and_report(store, monkeypatch, eligible, outcome):
     task = task_with_result(eligible)
-    def build(store, task, inputs):
-        make_map(store, inputs['id'], inputs['bag'])
-    build = Mock(side_effect=build)
+    build = Mock(side_effect=lambda store, task, inputs: make_map(store, inputs['id'], inputs['bag']))
     monkeypatch.setattr(calibration.offline, 'map_build', build)
     job = request(store, wheelbase_m=0.257)
     assert job['generate'] and 'offline-mapping' in calibration.resources(job)

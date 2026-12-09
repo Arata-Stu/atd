@@ -181,7 +181,7 @@ class CompositionTests(unittest.TestCase):
         src = Path(__file__).resolve().parents[2]
         assets = dict(workflow=dict(base_frame='base_link', left_image='/left', right_image='/right',
                                     left_info='/li', right_info='/ri', left_frame='left_optical',
-                                    right_frame='right_optical', ground_constraint=False, tf_static='/tf_static'),
+                                    right_frame='right_optical', ground_constraint=True, tf_static='/tf_static'),
                       map_id='odaiba', map_sha256='a' * 64, hdmap_sha256='b' * 64, input_shape=[1, 3, 480, 640],
                       map_root=Path('/map'), map_dir=Path('/map/cuvslam_map'),
                       model_dir=Path('/models'), config_dir=Path('/config'))
@@ -265,6 +265,8 @@ class CompositionTests(unittest.TestCase):
         self.assertEqual((params['num_cameras'], params['min_num_images'], params['tracking_mode']), (2, 2, 0))
         self.assertEqual(params['image_qos'], 'SENSOR_DATA')
         self.assertFalse(params['override_publishing_stamp'])
+        self.assertIs(params['enable_ground_constraint_in_odometry'], True)
+        self.assertIs(params['enable_ground_constraint_in_slam'], True)
         self.assertFalse(params['enable_localization_n_mapping'])
         self.assertNotIn('slam_max_map_size', params)
         self.assertEqual(params['base_frame'], 'base_link')
@@ -283,8 +285,14 @@ class CompositionTests(unittest.TestCase):
             context = {x.args[0]: x.default_value for x in (limit, mode, frame, frequency, bag, rate, player)}
             live, = setup.function(context)
             self.assertEqual(len(live.composable_node_descriptions), 1)
+            vo, = setup.function(dict(context, bag_path='drive'))
             container, = setup.function(dict(context, bag_path='drive', tracking_mode='1'))
             rgbd, = setup.function(dict(context, bag_path='drive', tracking_mode='2'))
+        for expected_mode, replay in enumerate((vo, container, rgbd)):
+            replay_params, = replay.composable_node_descriptions[0].parameters
+            self.assertEqual(replay_params['tracking_mode'], expected_mode)
+            self.assertIs(replay_params['enable_ground_constraint_in_odometry'], True)
+            self.assertIs(replay_params['enable_ground_constraint_in_slam'], True)
         tracker, source = container.composable_node_descriptions
         self.assertEqual(source.plugin, 'atd_localization::StereoBagInput')
         self.assertEqual(source.extra_arguments, [{'use_intra_process_comms': True}])
@@ -334,6 +342,8 @@ class CompositionTests(unittest.TestCase):
         tracker, source = container.composable_node_descriptions
         self.assertEqual(source.plugin, 'atd_sensors::GazeboSensorIngress')
         params, = tracker.parameters
+        self.assertIs(params['enable_ground_constraint_in_odometry'], True)
+        self.assertIs(params['enable_ground_constraint_in_slam'], True)
         self.assertTrue(params['enable_localization_n_mapping'])
         self.assertTrue(params['publish_map_to_odom_tf'])
         self.assertTrue(params['use_sim_time'])

@@ -15,7 +15,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from .jobs import ACTIVE
 from . import manual_motion_sources, offline
-from .store import confined
+from .store import confined, read_json
 
 router = APIRouter(prefix='/manual-drive/replay')
 NS = 1_000_000_000
@@ -111,6 +111,20 @@ def _record_marks(db):
     return marks
 
 
+def _available_planar_vo(store, speed_source, sources):
+    if not isinstance(speed_source, str) or not speed_source.startswith('odom:'):
+        return False
+    if not any(source['id'] == speed_source for source in sources):
+        return False
+    key = speed_source.removeprefix('odom:')
+    try:
+        manifest = read_json(confined(store.folder(key), 'mapping.json'))
+        offline.require_planar_map(manifest.get('source') if isinstance(manifest, dict) else None)
+    except (OSError, ValueError):
+        return False
+    return True
+
+
 def _status(src, jobs):
     result = dict(bag=src.bag, index_id=src.index.stem, ready=src.index.is_file(), duration_s=None, max_window_s=MAX_WINDOW_S,
                   warnings=[], job_id=None, vo_job_id=None, can_generate_vo=False, vo_reason='', imu_reason='',
@@ -149,7 +163,7 @@ def _status(src, jobs):
             result['vo_job_id'] = job['id']
             if job['status'] == 'succeeded':
                 generated = (job.get('result') or {}).get('speed_source')
-                if any(s['id'] == generated for s in sources):
+                if _available_planar_vo(jobs.store, generated, sources):
                     result['can_generate_vo'] = False
     else:
         job = next((j for j in history if src.resource in j['resources']), None)

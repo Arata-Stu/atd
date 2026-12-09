@@ -96,7 +96,7 @@ def prepared(tmp_path, monkeypatch):
         cuvgl_sha256=fingerprint(folder / 'nvidia/cuvgl_map'), config_sha256=fingerprint(folder / 'vgl_runtime_config')))
     doc['source'] = dict(kind='nvidia_offline', bag='session/bag', pointcloud_status='pending',
                          metadata_sha256=capture.digest(metadata), inputs=DEFAULT_INPUTS,
-                         mapping_options={'ground_constraint': False})
+                         mapping_options={'ground_constraint': True})
     atomic_json(folder / 'hdmap/map.json', doc)
     monkeypatch.setattr(capture, 'collector_available', lambda: True)
     monkeypatch.setattr(capture.shutil, 'which', lambda _: '/fake/ros2')
@@ -119,11 +119,14 @@ def test_source_bag_ground_constraint_and_engine_checks(prepared):
     write(bag / 'metadata.yaml', b'another recording')
     assert not capture.preflight(prepared, 'course', bag='other')['ready']
     doc = prepared.load_map('course')
-    del doc['source']['mapping_options']
-    atomic_json(prepared.folder('course') / 'hdmap/map.json', doc)
-    assert any('平面拘束' in issue for issue in capture.preflight(prepared, 'course')['issues'])
-    doc['source']['mapping_options'] = {'ground_constraint': False}
-    atomic_json(prepared.folder('course') / 'hdmap/map.json', doc)
+    path = prepared.folder('course') / 'hdmap/map.json'
+    for options in ({}, {'ground_constraint': False}, {'ground_constraint': 1}):
+        doc['source']['mapping_options'] = options
+        atomic_json(path, doc)
+        result = capture.preflight(prepared, 'course')
+        assert not result['ready'] and any('平面拘束' in issue and '再生成' in issue for issue in result['issues'])
+    doc['source']['mapping_options'] = {'ground_constraint': True}
+    atomic_json(path, doc)
     write(prepared.result_root / 'models/vgl/example/engines/notebook/run/aliked_lightglue/aliked_424x240.engine', b'changed')
     assert any('engine' in issue for issue in capture.preflight(prepared, 'course')['issues'])
 
@@ -267,7 +270,7 @@ class Work:
         env = dict(option.split('=', 1) for option in argv[1:command])
         assert argv[command:-1] == ['ros2', 'run', 'atd_mapping', 'capture_snapshot', '--job']
         job = json.loads(Path(argv[-1]).read_text())
-        assert job['workflow']['ground_constraint'] is False
+        assert job['workflow']['ground_constraint'] is True
         assert env['ROS_DOMAIN_ID'] == '94'
         assert env['ROS_AUTOMATIC_DISCOVERY_RANGE'] == 'SYSTEM_DEFAULT'
         assert env['RMW_IMPLEMENTATION'] == 'rmw_fastrtps_cpp'

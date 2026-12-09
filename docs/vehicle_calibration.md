@@ -64,7 +64,7 @@ Notebook の Docker 内で初回・自作 package 更新時に `atd-build --pack
 
 「ジョブ」で進捗・ログを確認できる。解析中にページを閉じても、Notebook の Docker が稼働していれば処理は継続する。生成した公式成果物は `/data/results/maps/<map_id>/nvidia/`、解析結果は `/data/results/runs/vehicle_calibration/<run_id>/` に保存する。解析条件を変えてやり直すときは同じ bag の軌跡を再利用できる。
 
-標準の姿勢生成は rectified stereo で平面拘束を無効にし、`edex`・`compute_poses` を実行する。IMU は校正解析で VO と照合する。独自の地図作成設定が必要な場合は「地図とライン」で事前に軌跡を作成できる。VGL 準備や点群取得は不要。[姿勢の生成処理](../apps/web/backend/src/atd_api/offline.py)
+車両校正が軌跡を自動生成する場合は、rectified stereo を入力とし、SLAM の平面拘束 `cfg_planar=true` を指定して `edex`・`compute_poses` を実行する。校正解析はこのジョブが保存した連続 VO を IMU と照合する。「地図とライン」で生成した地図の軌跡も、同じ bag から作成されていれば再利用できる。VGL 準備や点群取得は不要。[地図作成の手順](../apps/web/README.md#map)
 
 ## 4. 結果を読む
 

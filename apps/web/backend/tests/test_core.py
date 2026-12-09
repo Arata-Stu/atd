@@ -334,7 +334,7 @@ def test_official_mapping_staging_and_artifact_check(tmp_path, monkeypatch, odom
         def run(self, argv, env=None):
             assert argv[:4] == ['ros2', 'run', 'isaac_mapping_ros', 'create_map_offline.py']
             assert [argv[i + 1] for i, arg in enumerate(argv) if arg == '--override'] == [
-                'cuvslam.cfg_planar=false', 'cuvslam.cfg_slam_max_map_size=0']
+                'cuvslam.cfg_planar=true', 'cuvslam.cfg_slam_max_map_size=0']
             assert '--base_link_name=camera_link' in argv
             assert '--use_cusfm=False' in argv and '--use_cuvslam_opencv_compat=True' in argv
             assert env['ROS_AUTOMATIC_DISCOVERY_RANGE'] == 'SYSTEM_DEFAULT'
@@ -356,7 +356,7 @@ def test_official_mapping_staging_and_artifact_check(tmp_path, monkeypatch, odom
     assert store.load_map('built')['source']['pointcloud_status'] == 'pending'
     recipe = json.loads((store.maps_root / 'built/mapping.json').read_text())
     source = recipe['source']
-    assert source['mapping_options'] == dict(ground_constraint=False, slam_max_map_size=0)
+    assert source['mapping_options'] == dict(ground_constraint=True, slam_max_map_size=0)
     assert store.load_map('built')['source']['mapping_options'] == source['mapping_options']
     assert 'cuvslam.cfg_slam_max_map_size=0' in recipe['command']
     if odom:

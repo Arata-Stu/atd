@@ -11,7 +11,7 @@ import pytest
 
 from atd_api import manual_drive_replay as replay
 from atd_api.main import create_app
-from atd_api.store import atomic_json
+from atd_api.store import atomic_json, read_json
 from atd_api.worker import execute
 
 URL = '/api/manual-drive/replay'
@@ -261,7 +261,8 @@ def test_speed_changes_need_sustained_observations_in_one_segment():
     assert not replay._transitions(((round(a*NS),round(b*NS),v,s) for a,b,v,s in rows), .05)
 
 
-def test_generate_vo_preserves_source_and_finishes_with_signed_speed(history, monkeypatch):
+@pytest.mark.parametrize('old_options', [{'ground_constraint': False}, {}], ids=['off', 'unknown'])
+def test_generate_vo_preserves_source_and_finishes_with_signed_speed(history, monkeypatch, old_options):
     api, store, timeline = history
     origin = SimpleNamespace(x=0., y=0., z=0.)
     rotation = SimpleNamespace(x=0., y=0., z=0., w=1.)
@@ -274,19 +275,20 @@ def test_generate_vo_preserves_source_and_finishes_with_signed_speed(history, mo
 
     def enqueue(action, payload, resources, title):
         assert action == 'manual_drive_vo' and 'offline-mapping' in resources and 'record:'+BAG in resources
-        job = dict(id='gpu', status='running', resources=resources, payload=payload, result=None)
+        job = dict(id=f'gpu-{len(started) + 1}', status='running', resources=resources, payload=payload, result=None)
         started.append(job)
         return job
 
     monkeypatch.setattr(jobs, 'start', enqueue)
-    monkeypatch.setattr(jobs, 'list', lambda: started)
-    monkeypatch.setattr(jobs, 'get', lambda key: started[0])
+    monkeypatch.setattr(jobs, 'list', lambda: list(reversed(started)))
+    monkeypatch.setattr(jobs, 'get', lambda key: next(job for job in started if job['id'] == key))
     for _ in range(2):
-        assert api.post(URL+'/vo', json=dict(bag=BAG)).json()['vo_job_id'] == 'gpu'
+        assert api.post(URL+'/vo', json=dict(bag=BAG)).json()['vo_job_id'] == 'gpu-1'
     assert len(started) == 1
 
     def run(argv, env):
         assert argv[:3] == ['ros2','run','isaac_mapping_ros'] and '--sensor_data_bag='+str(store.record_root/BAG) in argv
+        assert 'cuvslam.cfg_planar=true' in argv
         root = Path(next(v.split('=',1)[1] for v in argv if v.startswith('--base_output_folder=')))
         pose = root/'poses/odom_poses.tum'
         pose.parent.mkdir()
@@ -299,9 +301,27 @@ def test_generate_vo_preserves_source_and_finishes_with_signed_speed(history, mo
     task = SimpleNamespace(run=run, check=lambda: None, log=lambda _: None, key='gpu')
     job = started[0]
     result = execute(store, task, 'manual_drive_vo', job['payload'])
+    assert store.load_map(result['map'])['source']['mapping_options']['ground_constraint'] is True
     job.update(result=result, status='succeeded')
     status = api.get(URL, params=dict(bag=BAG)).json()
     assert status['default_speed_source'] == result['speed_source'] and not status['can_generate_vo']
     w = api.get(URL+'/window', params=dict(bag=BAG, start_s=.29, end_s=.31, speed_source=result['speed_source'])).json()
     assert w['speed'] and all(r['speed_mps'] == pytest.approx(-1., abs=1e-5) for r in w['speed'])
-    assert api.post(URL+'/vo', json=dict(bag=BAG)).json()['vo_job_id'] == 'gpu' and len(started)==1
+    assert api.post(URL+'/vo', json=dict(bag=BAG)).json()['vo_job_id'] == 'gpu-1'
+    assert len(started) == 1
+
+    for relative in ('mapping.json', 'hdmap/map.json'):
+        path = store.folder(result['map']) / relative
+        document = read_json(path)
+        document['source']['mapping_options'] = old_options
+        atomic_json(path, document)
+    status = api.get(URL, params=dict(bag=BAG)).json()
+    assert status['can_generate_vo'] and status['default_speed_source'] == result['speed_source']
+    assert api.post(URL+'/vo', json=dict(bag=BAG)).json()['vo_job_id'] == 'gpu-2'
+    newer = started[-1]
+    regenerated = execute(store, task, 'manual_drive_vo', newer['payload'])
+    newer.update(result=regenerated, status='succeeded')
+    status = api.get(URL, params=dict(bag=BAG)).json()
+    assert not status['can_generate_vo']
+    assert {source['id'] for source in status['speed_sources']} == {result['speed_source'], regenerated['speed_source']}
+    assert store.load_map(result['map'])['source']['mapping_options'] == old_options

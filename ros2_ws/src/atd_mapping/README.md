@@ -41,7 +41,7 @@ diag・SLAM path・map→odom の stamp が入力末尾許容範囲に到達し�
 | map_id | アプリの地図ID |
 | map_dir | staging の `nvidia/cuvslam_map` 絶対パス |
 | bag / output | bag と空の取得出力directoryの絶対パス |
-| workflow | left_image/right_image/left_info/right_info、base_frame/left_frame/right_frame、tf_static(`/tf_static`)、ros_domain_id(94)、ground_constraint(地図作成時のbool) |
+| workflow | left_image/right_image/left_info/right_info、base_frame/left_frame/right_frame、tf_static(`/tf_static`)、ros_domain_id(94)、ground_constraint(地図作成時の値。`true` が必要) |
 | capture | 下表の再生・timeout設定。未指定の項目は package既定 |
 | vgl | map_root(staging/nvidia)、model_dir(Notebook engine)、config_dir(staging/vgl_runtime_config)、input_shape(`[1,3,H,W]`) |
 
@@ -55,7 +55,7 @@ backend が行う元資産と VGL の対応・provenance検査に加え、ROS側
 | settle_s | 3.0 | 0.1〜30秒、更新収束待ち。drainより短いこと |
 | tail_tolerance_s | 0.5 | 0.01〜5秒、diag/path/TFの末尾許容幅 |
 
-これらは ROS parameter ではなく、[config/capture.json](config/capture.json) と同じ既定を持つjob設定。Collector の既定node名は `/atd_map_collector`、独自ROS parameterはなく `use_sim_time=true` を明示する。C++ component の全parameterは [capture_cuvslam.yaml](config/capture_cuvslam.yaml)・[capture_vgl.yaml](config/capture_vgl.yaml) に列挙し、出典と対応SDKをコメントで記録する。実行時は job の asset path、frame、bag clock、地図作成時に記録した ground_constraint を反映する。ATD の新規公式地図は cfg_planar=false を明示し、capture の odometry/slam 両 ground constraint も false に揃える。記録がない地図を推測で平面拘束ありにしない。containerは `/atd_mapping_container`、componentsは `/visual_slam`・`/visual_global_localization`。launch引数は `job_file` 一つ。
+これらは ROS parameter ではなく、[config/capture.json](config/capture.json) と同じ既定を持つjob設定。Collector の既定node名は `/atd_map_collector`、独自ROS parameterはなく `use_sim_time=true` を明示する。C++ component の全parameterは [capture_cuvslam.yaml](config/capture_cuvslam.yaml)・[capture_vgl.yaml](config/capture_vgl.yaml) に列挙し、出典と対応SDKをコメントで記録する。実行時は job の asset path、frame、bag clock を反映する。オフライン地図は `cfg_planar=true` で作成し、点群取得では `enable_ground_constraint_in_odometry` と `enable_ground_constraint_in_slam` を有効にする。地図作成時の `ground_constraint` が無効または未記録の場合は、元の bag から地図を再生成する。containerは `/atd_mapping_container`、componentsは `/visual_slam`・`/visual_global_localization`。launch引数は `job_file` 一つ。
 
 ## Collector の入出力とQoS
 

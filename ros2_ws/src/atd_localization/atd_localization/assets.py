@@ -46,22 +46,23 @@ def _source(results_root, map_id):
     root = Path(results_root).resolve(strict=True)
     folder = _path(root, Path('maps') / _identifier(map_id))
     doc, hdmap_hash = _object(_path(folder, 'hdmap/map.json'))
-    profile, _ = _object(_path(folder, 'vgl.json'))
     source = doc.get('source', {})
     if (doc.get('id') != map_id or doc.get('frame') != 'map'
             or not isinstance(source, dict) or source.get('kind') != 'nvidia_offline'):
         raise ValueError('選択した ID と一致する map 座標系の NVIDIA 保存地図が必要です')
     if not _sha(source.get('metadata_sha256')) or not isinstance(source.get('bag'), str) or not source['bag']:
         raise ValueError('地図作成 bag の識別情報が不足しています')
+    options = source.get('mapping_options')
+    ground_constraint = options.get('ground_constraint') if isinstance(options, dict) else None
+    workflow = tracking_workflow(dict(source.get('inputs', {}), ground_constraint=ground_constraint))
+    if workflow['base_frame'] != 'base_link' or any(workflow[k] in ('base_link', 'map', 'odom') for k in ('left_frame', 'right_frame')):
+        raise ValueError('車両の base_link と別々の左右 optical frame で作成した地図が必要です')
+    profile, _ = _object(_path(folder, 'vgl.json'))
     if profile.get('status') != 'complete' or not _sha(profile.get('bundle_sha256')):
         raise ValueError('この地図の VGL 準備を完了してください')
     shape = profile.get('input_shape')
     if not isinstance(shape, list) or len(shape) != 4 or shape[:2] != [1, 3] or any(type(v) is not int or v < 1 for v in shape):
         raise ValueError('VGL の入力画像サイズが不正です')
-    inputs = dict(source.get('inputs', {}), ground_constraint=source.get('mapping_options', {}).get('ground_constraint'))
-    workflow = tracking_workflow(inputs)
-    if workflow['base_frame'] != 'base_link' or any(workflow[k] in ('base_link', 'map', 'odom') for k in ('left_frame', 'right_frame')):
-        raise ValueError('車両の base_link と別々の左右 optical frame で作成した地図が必要です')
     fingerprint = profile.get('cuvslam_sha256')
     if not isinstance(fingerprint, dict) or not any(k.endswith('.mdb') and _sha(v) for k, v in fingerprint.items()):
         raise ValueError('cuVSLAM 地図の内容 hash が未記録です')

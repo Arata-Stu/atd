@@ -24,6 +24,12 @@ DEFAULT_INPUTS = dict(left_image='/camera/camera/infra1/image_rect_raw', right_i
     base_frame='base_link', left_frame='camera_infra1_optical_frame', right_frame='camera_infra2_optical_frame')
 
 
+def require_planar_map(source):
+    options = source.get('mapping_options') if isinstance(source, dict) else None
+    if not isinstance(options, dict) or options.get('ground_constraint') is not True:
+        raise ValueError('平面拘束が有効と記録された地図が必要です。元の rosbag から新しい地図 ID で再生成してください')
+
+
 def build_payload(store, body):
     key = identifier(body['id'])
     if (store.maps_root / key).exists():
@@ -61,7 +67,7 @@ def map_build(store, task, payload, *, validate_source=None):
         command = ['ros2', 'run', 'isaac_mapping_ros', 'create_map_offline.py', f'--sensor_data_bag={bag}',
             f'--base_output_folder={nvidia}', f'--camera_topic_config={config}', f"--base_link_name={payload['base_frame']}",
             '--use_raw_image=False', '--use_cusfm=False', '--use_cuvslam_opencv_compat=True',
-            '--override', 'cuvslam.cfg_planar=false',
+            '--override', 'cuvslam.cfg_planar=true',
             '--override', f'cuvslam.cfg_slam_max_map_size={OFFLINE_SLAM_MAX_MAP_SIZE}',
             '--steps_to_run', 'edex', 'compute_poses']
         task.run(command, env=dict(os.environ, ROS_AUTOMATIC_DISCOVERY_RANGE='SYSTEM_DEFAULT', ROS_DOMAIN_ID='93'))
@@ -82,7 +88,7 @@ def map_build(store, task, payload, *, validate_source=None):
         document = blank(key)
         document['source'] = dict(kind='nvidia_offline', bag=payload['bag'], frame='map', pointcloud_status='pending',
                                  metadata_sha256=hashlib.sha256((bag / 'metadata.yaml').read_bytes()).hexdigest(), inputs=payload,
-                                 mapping_options=dict(ground_constraint=False, slam_max_map_size=OFFLINE_SLAM_MAX_MAP_SIZE))
+                                 mapping_options=dict(ground_constraint=True, slam_max_map_size=OFFLINE_SLAM_MAX_MAP_SIZE))
         # 標準 workflow の連続 VO は、指定した rig 基準の姿勢を ROS 軸で保存する。
         poses = files.get(ODOM_POSES.relative_to('nvidia').as_posix())
         if poses and poses['size'] > 0:

@@ -26,7 +26,7 @@ export interface LiveStatus {
   topics?: unknown[]; parameter_nodes?: string[]; availability?: unknown;
 }
 
-interface FtgSample {
+export interface FtgSample {
   frame: string; stamp_s: number; remaining_s: number;
   state: 'waiting_input' | 'blocked' | 'tracking_gap';
   input_speed_mps: number; target_speed_mps: number; steering_rad: number; clearance_m: number;

@@ -69,6 +69,36 @@ inline Curve calibration_curve(const YAML::Node & points, const char * xkey, con
   return result;
 }
 
+inline YAML::Node load_drive_yaml(const std::string & path)
+{
+  const auto map = YAML::LoadFile(path);
+  if (!map.IsMap() || map["schema"].as<std::string>() != "atd.auto_drive.v1") {
+    throw std::invalid_argument("実測した atd.auto_drive.v1 の校正ファイルを指定してください");
+  }
+  return map;
+}
+
+inline Curve steering_calibration(const YAML::Node & map)
+{
+  auto steering = calibration_curve(map["steering"], "angle_deg", "servo_us", -89.99, 89.99, 2000., false);
+  if (!(steering.x.front() < 0. && steering.x.back() > 0.) ||
+    std::find(steering.x.begin(), steering.x.end(), 0.) == steering.x.end())
+  {
+    throw std::invalid_argument("操舵には右・直進（0度）・左の実測点が必要です");
+  }
+  for (auto & value : steering.x) {value *= std::numbers::pi / 180.;}
+  return steering;
+}
+
+inline std::pair<double, double> brake_calibration(const YAML::Node & map)
+{
+  const auto level = calibration_number(map["brake_level"], 0., 1., "brake_level");
+  if (quantize(level) < 2) {
+    throw std::invalid_argument("brake_level が Rev6 のパルス幅分解能を下回っています");
+  }
+  return {level, calibration_number(map["brake_hold_s"], .1, 2., "brake_hold_s")};
+}
+
 struct AutoCalibration
 {
   Curve steering, throttle;
@@ -81,17 +111,8 @@ struct AutoCalibration
       std::ifstream stream(feedforward);
       if (!stream) {throw std::runtime_error("FF 表を開けません");}
       auto table = atd_control::SpeedTable::from_json(nlohmann::json::parse(stream));
-      const auto map = YAML::LoadFile(path);
-      if (!map.IsMap() || map["schema"].as<std::string>() != "atd.auto_drive.v1") {
-        throw std::invalid_argument("実測した atd.auto_drive.v1 の校正ファイルを指定してください");
-      }
-      auto steering = calibration_curve(map["steering"], "angle_deg", "servo_us", -89.99, 89.99, 2000., false);
-      if (!(steering.x.front() < 0. && steering.x.back() > 0.) ||
-        std::find(steering.x.begin(), steering.x.end(), 0.) == steering.x.end())
-      {
-        throw std::invalid_argument("操舵には右・直進（0度）・左の実測点が必要です");
-      }
-      for (auto & value : steering.x) {value *= std::numbers::pi / 180.;}
+      const auto map = load_drive_yaml(path);
+      auto steering = steering_calibration(map);
       auto throttle = calibration_curve(map["forward_throttle"], "ch2_raw", "esc_us", 0., 2047., 1500., true);
       const auto neutral = table.direction > 0 ? 0 : throttle.x.size() - 1;
       if (throttle.y[neutral] != 1500.) {
@@ -103,11 +124,7 @@ struct AutoCalibration
       {
         throw std::invalid_argument("FF 表にプロポの中立または後退側の CH2 値があります");
       }
-      const auto level = calibration_number(map["brake_level"], 0., 1., "brake_level");
-      if (quantize(level) < 2) {
-        throw std::invalid_argument("brake_level が Rev6 のパルス幅分解能を下回っています");
-      }
-      const auto hold = calibration_number(map["brake_hold_s"], .1, 2., "brake_hold_s");
+      const auto [level, hold] = brake_calibration(map);
       return {std::move(steering), std::move(throttle), std::move(table), level, hold};
     } catch (const std::exception & error) {
       throw std::invalid_argument(std::string("前進用の実車校正を読み込めません。") + error.what());

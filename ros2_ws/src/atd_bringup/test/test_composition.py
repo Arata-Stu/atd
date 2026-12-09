@@ -623,6 +623,47 @@ class CompositionTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, 'pico_serial'):
                     setup({**arguments, 'pico_serial': '002'})
 
+    def test_ftg_drive_requires_both_limits_and_uses_measured_wheelbase_without_ff(self):
+        launch = Path(__file__).resolve().parents[1] / 'launch/ftg.launch.py'
+        with fake_launch(), TemporaryDirectory() as directory:
+            entities = runpy.run_path(str(launch))['generate_launch_description']().entities
+            arguments = {e.args[0]: e.default_value for e in entities if hasattr(e, 'default_value')}
+            setup = next(e.function for e in entities if hasattr(e, 'function'))
+            with self.assertRaisesRegex(ValueError, '両方'):
+                setup({**arguments, 'ftg_target_speed_mps': '0.3'})
+            config = Path(directory) / 'ftg.yaml'
+            config.write_text('''/depth_ftg:
+  ros__parameters:
+    wheelbase: 0.27
+    vehicle_length: 0.43
+    vehicle_width: 0.19
+    rear_axle_to_rear: 0.06
+    rear_axle_height: 0.04
+    body_height: 0.12
+    steering_limit: 0.4
+    speed_tau: 0.3
+    deceleration: 1.1
+''')
+            output = Path(directory) / 'auto_drive.yaml'
+            output.touch()
+            driving = {**arguments, 'ftg_config': str(config), 'auto_calibration_path': str(output),
+                       'ftg_target_speed_mps': '0.3', 'ftg_throttle_max': '0.08'}
+            with patch('atd_localization.rpm_calibration.load_calibration', return_value=None):
+                with self.assertRaisesRegex(ValueError, 'RPM 校正'):
+                    setup(driving)
+            with patch('atd_localization.rpm_calibration.load_calibration',
+                       return_value={'pico_serial': '001', 'rpm_pulses_per_meter': 100.0}):
+                _, planner, controller = setup(driving)[-1].composable_node_descriptions
+                self.assertEqual(controller.plugin, 'atd_vehicle_interface::FtgDriveNode')
+                self.assertEqual(controller.parameters[0], {
+                    'port': '', 'serial': '001', 'auto_calibration_path': str(output),
+                    'wheelbase': 0.27, 'target_speed_mps': 0.3, 'throttle_max': 0.08,
+                })
+                self.assertEqual(planner.parameters[-1]['speed_limit'], 0.3)
+                self.assertEqual(planner.parameters[-1]['wheelbase'], 0.27)
+                with self.assertRaisesRegex(ValueError, '標準の RPM'):
+                    setup({**driving, 'ftg_odometry_topic': '/some_odom'})
+
     def test_autonomous_uses_one_pico_writer_and_one_speed_limit(self):
         launch = Path(__file__).resolve().parents[1] / 'launch/autonomous.launch.py'
         with fake_launch():

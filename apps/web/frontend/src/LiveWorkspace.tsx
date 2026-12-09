@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { api, availabilityText } from './api';
-import type { Cloud, LiveStatus, MapDocument, Parameter, RealSenseStatus } from './workspace_types';
+import type { Cloud, FtgSample, LiveStatus, MapDocument, Parameter, RealSenseStatus } from './workspace_types';
 import type { Point } from './types';
 import { gazeboGroundTruth, mapIssue, streamId, trackingLabels, trackingPose } from './localization_view';
 import type { MapReference } from './localization_view';
@@ -118,6 +118,7 @@ function LiveSession({notify, capture, onCapture, target, selectTarget}: LivePro
   const [gtExpired, setGtExpired] = useState(true);
   const [camera, setCamera] = useState<RealSenseStatus | null>(null);
   const [cameraExpired, setCameraExpired] = useState(true);
+  const [ftgFrame, setFtgFrame] = useState<FtgSample | null>(null);
   const [ftgExpired, setFtgExpired] = useState(true);
   const [mapError, setMapError] = useState(''), [mapReload, setMapReload] = useState(0);
   const [instanceId, setInstanceId] = useState('');
@@ -171,6 +172,7 @@ function LiveSession({notify, capture, onCapture, target, selectTarget}: LivePro
           clearTimeout(cameraExpiry);
           setCamera(null);
           setCameraExpired(true);
+          setFtgFrame(null);
         }
         const map = value.connected && (value.localization ?? (gazebo && value.identity?.environment === 'gazebo'
           ? value.gazebo?.ground_truth : null));
@@ -203,8 +205,15 @@ function LiveSession({notify, capture, onCapture, target, selectTarget}: LivePro
           setCamera(value.realsense);
           cameraExpiry = expireAfter(value.realsense.remaining_s, setCameraExpired);
         }
-        clearTimeout(ftgExpiry);
-        if (!gazebo) ftgExpiry = expireAfter(value.ftg?.current?.remaining_s, setFtgExpired);
+        if (!gazebo) {
+          const sample = value.connected && value.ftg?.available ? value.ftg.current : null;
+          // 入力待ちや欠測では、描画済みの障害物と経路を最後の観測として保持する。
+          if (sample && sample.state !== 'waiting_input') {
+            setFtgFrame(previous => previous?.stamp_s === sample.stamp_s && previous.state === sample.state ? previous : sample);
+          }
+          clearTimeout(ftgExpiry);
+          ftgExpiry = expireAfter(sample?.remaining_s, setFtgExpired);
+        }
         clearTimeout(rpmImuExpiry);
         if (!gazebo) {
           const rpmImu = value.connected && value.rpm_imu_velocity && !value.rpm_imu_velocity.stale ? value.rpm_imu_velocity : null;
@@ -413,7 +422,7 @@ function LiveSession({notify, capture, onCapture, target, selectTarget}: LivePro
     {!gazebo && details && <RealSenseMonitor data={camera} expired={cameraExpired || !status?.connected} enabled={enabled}/>}
     {!details && gazebo && <GazeboDrivePanel data={status?.gazebo} enabled={enabled} captureMap={captureMap}/>}
     {!details && !gazebo && monitor === 'ftg' && <FtgPreview data={status?.ftg} connected={!!status?.connected}
-      expired={ftgExpired} enabled={enabled}/>}
+      frame={ftgFrame} expired={ftgExpired} enabled={enabled}/>}
     {!details && !gazebo && monitor === 'vehicle' && <section className="content-card live-vehicle-only">{velocityPlot}</section>}
     {!details && !gazebo && monitor === 'map' && <AutoDrivePanel data={status?.auto_drive} connected={!!status?.connected} enabled={enabled}
       requestStartedAt={requestTiming?.startedAt ?? 0} capture={capture} receivedAtMs={requestTiming?.receivedAtMs}

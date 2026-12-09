@@ -30,4 +30,4 @@ D455 の Depth を有効にし、カメラの optical frame から後輪軸中�
 
 制御目標は平坦路面を前提とする。Depth またはオドメトリが未受信・150 ms超、TFが使えない場合や候補がない場合はゼロ速度を配信する。D455 の欠測値は未知として扱う。
 
-起動時パラメータ `wheelbase`、`vehicle_length`、`vehicle_width`、`rear_axle_to_rear`、`rear_axle_height`、`body_height` は m、`steering_limit` は rad、`speed_limit` は m/s、`speed_tau` は s、`deceleration` は m/s²。既定値は Gazebo の仮定値。実車の評価では実測の寸法と減速特性を指定する。現時点のノードは目標を専用トピックに配信し、車両の操作権や ESC 出力には接続していない。
+起動時パラメータ `wheelbase`、`vehicle_length`、`vehicle_width`、`rear_axle_to_rear`、`rear_axle_height`、`body_height` は m、`steering_limit` は rad、`speed_limit` は m/s、`speed_tau` は s、`deceleration` は m/s²。既定値は Gazebo の仮定値。実車では実測した寸法と減速特性を指定する。Jetson の `ftg-drive` は専用の車両インターフェースが FTG の目標と RPM＋IMU 車速を購読し、操作権の確認後に低速前進を行う。[起動と校正の手順](../../../docs/bringup.md#ftg-の低速走行)

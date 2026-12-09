@@ -100,7 +100,8 @@ def description(manual=False, localization=False, camera=True, autonomous=False,
     if ftg:
         defaults.update({key: 'true' for key in ftg_streams})
         defaults.update(infra_profile='640x480x30', depth_profile='640x480x30',
-                        ftg_config='', ftg_odometry_topic='')
+                        ftg_config='', ftg_odometry_topic='', ftg_target_speed_mps='', ftg_throttle_max='',
+                        ftg_drive_port='', auto_calibration_path='/data/results/runs/vehicle/auto_drive.yaml')
     arguments = {key: LaunchConfiguration(key) for key in defaults}
     actions = [DeclareLaunchArgument(key, default_value=value,
                                      choices=(['true'] if key in ftg_streams else

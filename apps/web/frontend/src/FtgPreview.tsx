@@ -1,10 +1,11 @@
-import type { LiveStatus } from './workspace_types';
+import { memo } from 'react';
+import type { FtgSample, LiveStatus } from './workspace_types';
+import { clockText } from './live_timing';
 import './ftg_preview.css';
 
-type Sample = NonNullable<NonNullable<LiveStatus['ftg']>['current']>;
 const labels = {waiting_input:'入力待ち', blocked:'通過可能な進路なし', tracking_gap:'進路を選択'};
 
-function TopView({data}: {data: Sample}) {
+const TopView = memo(function TopView({data}: {data: FtgSample}) {
   const {grid, occupied, trajectory, center_target} = data;
   const scale = 100, left = 32, top = 24;
   const width = grid.columns * grid.cell_m * scale, height = grid.rows * grid.cell_m * scale;
@@ -35,35 +36,36 @@ function TopView({data}: {data: Sample}) {
     <text x={left} y={top + height + 13}>左</text>
     <text x={left + width} y={top + height + 13} textAnchor="end">右</text>
   </svg>;
-}
+});
 
-export function FtgPreview({data, connected, enabled, expired}: {
-  data?: LiveStatus['ftg']; connected: boolean; enabled: boolean; expired: boolean;
+export function FtgPreview({data, frame, connected, enabled, expired}: {
+  data?: LiveStatus['ftg']; frame: FtgSample | null; connected: boolean; enabled: boolean; expired: boolean;
 }) {
-  const current = connected && enabled && !expired ? data?.current : null;
+  const current = connected && enabled && !expired && data?.available ? data.current : null;
   const state = current ? labels[current.state] : !enabled ? '表示停止' : !connected ? 'Jetson 未接続' :
     data?.available ? '新しいFTGデータを待っています' : data ? 'FTGの配信元を特定できません' : 'FTGの配信を待っています';
-  const planned = current && current.state !== 'waiting_input';
+  const historical = frame && (!current || current.state === 'waiting_input');
   return <section className="content-card ftg-preview" aria-label="地図なしFTGモニター">
-    <div className="card-heading"><h3>FTG 局所経路</h3><span role="status">{state}</span></div>
+    <div className="card-heading"><h3>FTG 局所経路</h3><span role="status">{state}{historical && ' · 最終フレーム'}</span></div>
     <div className="ftg-body">
       <div className="ftg-top-view">
-        {current && planned ? <TopView data={current}/> :
+        {frame ? <TopView data={frame}/> :
           <p>{current ? 'Depth・カメラTF・車速入力を確認してください。' : state}</p>}
       </div>
       <div className="ftg-details">
         <dl>
-          <div><dt>入力車速</dt><dd>{planned ? current.input_speed_mps.toFixed(2) : '—'} <small>m/s</small></dd></div>
-          <div><dt>計画速度</dt><dd>{planned ? current.target_speed_mps.toFixed(2) : '—'} <small>m/s</small></dd></div>
-          <div><dt>計画操舵角</dt><dd>{planned ? (current.steering_rad * 180 / Math.PI).toFixed(1) : '—'} <small>°</small></dd></div>
-          <div><dt>通過可能距離</dt><dd>{planned ? current.clearance_m.toFixed(2) : '—'} <small>m</small></dd></div>
+          <div><dt>入力車速</dt><dd>{frame ? frame.input_speed_mps.toFixed(2) : '—'} <small>m/s</small></dd></div>
+          <div><dt>計画速度</dt><dd>{frame ? frame.target_speed_mps.toFixed(2) : '—'} <small>m/s</small></dd></div>
+          <div><dt>計画操舵角</dt><dd>{frame ? (frame.steering_rad * 180 / Math.PI).toFixed(1) : '—'} <small>°</small></dd></div>
+          <div><dt>通過可能距離</dt><dd>{frame ? frame.clearance_m.toFixed(2) : '—'} <small>m</small></dd></div>
         </dl>
         <div className="ftg-legend">
           <span><i className="ftg-legend-obstacle"/>障害物・壁の観測点</span>
           <span><i className="ftg-legend-route"/>選択経路</span>
           <span><i className="ftg-legend-center"/>中央の目標点</span>
         </div>
-        <p className="small-note">{current ? `${current.frame} · ` : ''}車体基準 · 左操舵が正</p>
+        <p className="small-note">{frame ? `${frame.frame} · ` : ''}車体基準 · 左操舵が正
+          {frame && <><br/>計測時刻 {clockText(frame.stamp_s)}</>}</p>
       </div>
     </div>
   </section>;

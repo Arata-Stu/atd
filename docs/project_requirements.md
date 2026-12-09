@@ -158,6 +158,7 @@ bag の記録対象や各 bag の topic / frame は実データに合わせて�
 - 基本機能は 2.9 節の地図・転送・ライブ表示・入力設定とする。UI サーバーは Notebook の Docker 内、Jetson との観測・設定接続は SSH 経由の loopback HTTP とし、操作・既定ポートは Web アプリの README に記録する。個別の観測 topic・周期等は実 bringup に合わせて設定する。
 - Jetson のまとめ起動は `scripts/bringup.sh` に集約し、実装済みの `autonomous`（地図・ライン選択と低速前進）、`localization`（保存地図と手動走行監視）、`joy-drive`（操作権切替の DualSense 手動走行）、`manual`（同じ走行機能と D455・車体TF・入力監視・bridge）、`d455`（D455・車体TF）、`input`（Joy・Pico入力・役割処理・bridge）、`bridge`（bridgeのみ）を提供する。引数なしの対話端末では fzf、未導入なら番号で選び、非対話では profile を明示する。`--list` と `--dry-run` は Notebook でも使え、profile を省略した dry-run は `input` の予定を示す。実際の起動は Jetson の既存 Docker 内に限定し、車両出力・bag 記録を自動開始しない。`manual` / `input` は共通の記録managerを待機させ、Joy・プロポの割当操作で開始・停止する。
 - profile 一覧は `scripts/lib/bringup.sh` に置き、各 ROS package の実装済み launch と対応させる。D455と車体TFの統合起動を `atd_bringup` に実装する。低速自動走行は同じ観測の自己位置・操舵・速度指令を照合し、Pico の HOST 許可中だけ出力する。[bringup の操作](bringup.md)に現在の対象と拡張方針を記録する。
+- 地図なし FTG は `ftg` の評価と `ftg-drive` の低速前進を提供する。低速前進は Jetson で起動時の目標車速・スロットル上限を受け取り、RPM＋IMU 車速を使った PI 制御を行う。Pico の HOST 許可と切替後の有効な進路・車速を出力条件とする。[FTG 低速走行](bringup.md#ftg-の低速走行)
 - setup・Docker・Python・VGL・Web UI・bringup のスクリプト実装と、Docker / ROS / GPU / 実機での結合確認は分けて扱う。
 
 ### 2.8. Docker 内の Python 環境

@@ -89,6 +89,19 @@ class EntryTests(unittest.TestCase):
         self.assertEqual(self.args(), ['--host', 'jetson', '--dry-run', 'ros', 'run', '--',
             'ros2', 'launch', 'atd_bringup', 'joy_drive.launch.py', port, 'pico_serial:=012345'])
 
+    def test_ftg_drive_passes_both_limits_and_requires_explicit_opt_in(self):
+        speed, throttle = 'ftg_target_speed_mps:=0.3', 'ftg_throttle_max:=0.08'
+        result = self.invoke('bringup.sh', 'ftg-drive', speed, ATD_TEST_HOST='jetson')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('ftg_throttle_max', result.stderr)
+        self.assertFalse(self.output.exists())
+        result = self.invoke('bringup.sh', '--dry-run', 'ftg', speed, throttle)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse(self.output.exists())
+        result = self.invoke('bringup.sh', '--dry-run', 'ftg-drive', speed, throttle)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.args()[-6:], ['ros2', 'launch', 'atd_bringup', 'ftg.launch.py', speed, throttle])
+
     def test_bringup_keeps_literal_launch_arguments_and_exit_code(self):
         marker = self.root / 'must-not-exist'
         literal = f'profile:=$(touch {marker})'

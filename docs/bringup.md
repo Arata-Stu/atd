@@ -10,7 +10,7 @@
 
 引数なしでは fzf（未導入時は番号）で profile を選ぶ。Jetson の最初の画面は「手動走行・地図用の記録」「自動走行」「手動走行・自己位置確認」「設定・試験」。カメラのみ、カメラなしのDualSense手動、入力監視、bridge、ESC試験は「設定・試験」から選ぶ。どの profile も従来どおり名前で直接指定できる。
 
-「自動走行」は「地図走行」と「FTG評価」に分かれる。地図走行ではプロポ／DualSense、保存地図、走行ラインの順に選ぶ。`manual` / `d455` ではストリーム設定、`localization` では保存地図と走行ラインを選ぶ。
+「自動走行」から「地図走行」「FTG評価」「FTG低速走行」を選ぶ。地図走行ではプロポ／DualSense、保存地図、走行ラインの順に選ぶ。`manual` / `d455` ではストリーム設定、`localization` では保存地図と走行ラインを選ぶ。
 
 | profile | 起動する処理 | 起動先 |
 | --- | --- | --- |
@@ -19,6 +19,7 @@
 | `localization` | センサ・入力と cuVGL・cuVSLAM・前方軌道・制御計算を監視。DualSense 走行は `joy_drive:=true` で有効 | `atd_bringup localization.launch.py` |
 | `autonomous` | 低速・前進限定の自動走行。プロポ／DualSenseの切替操作を選択 | `atd_bringup autonomous.launch.py` |
 | `ftg` | 地図なしFTGの実機センサー評価。車両はプロポで手動操作 | `atd_bringup ftg.launch.py` |
+| `ftg-drive` | 目標車速とスロットル上限を指定する、地図なし FTG の低速前進 | `atd_bringup ftg.launch.py` |
 | `d455` | D455 と車体static TF | `atd_bringup d455.launch.py` |
 | `esc-trial` | ESC 試験用 bridge と Jetson での手順実行 | `atd_bringup esc_trial_session` |
 | `input` | Joy・Pico入力、役割処理、入力記録待機、jtop、bridge | `atd_bringup input.launch.py` |
@@ -48,6 +49,17 @@ ATD Studio の「ライブ → 走行モニター」では、配信中の RPM＋
 実測したカメラ取付TFと車速を使う。既定の車速入力は保存済みRPM校正から起動したRPM／IMUオドメトリで、初回パルス検出後に出力を始める。別のオドメトリは `ftg_odometry_topic` で指定できる。実測の車体寸法・操舵範囲・減速特性は `ftg_config:=コンテナ内の絶対パス` で `depth_ftg` のROSパラメータYAMLを渡す。出力は `/depth_ftg/target_twist` と `/depth_ftg/status`。車両の操舵・スロットルはプロポで操作し、FTGの目標は車両に送らない。[FTGの入出力とパラメータ](../ros2_ws/src/atd_ftg/README.md#ros-2-ノード)
 
 Notebook の ATD Studio「ライブ → 走行モニター」で、Jetson の表示内容を「FTG」にすると、選択経路と障害物を車体基準の平面で確認できる。地図走行を観測していない場合は「自動選択」でも FTG を表示する。Jetson 内で障害物を 10 cm 区画に投影し、最大 5 Hz の `/depth_ftg/preview` から SSH bridge 経由で取得する。Depth 画像は Jetson 内で処理する。
+更新途絶や入力待ちの間は、最後に受信した障害物・経路・数値を保持する。「最終フレーム」の表示と計測時刻で、保持中の観測を確認できる。
+
+### FTG の低速走行
+
+Jetson で `./scripts/build.sh --packages-up-to atd_bringup` の後、`./scripts/bringup.sh ftg-drive` を実行する。対話起動では目標車速 [m/s] と前進スロットル上限（正規化値）を入力する。非対話起動では `ftg_target_speed_mps:=値` と `ftg_throttle_max:=値` を両方指定する。入力範囲は速度が 0 超〜1 m/s、スロットル上限が 0.002〜1。上限は実機で確認した値を使う。
+
+`ftg_config` の既定は `/data/results/runs/vehicle/ftg.yaml`。`depth_ftg` の `ros__parameters` に実測の `wheelbase`、`vehicle_length`、`vehicle_width`、`rear_axle_to_rear`、`rear_axle_height`、`body_height` [m]、`steering_limit` [rad]、`speed_tau` [s]、`deceleration` [m/s²] を指定する。`auto_calibration_path` の既定は `/data/results/runs/vehicle/auto_drive.yaml` で、実測の `steering`、`brake_level`、`brake_hold_s` を読み込む。FTG 走行のスロットルは速度誤差の PI 制御で調整するため、前進 CH2 の変換表と速度 FF 表の導入は不要。実車での追従性と停止距離は測定が必要。
+
+プロポ側で起動し、Pico が最初の RPM パルスを検出して新しい車速が得られてから停車する。停止を確認して操作権スイッチを HOST 側に入れると、切替後の有効な進路・車速と Pico の中立がそろってから発進する。入力した目標速度と FTG が計算した速度の小さい方を目標とし、スロットルは入力上限まで緩やかに増やす。未計測の車速は発進条件に使えない。
+
+進路がなくなる、進路・車速の観測が 150 ms を超える、または車速が起動目標を 0.15 m/s 超過すると前進指令を解除する。新しい車速と Pico の報告で前進中と確認できる場合は校正済みの制動指令を使い、その後 HOST を解除する。再開時は操作権スイッチをプロポ側に戻し、停車して HOST に入れ直す。USB 断時は Pico 側の通信監視が HOST を解除する。
 
 ## DualSense で手動走行する
 

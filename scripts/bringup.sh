@@ -4,7 +4,7 @@ set -euo pipefail
 
 usage() {
     cat <<'EOF'
-使い方: scripts/bringup.sh [--dry-run] [--configure] [--dds shm|udp] [input|bridge|d455|joy-drive|manual|localization|autonomous|ftg|esc-trial|gazebo] [name:=value ...]
+使い方: scripts/bringup.sh [--dry-run] [--configure] [--dds shm|udp] [input|bridge|d455|joy-drive|manual|localization|autonomous|ftg|ftg-drive|esc-trial|gazebo] [name:=value ...]
 
 引数なし: fzf で起動構成を選択（未導入時は番号選択）
   input      Jetson の Joy・Pico入力、jtop、入力記録待機、観測・設定bridge
@@ -15,6 +15,7 @@ usage() {
   localization  地図と参照ラインを選び、手動走行中の自己位置・前方軌道・操舵計算・速度 FF＋PID を監視
   autonomous    対話メニューで地図走行／FTG評価を選択。地図走行ではプロポ／DualSenseと走行ラインを選択
   ftg           左右IR・Depthで地図なしFTGの目標を計算（車両出力なし）
+  ftg-drive     地図なしFTGの低速走行（目標車速とスロットル上限を入力）
   esc-trial  ESC 試験用 bridge と Jetson の実行処理（既定 start_source:=ui、stop_source:=visual）
   gazebo     Notebook で Gazebo の /clock と左右画像を使ったステレオ Visual Odometry（use_sim_time:=true）
   --configure D455設定TUIを明示して開く（対話端末専用）
@@ -118,7 +119,7 @@ fi
 if [[ "$task_profile" == autonomous && "$task_current_host" == jetson && -t 0 && -t 1 ]] &&
     ! $task_dry_run && ! $task_configure && [[ -z "$task_gazebo_dds" ]] && ((${#task_launch_arguments[@]} == 0)); then
     task_profile="$(atd_bringup_choose_autonomous)" || exit 0
-    case "$task_profile" in autonomous|ftg) ;; *) exit 0 ;; esac
+    case "$task_profile" in autonomous|ftg|ftg-drive) ;; *) exit 0 ;; esac
 fi
 task_target="$(atd_bringup_lookup "$task_profile")" || fail "未登録の起動構成: ${task_profile}（--list を参照）"
 IFS=$'\t' read -r task_host task_package task_launch task_setup <<< "$task_target"
@@ -133,6 +134,8 @@ for task_arg in ${task_launch_arguments[@]+"${task_launch_arguments[@]}"}; do
         receiverless:=*)
             [[ "$task_profile" == joy-drive ]] || fail 'receiverless は joy-drive 構成で使用してください'
             [[ "$task_arg" == receiverless:=true || "$task_arg" == receiverless:=false ]] || fail 'receiverless は true または false を指定してください' ;;
+        ftg_target_speed_mps:=*|ftg_throttle_max:=*)
+            [[ "$task_profile" == ftg-drive ]] || fail '目標車速とスロットル上限は ftg-drive 構成で指定してください' ;;
     esac
 done
 task_use_setup=false
@@ -152,7 +155,28 @@ if $task_dry_run && [[ "$task_setup" == camera ]]; then
 fi
 task_command=(bash "$task_root/scripts/tools/python.sh" --host "$task_host")
 if $task_dry_run; then task_command+=(--dry-run); fi
-if [[ "$task_setup" == simulation ]]; then
+if [[ "$task_setup" == ftg-drive ]]; then
+    for task_key in ftg_target_speed_mps ftg_throttle_max; do
+        task_seen=false
+        for task_arg in ${task_launch_arguments[@]+"${task_launch_arguments[@]}"}; do
+            if [[ "$task_arg" == "$task_key":=* ]]; then
+                $task_seen && fail "$task_key が重複しています"
+                [[ -n "${task_arg#*:=}" ]] || fail "$task_key に値を指定してください"
+                task_seen=true
+            fi
+        done
+        if ! $task_seen; then
+            if $task_dry_run || [[ ! -t 0 || ! -t 1 ]]; then fail "$task_key を指定してください"; fi
+            case "$task_key" in
+                ftg_target_speed_mps) task_prompt='目標車速 [m/s、0超〜1]（空欄で中止）: ' ;;
+                ftg_throttle_max) task_prompt='前進スロットル上限 [0.002〜1、正規化値]（空欄で中止）: ' ;;
+            esac
+            read -r -p "$task_prompt" task_value && [[ -n "$task_value" ]] || exit 0
+            task_launch_arguments+=("$task_key:=$task_value")
+        fi
+    done
+    task_command+=(ros run -- ros2 launch "$task_package" "$task_launch")
+elif [[ "$task_setup" == simulation ]]; then
     if ! $task_dry_run && [[ "$(uname -s)/$(uname -m)" != Linux/x86_64 ]]; then
         fail 'gazebo は Linux x86_64 の Notebook で起動してください'
     fi

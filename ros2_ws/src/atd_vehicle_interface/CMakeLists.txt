@@ -23,6 +23,11 @@ target_compile_options(auto_drive_component PRIVATE -Wall -Wextra -Wpedantic)
 target_link_libraries(auto_drive_component yaml-cpp nlohmann_json::nlohmann_json)
 rclcpp_components_register_node(auto_drive_component
   PLUGIN "atd_vehicle_interface::AutoDriveNode" EXECUTABLE auto_drive)
+ament_auto_add_library(ftg_drive_component SHARED src/ftg_drive_node.cpp)
+target_compile_features(ftg_drive_component PUBLIC cxx_std_20)
+target_compile_options(ftg_drive_component PRIVATE -Wall -Wextra -Wpedantic)
+target_link_libraries(ftg_drive_component yaml-cpp nlohmann_json::nlohmann_json)
+rclcpp_components_register_nodes(ftg_drive_component "atd_vehicle_interface::FtgDriveNode")
 install(DIRECTORY launch config DESTINATION share/${PROJECT_NAME})
 install(FILES README.md DESTINATION share/${PROJECT_NAME})
 # 小さい編集元だけを同梱する。Pico SDK と ARM 成果物は ROS の build/install に含めない。
@@ -38,6 +43,9 @@ install(FILES firmware/pico_rev6/CMakeLists.txt firmware/pico_rev6/README.md
   firmware/pico_rev6/BENCH_CHECK.md firmware/pico_rev6/LED_SIGNALS.md
   DESTINATION share/${PROJECT_NAME}/firmware/pico_rev6)
 if(BUILD_TESTING)
+  add_executable(test_ftg_speed test/test_ftg_speed.cpp)
+  target_compile_features(test_ftg_speed PRIVATE cxx_std_20)
+  add_test(NAME ftg_speed COMMAND test_ftg_speed)
   find_package(ament_cmake_pytest REQUIRED)
   ament_add_pytest_test(joy_drive_tests test APPEND_ENV PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR})
   find_package(sensor_msgs REQUIRED)

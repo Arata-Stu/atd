@@ -3,6 +3,10 @@ import math
 from pathlib import Path
 
 
+DEFAULT_FTG_CONFIG = '/data/results/runs/vehicle/ftg.yaml'
+FTG_CONFIG_EXAMPLE = '/workspaces/atd/ros2_ws/src/atd_bringup/config/ftg.example.yaml'
+
+
 def measured_parameters(path):
     import yaml
 
@@ -13,9 +17,10 @@ def measured_parameters(path):
             parameters.update(content[name]['ros__parameters'])
     keys = ('wheelbase', 'vehicle_length', 'vehicle_width', 'rear_axle_to_rear',
             'rear_axle_height', 'body_height', 'steering_limit', 'speed_tau', 'deceleration')
-    if any(type(parameters.get(key)) not in (int, float) or not math.isfinite(parameters[key])
-           or parameters[key] <= 0 for key in keys):
-        raise ValueError('FTG 走行には実測の車体寸法・操舵範囲・停止特性を含む ftg_config が必要です')
+    invalid = [key for key in keys if type(parameters.get(key)) not in (int, float)
+               or not math.isfinite(parameters[key]) or parameters[key] <= 0]
+    if invalid:
+        raise ValueError(f'FTG 設定 {path} の未設定または不正な項目: {", ".join(invalid)}。実測値を指定してください')
     if parameters.get('base_frame', 'base_link') != 'base_link':
         raise ValueError('FTG 走行の base_frame は base_link を指定してください')
     return {key: float(parameters[key]) for key in keys}
@@ -46,15 +51,18 @@ def setup_ftg(context):
             raise ValueError('目標車速は 0 超〜1 m/s、スロットル上限は 0.002〜1 を指定してください')
         if odometry or value('propo').lower() != 'true':
             raise ValueError('FTG 走行には標準の RPM＋IMU とプロポ入力が必要です')
-        config = config or '/data/results/runs/vehicle/ftg.yaml'
+        config = config or DEFAULT_FTG_CONFIG
         actions.append(LogInfo(msg=f'FTG 低速走行: 目標 {speed:g} m/s、スロットル上限 {throttle:g}。操作権切替まで待機します。'))
     else:
         actions.append(LogInfo(msg='FTG評価: 目標を計算・配信します。Picoへの走行指令は出しません。'))
     parameters = []
     if config:
         path = Path(config)
-        if not path.is_absolute() or not path.is_file():
-            raise ValueError('ftg_config にコンテナ内の実在する絶対パスを指定してください')
+        if not path.is_absolute():
+            raise ValueError(f'ftg_config にコンテナ内の絶対パスを指定してください。指定値: {config}')
+        if not path.is_file():
+            raise ValueError(f'FTG 設定ファイルが見つかりません: {path}。'
+                             f'既存の実測設定は ftg_config:=絶対パス で指定してください。ひな型: {FTG_CONFIG_EXAMPLE}')
         parameters.append(str(path))
         if drive:
             measured = measured_parameters(path)

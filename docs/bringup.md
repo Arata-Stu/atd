@@ -57,6 +57,13 @@ Jetson で `./scripts/build.sh --packages-up-to atd_bringup` の後、`./scripts
 
 `ftg_config` の既定は `/data/results/runs/vehicle/ftg.yaml`。`depth_ftg` の `ros__parameters` に実測の `wheelbase`、`vehicle_length`、`vehicle_width`、`rear_axle_to_rear`、`rear_axle_height`、`body_height` [m]、`steering_limit` [rad]、`speed_tau` [s]、`deceleration` [m/s²] を指定する。`auto_calibration_path` の既定は `/data/results/runs/vehicle/auto_drive.yaml` で、実測の `steering`、`brake_level`、`brake_hold_s` を読み込む。FTG 走行のスロットルは速度誤差の PI 制御で調整するため、前進 CH2 の変換表と速度 FF 表の導入は不要。実車での追従性と停止距離は測定が必要。
 
+実測設定を別の場所に保存している場合は、起動時に `ftg_config:=コンテナ内の絶対パス` を指定する。初回は Jetson のコンテナ内で次のひな型をコピーし、`null` の項目を対象車両の実測値で埋める。
+
+```bash
+mkdir -p /data/results/runs/vehicle
+cp -n /workspaces/atd/ros2_ws/src/atd_bringup/config/ftg.example.yaml /data/results/runs/vehicle/ftg.yaml
+```
+
 プロポ側で起動し、Pico が最初の RPM パルスを検出して新しい車速が得られてから停車する。停止を確認して操作権スイッチを HOST 側に入れると、切替後の有効な進路・車速と Pico の中立がそろってから発進する。入力した目標速度と FTG が計算した速度の小さい方を目標とし、スロットルは入力上限まで緩やかに増やす。未計測の車速は発進条件に使えない。
 
 進路がなくなる、進路・車速の観測が 150 ms を超える、または車速が起動目標を 0.15 m/s 超過すると前進指令を解除する。新しい車速と Pico の報告で前進中と確認できる場合は校正済みの制動指令を使い、その後 HOST を解除する。再開時は操作権スイッチをプロポ側に戻し、停車して HOST に入れ直す。USB 断時は Pico 側の通信監視が HOST を解除する。

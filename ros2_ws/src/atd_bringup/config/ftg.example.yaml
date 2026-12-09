@@ -1,0 +1,12 @@
+# Jetson の /data/results/runs/vehicle/ftg.yaml にコピーし、対象車両の実測値を記入する。
+depth_ftg:
+  ros__parameters:
+    wheelbase: null           # 前後輪軸間の距離 [m]
+    vehicle_length: null      # 車体全長 [m]
+    vehicle_width: null       # 車体の最大幅 [m]
+    rear_axle_to_rear: null   # 後輪軸中心から車体後端まで [m]
+    rear_axle_height: null    # 路面から後輪軸中心まで [m]
+    body_height: null         # 路面から車体上端まで [m]
+    steering_limit: null      # 左右両方向で使える等価前輪舵角の絶対値上限 [rad]
+    speed_tau: null           # 停止モデルの低速域の速度減衰時定数 [s]
+    deceleration: null        # 停止モデルに使う減速度の大きさ [m/s²]

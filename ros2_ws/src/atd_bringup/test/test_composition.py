@@ -632,6 +632,13 @@ class CompositionTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, '両方'):
                 setup({**arguments, 'ftg_target_speed_mps': '0.3'})
             config = Path(directory) / 'ftg.yaml'
+            limits = {'ftg_target_speed_mps': '0.3', 'ftg_throttle_max': '0.08'}
+            with patch('atd_bringup.ftg.DEFAULT_FTG_CONFIG', str(config)):
+                with self.assertRaisesRegex(ValueError, r'見つかりません: .*ftg\.yaml.*ftg\.example\.yaml'):
+                    setup({**arguments, **limits})
+            example = launch.parents[1] / 'config/ftg.example.yaml'
+            with self.assertRaisesRegex(ValueError, r'未設定.*wheelbase.*speed_tau.*deceleration'):
+                setup({**arguments, **limits, 'ftg_config': str(example)})
             config.write_text('''/depth_ftg:
   ros__parameters:
     wheelbase: 0.27
@@ -646,8 +653,7 @@ class CompositionTests(unittest.TestCase):
 ''')
             output = Path(directory) / 'auto_drive.yaml'
             output.touch()
-            driving = {**arguments, 'ftg_config': str(config), 'auto_calibration_path': str(output),
-                       'ftg_target_speed_mps': '0.3', 'ftg_throttle_max': '0.08'}
+            driving = {**arguments, **limits, 'ftg_config': str(config), 'auto_calibration_path': str(output)}
             with patch('atd_localization.rpm_calibration.load_calibration', return_value=None):
                 with self.assertRaisesRegex(ValueError, 'RPM 校正'):
                     setup(driving)

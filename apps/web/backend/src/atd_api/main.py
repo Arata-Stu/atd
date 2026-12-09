@@ -80,7 +80,7 @@ class Capture(Strict):
     model_dir: str | None = None
 
 
-class Occupancy(Strict):
+class MapRevision(Strict):
     revision: int = Field(ge=1)
 
 
@@ -322,7 +322,7 @@ def create_app(record_root=None, result_root=None, static_dir=None):
         return occupancy.status(store, key)
 
     @app.post('/api/maps/{key}/occupancy')
-    def occupancy_generate(key: str, body: Occupancy):
+    def occupancy_generate(key: str, body: MapRevision):
         payload = occupancy.payload(store, key, body.revision)
         return jobs.start('occupancy', payload, ['map:' + key, f'ros-domain:{occupancy.DOMAIN}', 'offline-mapping'],
                           'Occupancy Grid 作成: ' + key)
@@ -333,6 +333,23 @@ def create_app(record_root=None, result_root=None, static_dir=None):
         if saved is None:
             raise HTTPException(status_code=404, detail='Occupancy Grid は未作成です')
         return FileResponse(saved[1], media_type='image/png')
+
+    @app.get('/api/maps/{key}/dense-pointcloud')
+    def dense_pointcloud_status(key: str):
+        return occupancy.dense_status(store, key)
+
+    @app.post('/api/maps/{key}/dense-pointcloud')
+    def dense_pointcloud_generate(key: str, body: MapRevision):
+        payload = occupancy.dense_payload(store, key, body.revision)
+        return jobs.start('dense_pointcloud', payload, ['map:' + key, f'ros-domain:{occupancy.DOMAIN}', 'offline-mapping'],
+                          'NDT 用 3D 点群を作成: ' + key)
+
+    @app.get('/api/maps/{key}/dense-pointcloud/file')
+    def dense_pointcloud_file(key: str):
+        saved = occupancy.dense_assets(store.folder(key))
+        if saved is None:
+            raise HTTPException(status_code=404, detail='3D 点群地図は未作成です')
+        return FileResponse(saved[1], media_type='application/octet-stream', filename=occupancy.PCD)
 
     @app.post('/api/maps/{key}/cloud')
     def import_cloud(key: str, body: dict):
@@ -369,12 +386,12 @@ def create_app(record_root=None, result_root=None, static_dir=None):
     @app.post('/api/transfer/pull')
     def pull(body: Relative):
         p = transfer_connection(body.expected_connection)
-        relative = transfers.relative(body.relative)
-        if not relative or relative == '.':
+        relative = Path(transfers.relative(body.relative)).as_posix()
+        if relative == '.':
             raise ValueError('bag ディレクトリを選択してください')
         if confined(store.record_root, relative, False).exists():
             raise ValueError('受信先が既に存在します')
-        return jobs.start('pull', dict(connection=p, relative=relative), ['transfer', 'record:' + relative], 'SCP bag 受信: ' + relative)
+        return jobs.start('pull', dict(connection=p, relative=relative), ['transfer', 'record:' + relative], 'rsync bag 受信: ' + relative)
 
     @app.post('/api/transfer/pull-batch')
     def pull_batch(body: PullBatch):
@@ -389,7 +406,7 @@ def create_app(record_root=None, result_root=None, static_dir=None):
                 relatives.append(name)
         return jobs.start('pull', dict(connection=p, relatives=relatives),
                           ['transfer', *('record:' + name for name in relatives)],
-                          f'SCP bag 一括受信 · {len(relatives)} 件')
+                          f'rsync bag 一括受信 · {len(relatives)} 件')
 
     @app.post('/api/transfer/push')
     def push(body: Push):

@@ -79,7 +79,7 @@ def test_pull_verifies_both_sides_before_publishing(tmp_path, monkeypatch, chang
 
     def copy(argv, *, on_poll):
         received = Path(argv[-1])
-        shutil.copytree(bag, received)
+        shutil.copytree(bag, received, dirs_exist_ok=True)
         if changed:
             ((bag if changed == 'remote' else received) / 'record.mcap').write_bytes(b'edit')
 
@@ -91,6 +91,7 @@ def test_pull_verifies_both_sides_before_publishing(tmp_path, monkeypatch, chang
         assert not (store.record_root / 'track').exists()
     else:
         assert transfers.pull(store, task, SSH, 'track') == dict(record='track', verified=True)
+    assert not list(store.record_root.glob('.atd-pull-*'))
     messages = [call.kwargs.get('message', '') for call in task.transfer_progress.call_args_list]
     assert any('Notebook' in text for text in messages)
     assert any('Jetson の元' in text for text in messages) == (changed != 'local')

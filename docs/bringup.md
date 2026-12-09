@@ -39,6 +39,8 @@ Jetson の `localization` と `autonomous` は D455、cuVSLAM、cuVGL を `/atd_
 
 Hobbywing RPM と D455 ジャイロの独立 EKF は、Web UI「車両設定」の保存済み RPM 校正値を `manual` / `localization` / `autonomous` の起動時に読み込む。`manual` では地図なしで `/localization/rpm_imu/odom` を確認できる。Pico 入力、D455 のジャイロ、カメラ取付 TF が有効で、最初の回転パルスを検出した後に配信を始める。その回だけ値を上書きする場合は `localization` / `autonomous` で `rpm_pulses_per_meter` を指定する。[校正・記録・比較の手順](../ros2_ws/src/atd_localization/README.md#hobbywing-rpmd455-ジャイロと地図補正の比較)
 
+ATD Studio の「ライブ → 走行モニター」では、配信中の RPM＋ジャイロ EKF を VSLAM と同じ車速グラフに表示する。`manual` では EKF の系列だけで前進時の推定車速を確認できる。
+
 ## 地図なしFTGを実機センサーで評価する
 
 「自動走行 → FTG評価」または `./scripts/bringup.sh ftg` を使う。D455 の左右IR・Depth・ジャイロを有効にし、左右IRとDepthは既定で640×480 @ 30 Hzを要求する。実機SDKで同時構成を検査する。`infra_profile` と `depth_profile` でモードを指定できる。D455 とFTGは同じcomponent containerに入り、FTGはDepthとCameraInfoを購読する。

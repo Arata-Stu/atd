@@ -5,10 +5,14 @@ import type { LivePlan } from './planning_view';
 import type { LiveSpeed } from './speed_view';
 import type { LineKind } from './types';
 export type { Cloud, MapDocument, Parameter } from './types';
+export interface LiveVelocity {
+  linear_mps: number; angular_rps: number; frame: string; stamp: unknown; age_s?: number; stale: boolean;
+}
 export interface LiveStatus {
   connected: boolean; identity?: { hostname?: string; instance_id?: string; environment?: string }; message?: string;
   pose?: { x: number; y: number; z: number; yaw: number; frame: string; stamp: unknown; age_s?: number; stale: boolean } | null;
-  velocity?: { linear_mps: number; angular_rps: number; frame: string; stamp: unknown; age_s?: number; stale: boolean } | null;
+  velocity?: LiveVelocity | null;
+  rpm_imu_velocity?: (LiveVelocity & {stream_id: string; remaining_s: number}) | null;
   localization?: Localization | null; planning?: LivePlan | null; control?: LiveControl | null; speed_control?: LiveSpeed | null;
   auto_drive?: AutoObservation | null;
   ftg?: {available: boolean; current: FtgSample | null} | null;

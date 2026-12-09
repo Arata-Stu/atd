@@ -47,7 +47,7 @@
 - 車体static TFと車両配置は `atd_vehicle_description` が担当する。`base_link` は後輪回転軸中央、x前・y左・z上。カメラ内部TFはRealSense driverに任せる。車両UIではmm／度で実測し、未計測値を原点・identityで補完しない。CAD参考寸法と実車寸法を区別し、保存とTF node再起動による適用を分けて示す。
 - 自動運転・DualSense 操作側に必要な処理と制御は Jetson Orin Nano 8GB 内で完結させる。プロポの基本手動操作は Pico 内で ESC・サーボ出力まで完結させ、Jetson の稼働を必要としない。
 - ノート PC は地図作成・編集・解析・走行情報の可視化を担当する。Foxglove Bridge 等による自己位置等の観測を想定する。ノート PC から遠隔の走行制御を与える構成にしない。
-- 地図作成は、手動走行中に Jetson で記録した bag を SCP で Notebook へ転送し、同じ Web UI で NVIDIA 公式 cuVSLAM / VGL 地図準備、保存地図への localize と点群 snapshot 取得、HDMap 編集・ライン生成まで進め、作成地図を Jetson へ SCP 転送する。NVIDIA 地図は点群取得後に編集可能とし、空の手動 HDMap は点群なしでも編集できる。駐車は対象に含めない。
+- 地図作成は、手動走行中に Jetson で記録した bag を SSH 経由の rsync で Notebook へ受信し、中断後の再試行で受信済みデータを再利用する。同じ Web UI で NVIDIA 公式 cuVSLAM / VGL 地図準備、保存地図への localize と点群 snapshot 取得、HDMap 編集・ライン生成まで進め、作成地図を Jetson へ SCP 転送する。NVIDIA 地図は点群取得後に編集可能とし、空の手動 HDMap は点群なしでも編集できる。駐車は対象に含めない。
 - Centerline は領域・等距離線の `region` のみ（初期格子 0.02 m、点数上限 800）。Raceline は `mincurv`（既定）と `mincurv_iqp` のみとし、保存済みの region Centerline を参照する。旧 `paired` / `local` の生成・fallback を追加しない。Customline は編集点列から生成する。生成成功と実車の性能・走行検証を区別する。
 - 点群取得は地図の作業コピーと元 bag、対応する VGL 地図・Notebook 用モデルを使う。地図内容・保存画像・モデルの対応や地図生成時の平面拘束設定を検査し、必要な metadata がない旧資産は再生成を案内する。原点・identity TF・推測した設定で補完せず、既存資産を自動移行しない。ROS package の build は `scripts/build.sh` を入口とし、Notebook の初回は Docker 内で `/workspaces/atd/scripts/build.sh --packages-up-to atd_mapping` を実行する。apt 導入や Web の起動だけで自作 package を build 済みと扱わない。
 - 車載系の ROS 2 / DDS の直接探索・データ通信は Jetson 内部に限定する。Foxglove Bridge 等を介した明示的な情報提供は許容する。必要なら `--network host` を維持し、DDS と bridge の通信設定を区別する。詳細は要件文書を参照する。
@@ -64,7 +64,7 @@
 - 操作や可視化に役立つブラウザ UI も積極的に作成する。主な用途は地図の編集、自己位置の確認、PC / Jetson の操作・状態確認である。
 - ブラウザ UI はノート PC のみで使い、Chrome で `http://127.0.0.1:<port>` を開く。Jetson で UI のブラウザ・frontend を起動しない。観測・設定用の Jetson 側 ROS bridge は別に配置する。
 - 共通 Web アプリは React + TypeScript / Vite と FastAPI を採用する。`apps/web/` に frontend・backend・Web に依存しない processing を分け、通常は Notebook の Docker 内で `atd-web` を実行する。`scripts/webui.sh` はNotebook ホストから同じコンテナ内コマンドを起動する入口。ブラウザだけを Notebook ホストで開く。Node / pnpm と `web` 用 uv 環境は Notebook 専用。実装・ホスト上の検証・Docker / ROS / 実機検証を区別する。
-- 共通 Web アプリは地図、Jetson との SCP 転送、bringup 中のライブ表示・ROS 2 parameter 動的調整、Joy 入力監視・軸ボタン配置調整を扱う。プロポは Pico の USB 入力と基板状態を監視し、CH1〜CH6を既定表示、6／10／16chで切り替えられるようにする。raw 値と PWM 相当の µs 換算値を併記し、実際の ESC・サーボ出力や波形の測定値とは区別する。記録・予備役割は初期設定を未割り当てとし、Pico が報告する操作権チャンネルを表示する。設定中は Jetson の役割イベントだけを止め、Pico の手動走行には介入しない。再接続・再開時のスイッチ位置は基準として取り直し、記録開始イベントを合成しない。記録の実行処理は `atd_recording` に集約し、Joy・プロポの要求からMCAPを作成する。bringupでmanagerを起動しても録画は自動開始しない。保存完了はstop後のmetadata・MCAP検査で判定し、UI・SSH断を停止扱いにしない。DualSense の走行指令は Jetson の専用 node が USB CDC0 で送る。操作権スイッチの HOST 許可・中立での開始を確認し、プロポ側の直接走行は Pico 内で完結させる。機能要件と実装・検証状態は [要件文書](docs/project_requirements.md) で区別する。
+- 共通 Web アプリは地図、Jetson とのデータ転送（bag 受信は rsync、地図送信は SCP）、bringup 中のライブ表示・ROS 2 parameter 動的調整、Joy 入力監視・軸ボタン配置調整を扱う。プロポは Pico の USB 入力と基板状態を監視し、CH1〜CH6を既定表示、6／10／16chで切り替えられるようにする。raw 値と PWM 相当の µs 換算値を併記し、実際の ESC・サーボ出力や波形の測定値とは区別する。記録・予備役割は初期設定を未割り当てとし、Pico が報告する操作権チャンネルを表示する。設定中は Jetson の役割イベントだけを止め、Pico の手動走行には介入しない。再接続・再開時のスイッチ位置は基準として取り直し、記録開始イベントを合成しない。記録の実行処理は `atd_recording` に集約し、Joy・プロポの要求からMCAPを作成する。bringupでmanagerを起動しても録画は自動開始しない。保存完了はstop後のmetadata・MCAP検査で判定し、UI・SSH断を停止扱いにしない。DualSense の走行指令は Jetson の専用 node が USB CDC0 で送る。操作権スイッチの HOST 許可・中立での開始を確認し、プロポ側の直接走行は Pico 内で完結させる。機能要件と実装・検証状態は [要件文書](docs/project_requirements.md) で区別する。
 - UI の追加でも、走行処理の Jetson 内完結と、PC から遠隔の走行制御を与えない要件を維持する。ブラウザの実行場所と、サーバー・Jetson 側バックエンドの配置は区別する。
 
 ## ROS 2 パッケージと実装

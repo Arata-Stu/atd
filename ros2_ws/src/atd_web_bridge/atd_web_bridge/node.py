@@ -128,6 +128,7 @@ class BridgeNode(ObservationNode):
             'auto_drive_topic': '/vehicle/auto_drive/status',
             'ftg_preview_topic': '/depth_ftg/preview',
             'odometry_topic': '/localization/odometry', 'pose_topic': '/localization/pose',
+            'rpm_imu_odometry_topic': '/localization/rpm_imu/odom',
             'velocity_topic': '/vehicle/velocity', 'joy_topic': '/joy',
             'joy_raw_topic': '/joy/raw', 'joy_status_topic': '/joy/status',
             'joy_node': '/atd_joy_node', 'profile_path': '/data/results/runs/input/dualsense.yaml',
@@ -195,6 +196,7 @@ class BridgeNode(ObservationNode):
         self.subscribe(String, 'auto_drive_topic', self.receive_auto_drive, 10)
         self.speed_table_client = self.create_client(SetSpeedTable, '/control/set_speed_table')
         self.subscribe(Odometry, 'odometry_topic', self.odometry)
+        self.subscribe(Odometry, 'rpm_imu_odometry_topic', self.receive_rpm_imu_odometry)
         self.subscribe(PoseStamped, 'pose_topic', lambda m: self.cache.put('pose', pose_value(m.pose, m.header)))
         self.subscribe(TwistStamped, 'velocity_topic', lambda m: self.cache.put('velocity', velocity_value(m.twist, m.header)))
         self.subscribe(Joy, 'joy_topic', lambda m: self.joy('normalized', m))
@@ -233,6 +235,36 @@ class BridgeNode(ObservationNode):
         velocity = velocity_value(message.twist.twist, message.header)
         velocity['frame'] = message.child_frame_id
         self.cache.put('velocity', velocity)
+
+    def receive_rpm_imu_odometry(self, message, info):
+        gid = publisher_gid(info)
+        observed = stamp(message.header)
+        ros_now = self.get_clock().now().nanoseconds * 1e-9
+        twist = message.twist.twist
+        if (not gid or message.child_frame_id != 'base_link' or not message.header.frame_id
+                or not 0 < observed <= ros_now or not math.isfinite(twist.linear.x)
+                or not math.isfinite(twist.angular.z)):
+            return
+        # EKF resets change the odometry frame without changing the DDS publisher.
+        stream_id = f'{gid}:{message.header.frame_id}'
+        previous = self.cache.get('rpm_imu_velocity')
+        if previous and previous['stream_id'] == stream_id and previous['stamp'] >= observed:
+            return
+        self.cache.put('rpm_imu_velocity', dict(linear_mps=twist.linear.x, angular_rps=twist.angular.z,
+                       frame=message.child_frame_id, stamp=observed, stream_id=stream_id,
+                       publisher_gid=gid, arrival_age_s=ros_now - observed))
+
+    def rpm_imu_velocity(self, ros_now):
+        sample = self.cache.get('rpm_imu_velocity')
+        if not sample or sample['stale']:
+            return None
+        if sample.pop('publisher_gid') != self.observation_gid('rpm_imu_odometry_topic', '/rpm_imu_ekf'):
+            return None
+        stamp_age = ros_now - sample['stamp']
+        age = max(stamp_age, sample.pop('arrival_age_s') + sample['age_s'])
+        if stamp_age < 0 or age >= self.cache.fresh_s:
+            return None
+        return dict(sample, age_s=age, remaining_s=self.cache.fresh_s - age)
 
     def joy(self, key, message):
         value = {'axes': list(message.axes), 'buttons': list(message.buttons),
@@ -619,13 +651,14 @@ class BridgeNode(ObservationNode):
                             ('localization_topic', 'planning_topic', 'gazebo_control_topic', 'control_topic')]}
                 count, gid = self.observation_source('auto_drive_topic', '/atd_auto_drive')
                 auto = self.auto_drive.current(gid, time.time_ns(), time.monotonic_ns(), count)
-                return {**live, 'planning': plan,
+                return {**live, 'planning': plan, 'rpm_imu_velocity': self.rpm_imu_velocity(now),
                         'realsense': self.realsense_status(camera, now_ns), 'auto_drive': auto, 'ftg': self.ftg_status(now),
                         'jetson_overview': self.jetson_overview(now, auto),
                         'control': live_control(self.cache, self.count_publishers(self.settings['control_topic']), plan, now),
                         'speed_control': self.speed_window.current(self.count_publishers(self.settings['speed_control_topic']), plan, now),
                         'parameter_nodes': self.nodes(), 'topics': [self.settings[k] for k in
-                            ('odometry_topic', 'pose_topic', 'velocity_topic', 'localization_topic', 'planning_topic',
+                            ('odometry_topic', 'pose_topic', 'velocity_topic', 'rpm_imu_odometry_topic',
+                             'localization_topic', 'planning_topic',
                              'control_topic', 'speed_control_topic', 'auto_drive_topic')]}
             if path == '/live/speed-table' and method == 'PUT':
                 if body.get('instance_id') != self.identity['instance_id'] or not isinstance(body.get('table'), dict):

@@ -33,6 +33,7 @@ node は `/atd_web_bridge`、入口は `web_bridge`。CMake / ament_cmake_auto /
 | /control/speed_status | atd_interfaces/msg/SpeedControlStatus | `speed_control` に目標・推定速度、計算 CH2、プロポ手動 CH2、正規化された DualSense 入力、操作経路と直近 5 秒の履歴を返す |
 | /vehicle/auto_drive/status | std_msgs/msg/String (JSON) | 低速自動走行で、操作権スイッチ・操作元、実際の送信指令と基板報告 PWM、速度、停止理由をライブ画面へ返す。速度の元時刻、USB 送信時刻、基板報告の受信時刻を保つ |
 | /localization/odometry | nav_msgs/msg/Odometry | poseとvelocity。速度はchild_frame_id |
+| /localization/rpm_imu/odom | nav_msgs/msg/Odometry | Jetson の `rpm_imu_velocity` に、RPM＋ジャイロ EKF の車速・ヨー角速度を返す。地図追跡の状態と独立して観測する。 |
 | /localization/pose | geometry_msgs/msg/PoseStamped | pose。上記と併用時は最後の受信を採用 |
 | /vehicle/velocity | geometry_msgs/msg/TwistStamped | velocity |
 | /joy | sensor_msgs/msg/Joy | normalized |
@@ -51,6 +52,8 @@ Jetson の `/live/status` は、`jetson_overview` に Bluetooth コントロー�
 役割設定は `GET /teleop/status`、`GET/PUT /teleop/profile`、`POST /teleop/reload`、`POST /teleop/configure`。Notebook の API では同じパスの先頭に `/api` を付ける。`status` は node の状態に `age_s` / `stale` を追加し、未受信なら null を返す。`profile` は物理配置と独立した `version: 1` YAML で、操舵・スロットルの入力軸／差し引く軸／倍率と、enable 要求・記録開始／終了のボタンを保存する。未割り当ては空文字、初期値は全て未割り当て。入力候補は `axes` / `buttons` 配列として応答する。全ての teleop 変更要求は、直前に取得した応答の `identity.instance_id` を `instance_id` として body に含める。省略・不一致なら変更せず拒否し、接続先や bridge が変わった場合は状態と設定を再取得する。
 
 pose は x/y/z/yaw/frame/stamp/age_s/stale、velocity は linear_mps/angular_rps/linear/frame/stamp/age_s/stale。input は bridge接続と device_connected/ready を分離し、status/raw の世代不一致・古さを成功と扱わない。Joy ready は車両の安全・停止確認ではない。
+
+`rpm_imu_velocity` は元の Odometry の `stamp`、車体フレーム、車速 [m/s]、ヨー角速度 [rad/s]、`age_s`、残り有効時間と `stream_id` を持つ。EKF の積分区間や配信元が変わると `stream_id` が変わる。未受信・期限切れ・配信元不明は null を返す。
 
 `GET /input/status` の `drive_monitor` は、割り当て後の DualSense 入力を `joy`、操作権スイッチ・操作元・出力 PWM を `board` に返す。入力と基板の元時刻を個別に検査し、CDC0 の報告があるときはサーボと ESC のパルス幅を µs で返す。電源異常でパルス出力が無効のときは両方とも null。監視用の CDC1 だけでも、基板が報告した操作権チャンネルの S.BUS raw 値と Pico の操作経路を表示できる。CDC1 には出力パルス幅が含まれず、HOST を操作している機器も識別できない。
 
@@ -108,6 +111,7 @@ Propo profile は `recording`・`record_mark`・`vgl_trigger`・`auxiliary_1`・
 | speed_control_topic | /control/speed_status | 速度・スロットル比較の監視入力 |
 | auto_drive_topic | /vehicle/auto_drive/status | 操作権スイッチ・操作元、送信指令・基板出力、停止理由の監視入力 |
 | odometry_topic | /localization/odometry | Odometry入力 |
+| rpm_imu_odometry_topic | /localization/rpm_imu/odom | RPM＋ジャイロ EKF のライブ速度入力 |
 | pose_topic | /localization/pose | PoseStamped入力 |
 | velocity_topic | /vehicle/velocity | TwistStamped入力 |
 | joy_topic | /joy | 正規化入力 |

@@ -9,6 +9,7 @@
     speed_control_topic: /control/speed_status
     auto_drive_topic: /vehicle/auto_drive/status
     odometry_topic: /localization/odometry
+    rpm_imu_odometry_topic: /localization/rpm_imu/odom
     pose_topic: /localization/pose
     velocity_topic: /vehicle/velocity
     joy_topic: /joy

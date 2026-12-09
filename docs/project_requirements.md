@@ -130,7 +130,7 @@
 地図作成は NVIDIA の公式 offline 処理を利用し、cuVSLAM / VGL で使う地図を準備する。保存地図への localize と点群 snapshot の取得、HDMap の作成・編集、centerline / raceline / 必要に応じた custom line の生成まで共通 Web アプリで扱う。駐車機能は対象に含めない。
 
 Notebook での cuVSLAM 地図作成、保存地図からの点群取得、Gazebo の周回地図作成、RViz での bag 再生には、姿勢グラフの保持数の上限を設けない（`slam_max_map_size=0`）。再生では同じ bag を上限指定でも評価できる。Jetson の走行とその構成を再現する自己位置検証の設定は 300 姿勢。
-bag の Jetson → ノート PC、作成地図のノート PC → Jetson の転送は、SCP を簡単に実行できる機能として提供する。転送画面には USB・Hotspot の接続先を用意し、よく使う Wi-Fi の IP も登録できるようにする。重いデータの転送には USB を基本とし、USB 用 IP 以外で bag 受信・地図送信を開始するときは接続先を示して実行を確認する。
+bag の Jetson → ノート PC は SSH 経由の `rsync` で受信し、中断後の再試行で受信済みデータを再利用する。作成地図のノート PC → Jetson は SCP で送信する。転送画面には USB・Hotspot の接続先を用意し、よく使う Wi-Fi の IP も登録できるようにする。重いデータの転送には USB を基本とし、USB 用 IP 以外で bag 受信・地図送信を開始するときは接続先を示して実行を確認する。
 
 VGL モデルの準備・配備は、次の分担とする。
 
@@ -179,7 +179,7 @@ Notebook の VGL export は `vgl-export`、Web API は `web`、Raceline の最�
 | 機能 | ユーザーが明示した範囲 |
 | --- | --- |
 | 地図 | rosbag から NVIDIA 公式処理で cuVSLAM / VGL 地図を準備し、保存地図の localize と点群取得後に HDMap を編集。centerline / raceline / 必要に応じた custom line を生成。駐車機能は不要 |
-| Jetson との転送 | SCP を簡単に実行する UI。Jetson → ノート PC の rosbag 受信、ノート PC → Jetson の作成地図送信 |
+| Jetson との転送 | Jetson → ノート PC の rosbag 受信（rsync・中断後の再開）、ノート PC → Jetson の作成地図送信（SCP） |
 | ライブ表示・調整 | Jetson・Gazebo の自動走行中は、選択ライン・自己位置・Pure Pursuit の先読み点と速度・操舵・スロットルの時系列を Notebook の一画面で確認する。走行中の地図にある参照ライン、速度上限、先読み、速度 PID ゲインを同じ画面から一括変更する。速度は起動時の上限までとし、現在の走行に適用する。 |
 | 自動走行の監視 | Notebook で 操作権スイッチの位置、Pico が採用した操作元、自動走行の状態と停止要求の理由を確認する。目標速度・推定速度、Jetson が送信した操舵・スロットル、Pico の報告 PWM を同じ時間軸の折れ線で比較する。スクリーンキャスト向けに、これらと走行地図・選択ライン上の自己位置と向きを一画面に表示する |
 | 車両配置・寸法 | 上面図・側面図と寸法線で寸法と入力欄を対応付け、mm／度で実測値を編集。Jetsonへ保存し、static TF node再起動で反映 |

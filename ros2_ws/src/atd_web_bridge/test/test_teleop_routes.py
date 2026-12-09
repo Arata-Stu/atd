@@ -110,7 +110,7 @@ class TeleopRouteTests(unittest.TestCase):
         node.speed_window = self.bridge.SpeedWindow(node.cache)
         node.settings = {key + '_topic': '/' + key for key in
                          ('localization', 'planning', 'control', 'speed_control', 'auto_drive', 'odometry', 'pose', 'velocity',
-                          'jetson_diagnostics', 'joy_status', 'joy_drive_status', 'pico_status', 'ftg_preview')}
+                          'rpm_imu_odometry', 'jetson_diagnostics', 'joy_status', 'joy_drive_status', 'pico_status', 'ftg_preview')}
         node.settings['joy_node'] = '/atd_joy_node'
         node.count_publishers = lambda _: 0
         node.get_clock = Mock()
@@ -119,6 +119,47 @@ class TeleopRouteTests(unittest.TestCase):
         endpoint = types.SimpleNamespace(node_name='atd_auto_drive', node_namespace='/', endpoint_gid=b'writer')
         node.get_publishers_info_by_topic = Mock(return_value=[endpoint])
         return endpoint
+
+    def test_live_rpm_imu_speed_is_independent_of_vslam_and_expires(self):
+        self.prepare_live()
+        node = self.node
+        node.identity['environment'] = 'jetson'
+        ekf = types.SimpleNamespace(node_name='rpm_imu_ekf', node_namespace='/', endpoint_gid=b'rpm')
+        node.get_publishers_info_by_topic.return_value = [ekf]
+        info = {'publisher_gid': {'data': b'rpm'}}
+
+        def publish(sec, *, segment='rpm_imu_odom_1', child='base_link', speed=.40):
+            namespace = types.SimpleNamespace
+            header = namespace(stamp=namespace(sec=sec, nanosec=0), frame_id=segment)
+            twist = namespace(linear=namespace(x=speed), angular=namespace(z=-.12))
+            node.receive_rpm_imu_odometry(namespace(header=header, child_frame_id=child,
+                                                     twist=namespace(twist=twist)), info)
+
+        with patch('time.monotonic', return_value=10.) as steady:
+            publish(101)  # Future or malformed messages never become a valid speed.
+            publish(99, speed=float('nan'))
+            publish(99, child='odom')
+            self.assertIsNone(self.dispatch('/live/status', 'GET')['rpm_imu_velocity'])
+            publish(99)
+            publish(98, speed=.10)  # Ignore delayed samples from the same EKF segment.
+            response = self.dispatch('/live/status', 'GET')
+            self.assertIsNone(response['velocity'])
+            self.assertIsNone(response['pose'])
+            observed = response['rpm_imu_velocity']
+            self.assertEqual(observed, dict(linear_mps=.40, angular_rps=-.12, frame='base_link', stamp=99.,
+                                           stream_id='72706d:rpm_imu_odom_1', age_s=1., remaining_s=1.5, stale=False))
+
+            node.count_publishers = lambda name: int(name == '/localization')
+            self.assertEqual(self.dispatch('/live/status', 'GET')['rpm_imu_velocity'], observed)
+            steady.return_value += 1.5  # Account for delivery delay even if ROS time has not advanced.
+            self.assertIsNone(self.dispatch('/live/status', 'GET')['rpm_imu_velocity'])
+            publish(100, segment='rpm_imu_odom_2', speed=0.)
+            current = self.dispatch('/live/status', 'GET')['rpm_imu_velocity']
+            self.assertNotEqual(current['stream_id'], observed['stream_id'])
+            self.assertEqual(current['linear_mps'], 0.)
+            for endpoints in ([], [ekf, ekf], [types.SimpleNamespace(**{**vars(ekf), 'endpoint_gid': b'new'})]):
+                node.get_publishers_info_by_topic.return_value = endpoints
+                self.assertIsNone(self.dispatch('/live/status', 'GET')['rpm_imu_velocity'])
 
     def test_camera_delivery_delay_monotonic_expiry_and_writer_changes(self):
         from test_realsense import report

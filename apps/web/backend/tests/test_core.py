@@ -418,7 +418,7 @@ def test_finished_state_survives_lease_release_race(tmp_path, monkeypatch, compl
     assert calls == 2
 
 
-def test_spaces_unicode_scp_pull_and_reserve_response_loss(tmp_path, monkeypatch):
+def test_spaces_unicode_rsync_pull_resumes_and_scp_reserve_response_loss(tmp_path, monkeypatch):
     import shutil
     import atd_api.transfers as module
     store = Store(tmp_path / 'PC 記録', tmp_path / 'PC 結果')
@@ -433,7 +433,7 @@ def test_spaces_unicode_scp_pull_and_reserve_response_loss(tmp_path, monkeypatch
     (remote_bag / 'sensor data_1.mcap').write_bytes(b'second segment')
     (remote_bag / 'details').mkdir()
     (remote_bag / 'details/info').write_bytes(b'info')
-    config = dict(host='jetson', user='admin', port=22, record_root=str(remote_records), map_root=str(remote_maps))
+    config = dict(host='jetson', user='admin', port=2222, record_root=str(remote_records), map_root=str(remote_maps))
     assert module.connection(config)['record_root'] == str(remote_records)
     assert module.relative(bag_relative) == bag_relative
     calls = []
@@ -452,21 +452,77 @@ def test_spaces_unicode_scp_pull_and_reserve_response_loss(tmp_path, monkeypatch
         dict(name=remote_bag.name, relative=bag_relative, is_dir=True, is_bag=True,
              bytes=len(b'recordbag payloadsecond segmentinfo'))]
     class Work:
+        def __init__(self):
+            self.progress = []
+            self.destinations = []
         def check(self): pass
         def log(self, text): pass
-        def transfer_progress(self, *args, **kwargs): pass
+        def transfer_progress(self, *args, **kwargs):
+            self.progress.append(args)
         def run(self, argv, *, on_poll):
-            assert argv[0] == 'scp' and '-O' not in argv
-            assert argv[-2] == 'admin@jetson:' + str(remote_records / bag_relative)
-            shutil.copytree(Path(argv[-2].split(':', 1)[1]), Path(argv[-1]))
-    result = module.pull(store, Work(), config, bag_relative)
+            assert argv[:6] == ['rsync', '-rt', '-s', '--inplace', '--delete', '-e']
+            assert 'StrictHostKeyChecking=yes' in argv[6] and argv[6].endswith('-p 2222')
+            assert argv[-2] == 'admin@jetson:' + str(remote_bag) + '/'
+            destination = Path(argv[-1])
+            self.destinations.append(destination)
+            partial = destination / 'sensor data.mcap'
+            if len(self.destinations) == 1:
+                partial.write_bytes(b'bag')
+                raise Cancelled('受信を中止')
+            assert partial.read_bytes() == b'bag'
+            shutil.copytree(remote_bag, destination, dirs_exist_ok=True)
+    work = Work()
+    with pytest.raises(Cancelled):
+        module.pull(store, work, config, bag_relative)
+    assert not (store.record_root / bag_relative).exists()
+    result = module.pull(store, work, config, bag_relative.replace('/', '//'))
     assert result['verified'] is True
+    assert ('copying', len(b'bag'), len(b'recordbag payloadsecond segmentinfo')) in work.progress
+    assert work.destinations[0] == work.destinations[1]
     assert (store.record_root / bag_relative / 'sensor data.mcap').read_bytes() == b'bag payload'
+    assert not list(store.record_root.glob('.atd-pull-*'))
     store.create_map('map')
     with pytest.raises(ValueError, match='応答を失い'):
         module.push(store, Work(), config, 'map')
     assert calls[-1][0] == 'cleanup'
     assert not list(remote_maps.iterdir())
+
+
+def test_rsync_restarts_from_empty_stage_after_source_changes(tmp_path, monkeypatch):
+    from unittest.mock import Mock
+
+    from atd_api import transfers
+
+    store = Store(tmp_path / 'records', tmp_path / 'results')
+    remote_bag = tmp_path / 'remote' / 'bag'
+    remote_bag.mkdir(parents=True)
+    (remote_bag / 'metadata.yaml').write_text('record')
+    remote_mcap = remote_bag / 'file.mcap'
+    remote_mcap.write_bytes(b'old data')
+    cfg = dict(host='jetson', user='atd', port=22, record_root=str(remote_bag.parent), map_root='/maps')
+    monkeypatch.setattr(transfers, 'request', lambda *args, **kwargs: {'files': inventory(remote_bag)})
+    task = Mock()
+
+    def interrupt(argv, *, on_poll):
+        (Path(argv[-1]) / remote_mcap.name).write_bytes(b'old')
+        raise ValueError('connection lost')
+
+    task.run.side_effect = interrupt
+    with pytest.raises(ValueError, match='connection lost'):
+        transfers.pull(store, task, cfg, 'bag')
+    remote_mcap.write_bytes(b'new data')
+
+    def copy_corrupt(argv, *, on_poll):
+        destination = Path(argv[-1])
+        assert not list(destination.iterdir())
+        (destination / remote_mcap.name).write_bytes(b'bad data')
+        (destination / 'metadata.yaml').write_text('record')
+
+    task.run.side_effect = copy_corrupt
+    with pytest.raises(ValueError, match='hash が一致しません'):
+        transfers.pull(store, task, cfg, 'bag')
+    assert not (store.record_root / 'bag').exists()
+    assert not list(store.record_root.glob('.atd-pull-*'))
 
 
 def test_pull_batch_accepts_one_job_and_preserves_selection_order(client, monkeypatch):
@@ -503,12 +559,12 @@ def test_scp_progress_reports_bytes_rate_and_verification(monkeypatch):
     transfers._copy(task, ['scp'], {'file.mcap': {'size': 100}}, measure)
 
     assert [entry.args for entry in task.transfer_progress.call_args_list] == [
-        ('copying',), ('copying', 30, 100, 15.), ('copying', 30, 100, None),
+        ('copying', 0, 100), ('copying', 30, 100, 15.), ('copying', 30, 100, None),
         ('copying', 75, 100, 11.25), ('verifying', 100, 100)]
     assert '照合中' in task.transfer_progress.call_args.kwargs['message']
 
 
-def test_scp_batch_continues_sequentially_after_a_failed_bag(monkeypatch):
+def test_pull_batch_continues_sequentially_after_a_failed_bag(monkeypatch):
     from unittest.mock import Mock
 
     from atd_api import transfers
@@ -530,7 +586,7 @@ def test_scp_batch_continues_sequentially_after_a_failed_bag(monkeypatch):
 
 
 @pytest.mark.parametrize('value', ['../out', '階層/../out', 'foo\x00bar', 'foo\nbar', '-option', 'foo*', 'foo?', 'foo[0]', 'foo$HOME', 'foo;pwd', 'foo`pwd`', 'foo|pwd', 'foo\\bar'])
-def test_scp_unicode_validation_still_rejects_unsafe_paths(value):
+def test_transfer_unicode_validation_still_rejects_unsafe_paths(value):
     from atd_api.transfers import relative
     with pytest.raises(ValueError):
         relative(value)

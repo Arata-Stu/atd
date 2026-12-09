@@ -1,0 +1,163 @@
+import struct
+from pathlib import Path
+from shutil import copyfile
+from types import SimpleNamespace
+
+from fastapi.testclient import TestClient
+import numpy as np
+import pytest
+
+from atd_api import occupancy, worker
+from atd_api.main import create_app
+from atd_api.offline import blank
+from atd_api.store import atomic_json, read_json
+from atd_processing.dense_pointcloud import export_pointcloud
+
+
+def read_xyz_pcd(path):
+    header, data = path.read_bytes().split(b'DATA binary\n', maxsplit=1)
+    assert b'FIELDS x y z\nSIZE 4 4 4\n' in header
+    points = np.frombuffer(data, dtype='<f4').reshape(-1, 3)
+    assert f'POINTS {len(points)}\n'.encode() in header
+    return points
+
+
+def test_nvblox_ascii_mesh_keeps_surface_vertices_in_metric_voxels(tmp_path):
+    mesh = tmp_path / 'mesh_before_adjustment.ply'
+    mesh.write_text('''ply
+format ascii 1.0
+element vertex 5
+property float x
+property float y
+property float z
+property float nx
+property float ny
+property float nz
+property uchar red
+property uchar green
+property uchar blue
+element face 1
+property list uchar int vertex_indices
+end_header
+0.001 0.001 0.001 0 0 1 255 0 0
+0.075 0.025 0.025 0 0 1 0 0 255
+0.025 0.025 0.025 0 0 1 0 255 0
+-0.025 0.025 0.025 0 0 1 255 255 0
+0.025 0.025 0.025 0 0 1 0 255 0
+3 2 1 3
+''')
+    pcd = tmp_path / 'pointcloud_map.pcd'
+    result = export_pointcloud(mesh, pcd)
+    np.testing.assert_allclose(read_xyz_pcd(pcd), [[-0.025, 0.025, 0.025], [0.025, 0.025, 0.025], [0.075, 0.025, 0.025]])
+    assert (result['source_point_count'], result['point_count'], result['voxel_size_m']) == (5, 3, 0.05)
+    assert result['bounds_m']['min'] == pytest.approx([-0.025, 0.025, 0.025])
+    assert result['bounds_m']['max'] == pytest.approx([0.075, 0.025, 0.025])
+
+
+@pytest.mark.parametrize(('layout', 'endian'), [('binary_little_endian', '<'), ('binary_big_endian', '>')])
+def test_binary_ply_uses_named_xyz_properties(tmp_path, layout, endian):
+    mesh = tmp_path / 'source.ply'
+    header = (f'ply\nformat {layout} 1.0\nelement vertex 1\nproperty double z\n'
+              'property double x\nproperty float y\nproperty uchar red\nend_header\n')
+    mesh.write_bytes(header.encode() + struct.pack(endian + 'ddfB', 0.1, 0.3, -0.2, 128))
+    pcd = tmp_path / 'pointcloud_map.pcd'
+    export_pointcloud(mesh, pcd, voxel_size=0.08)
+    np.testing.assert_allclose(read_xyz_pcd(pcd), [[0.3, -0.2, 0.1]])
+
+
+@pytest.mark.parametrize(('payload', 'message'), [
+    ('nan 0 0\n', '有限'),
+    ('0 1\n', '読み込めません'),
+    ('', '不足'),
+])
+def test_invalid_ply_does_not_create_pcd(tmp_path, payload, message):
+    mesh = tmp_path / 'source.ply'
+    mesh.write_text('ply\nformat ascii 1.0\nelement vertex 1\nproperty float x\n'
+                    'property float y\nproperty float z\nend_header\n' + payload)
+    pcd = tmp_path / 'pointcloud_map.pcd'
+    with pytest.raises(ValueError, match=message):
+        export_pointcloud(mesh, pcd)
+    assert not pcd.exists()
+
+
+def test_existing_pcd_is_preserved(tmp_path):
+    mesh = tmp_path / 'source.ply'
+    mesh.write_text('ply\nformat ascii 1.0\nelement vertex 1\nproperty float x\n'
+                    'property float y\nproperty float z\nend_header\n0 0 0\n')
+    pcd = tmp_path / 'pointcloud_map.pcd'
+    pcd.write_bytes(b'existing')
+    with pytest.raises(FileExistsError):
+        export_pointcloud(mesh, pcd)
+    assert pcd.read_bytes() == b'existing'
+
+
+@pytest.mark.parametrize('mesh_generated', [True, False])
+def test_dense_map_job_requires_new_unadjusted_mesh(tmp_path, monkeypatch, mesh_generated):
+    app = create_app(tmp_path / 'record', tmp_path / 'results')
+    store = app.state.store
+    folder = store.maps_root / 'track'
+    atomic_json(folder / 'hdmap/map.json', dict(blank('track'), source={'kind': 'nvidia_offline'}))
+    source = folder / 'nvidia'
+    frames = source / occupancy.FRAMES
+    atomic_json(frames, {'image': '/old/map_frames/rectified/left.png'})
+    (frames.parent / 'left.png').write_bytes(b'image')
+    stale = source / occupancy.MAP_MESH
+    stale.write_text('stale mesh')
+
+    overlay = folder / occupancy.DIRECTORY
+    atomic_json(overlay / 'overlay.json', {'frame': 'map'})
+    (overlay / occupancy.IMAGE).write_bytes(b'existing grid')
+    engine = tmp_path / 'workspace/isaac_ros_assets/models/foundationstereo/deployable_v2.0/foundationstereo_320x736.engine'
+    engine.parent.mkdir(parents=True)
+    engine.write_bytes(b'engine')
+    monkeypatch.setenv('ISAAC_ROS_WS', str(tmp_path / 'workspace'))
+    monkeypatch.setattr(occupancy.shutil, 'which', lambda _: '/opt/ros/lyrical/bin/ros2')
+
+    calls = []
+    def start(action, payload, resources, title):
+        calls.append((action, payload, resources))
+        return {'id': 'dense-job'}
+
+    def reconstruct(args, env=None):
+        assert args[-3:] == ['--steps_to_run', 'depth', 'occupancy']
+        assert args[args.index('--override') + 1] == 'nvblox.fit_to_z0=false'
+        assert env['ROS_DOMAIN_ID'] == str(occupancy.DOMAIN)
+        work = Path(next(arg.split('=', 1)[1] for arg in args if arg.startswith('--map_dir=')))
+        assert read_json(work / occupancy.FRAMES)['image'] == str(work / 'map_frames/rectified/left.png')
+        assert not (work / occupancy.MAP_MESH).exists()
+        adjusted = work / 'mesh.ply'
+        adjusted.write_text('ply\nformat ascii 1.0\nelement vertex 1\nproperty float x\n'
+                            'property float y\nproperty float z\nend_header\n1.0 2.0 3.0\n')
+        if mesh_generated:
+            unadjusted = work / occupancy.MAP_MESH
+            copyfile(adjusted, unadjusted)
+            adjusted.write_text(adjusted.read_text().replace('1.0 2.0 3.0', '0.0 0.0 0.0'))
+
+    monkeypatch.setattr(app.state.jobs, 'start', start)
+    client = TestClient(app)
+    route = '/api/maps/track/dense-pointcloud'
+    assert client.get(route).json() == {'ready': True, 'cloud': None}
+    assert client.post(route, json={'revision': 2}).status_code == 400
+    assert client.post(route, json={'revision': 1}).json() == {'id': 'dense-job'}
+    action, payload, resources = calls[0]
+    assert action == 'dense_pointcloud' and {'map:track', 'offline-mapping', 'ros-domain:93'} == set(resources)
+    task = SimpleNamespace(check=lambda: None, log=lambda _: None, run=reconstruct)
+
+    if mesh_generated:
+        assert worker.execute(store, task, action, payload) == {'map': 'track', 'point_count': 1}
+        meta = client.get(route).json()['cloud']
+        assert (meta['frame'], meta['units'], meta['voxel_size_m'], meta['point_count']) == ('map', 'm', 0.05, 1)
+        np.testing.assert_array_equal(read_xyz_pcd(folder / occupancy.DENSE_DIRECTORY / occupancy.PCD), [[1, 2, 3]])
+        download = client.get(route + '/file')
+        assert download.headers['content-disposition'] == 'attachment; filename="pointcloud_map.pcd"'
+        assert download.content.endswith(struct.pack('<fff', 1, 2, 3))
+        assert client.post(route, json={'revision': 1}).status_code == 400
+    else:
+        with pytest.raises(ValueError, match='地面合わせ前メッシュ'):
+            worker.execute(store, task, action, payload)
+        assert client.get(route + '/file').status_code == 404
+
+    assert stale.read_text() == 'stale mesh'
+    assert (overlay / occupancy.IMAGE).read_bytes() == b'existing grid'
+    assert store.load_map('track')['revision'] == 1
+    assert not list(store.maps_root.glob('.dense_pointcloud-*'))

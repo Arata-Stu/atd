@@ -119,8 +119,9 @@ Notebook ホストで `atd gazebo bag --course odaiba --speed 3 --laps 2` を実
 3. **保存地図から点群を取得**。「保存地図から点群を取得」で、元 bag と VGL 準備時の Notebook 用モデルを自動選択する。必要なら詳細で選び直す。Notebook 内の画像転送には `atd replay` と同じ Fast DDS の共有メモリ対応設定を使う。取得に失敗したら「ジョブとログ」で対象のジョブを選び、「エラーをコピー」を押す。bag に記録された左右画像の最大間隔、cuVSLAM が処理したフレームの最大間隔の警告、自己位置合わせの成否を同じ抜粋で確認できる。
 4. **HDMap を編集**: 取得後の点群を背景に、左右境界と Custom 点列を Canvas で編集・保存し、走行ラインを生成する。点群と一緒に走行軌跡が保存されていれば、Canvas 下部の「Odom 軌跡」で、点群取得時の cuVSLAM 軌跡（`map` 座標）を表示・非表示にできる。軌跡は点群取得時の最終自己位置推定成功区間に限られる場合がある。処理成功後は選択中の地図と背景・ラインを自動更新する。未保存編集や別地図への選択変更を、ジョブ完了で破棄しない。
 5. **Occupancy Grid（任意）**: 右側の「05 Occupancy Grid（任意）」から、保存したステレオ画像と姿勢を使って FoundationStereo 深度推定と Nvblox のグリッド生成を実行する。生成後は Canvas 下部の「点群」「Occupancy Grid」を個別に切り替えられる。グリッドは既定で非表示で、地面合わせ前の `map` 座標のラスタを使用する。グリッドの作成は手順 04 の編集開始・ライン生成の条件に含まれない。
+6. **NDT 用 3D 点群（任意）**。右側の「06 NDT 用 3D 点群（任意）」で、保存ステレオ画像から FoundationStereo で深度を推定し、cuVSLAM の補正済み姿勢で Nvblox に統合する。地面合わせ前のメッシュの頂点を `map` 座標で 5 cm ボクセルに間引き、`/data/results/maps/<id>/dense_pointcloud/pointcloud_map.pcd`（XYZ、メートル）に保存する。画面から PCD をダウンロードできる。点数と入力姿勢の情報は同じ場所の `metadata.json` で確認する。5 cm は間引き幅で、実際の点間隔・コースの網羅性・NDT の精度は別走行で確認する。
 
-Occupancy Grid を使う場合は、Notebook の Docker 内で公式の FoundationStereo `low_res` engine を事前に準備する。モデル導入コマンドの `--eula` は NVIDIA の利用条件に同意する場合に指定する。インストーラー未導入のイメージは Notebook の Docker イメージを更新する。[Isaac ROS 5 の導入手順](https://nvidia-isaac-ros.github.io/v/release-5.0/concepts/visual_global_localization/tutorials/tutorial_map_creation.html#build-isaac-mapping-ros)
+Occupancy Grid または NDT 用 3D 点群を作る場合は、Notebook の Docker 内で公式の FoundationStereo `low_res` engine を事前に準備する。モデル導入コマンドの `--eula` は NVIDIA の利用条件に同意する場合に指定する。インストーラー未導入のイメージは Notebook の Docker イメージを更新する。[Isaac ROS 5 の導入手順](https://nvidia-isaac-ros.github.io/v/release-5.0/concepts/visual_global_localization/tutorials/tutorial_map_creation.html#build-isaac-mapping-ros)
 
 ```bash
 ros2 run isaac_ros_foundationstereo_models_install install_foundationstereo_models.sh --eula --model_res low_res
@@ -158,17 +159,19 @@ Raceline の色は、保存された目標速度の最小値が青、中間値�
 
 全画面の右上にある「Jetson 接続設定」で USB（`192.168.55.1`）または Hotspot（`10.42.0.1`）を選ぶ。普段使う Wi-Fi の IP も名前を付けて登録できる。追加したプリセットは Notebook の同じブラウザで次回も選べる。「接続設定を保存」で選んだ宛先をライブ・コントローラ・データ転送に適用する。
 
-SSH ユーザーの初期値は `atd`。「SCP転送先のディレクトリ」で変更できる Jetson ホスト上の bag ディレクトリは `/home/atd/workspaces/atd/data/record/rosbags`、地図ディレクトリは `/home/atd/workspaces/atd/data/results/maps` が初期値で、実際の配置に合わせて変更できる。地図ディレクトリが未作成の場合は、親ディレクトリがあれば初回送信時に作成する。Jetson で結果保存先を変更した場合は、コンテナ内の `/data/results` にマウントした Jetson ホスト上のディレクトリに `/maps` を付けて指定する。
+SSH ユーザーの初期値は `atd`。「Jetson のデータディレクトリ」で変更できる Jetson ホスト上の bag ディレクトリは `/home/atd/workspaces/atd/data/record/rosbags`、地図ディレクトリは `/home/atd/workspaces/atd/data/results/maps` が初期値で、実際の配置に合わせて変更できる。地図ディレクトリが未作成の場合は、親ディレクトリがあれば初回送信時に作成する。Jetson で結果保存先を変更した場合は、コンテナ内の `/data/results` にマウントした Jetson ホスト上のディレクトリに `/maps` を付けて指定する。
 
 Jetson からは一覧で選んだ停止済み bag を受信し、Notebook からは保存済みの地図を送信する。USB 用 IP 以外の宛先では、いずれも開始前に接続先を確認する。判定には転送先のホスト名・IP を使う。Notebook のネットワークインターフェースや実際の経路は検出していない。
 
-鍵認証と既存の `known_hosts` を使い、password・秘密鍵をアプリ設定に保存しない。SCP は一時領域へ転送し、転送前後のファイル内容 SHA256 を確認して新規ディレクトリへ公開する。既存 ID は上書きしない。転送完了と Jetson が地図を読み込み走行に適用したことは別である。
+bag 受信は SSH 経由の `rsync`、地図送信は SCP を使う。鍵認証と既存の `known_hosts` を使い、password・秘密鍵をアプリ設定に保存しない。転送前後のファイル内容 SHA256 を照合してから新規ディレクトリへ公開する。既存 ID は上書きしない。転送完了と Jetson が地図を読み込み走行に適用したことは別である。
+
+bag 受信を中止したり通信が切れたりした場合は、同じ bag を選んで受信を開始すると、受信先の `.atd-pull-*` に保存されたデータを再利用する。転送元のファイル内容が変わった場合は前回分を破棄して受信する。正常に公開した bag の作業領域は削除する。`rsync` は Notebook の開発コンテナと Jetson ホストの SSH 接続先で使い、既存の Docker 依存とホストセットアップで導入する。
 
 ジョブの状態・入力・ログ・中止要求は `/data/results/runs/web/` に保持する。UI や API サーバーの終了だけでは独立 worker を停止せず、再接続で状態を復元する。worker が異常終了した場合、実行プロセスが残る間は「要確認」と表示する。状態の再取得時や次のジョブ開始時に終了を確認できれば「中断」に変わり、同じ地図の処理を再試行できる。Docker 停止や OS 再起動後も、再実行は操作者が開始する。
 
 ジョブを開始すると右下の「ジョブ」に実行件数が反映される。「ジョブ」または対象の「実行ログ」を押すとログを開ける。「ログをすべてコピー」で、画面外の先頭部分も含め、押した時点までのログをクリップボードにコピーできる。
 
-SCP の受信・送信中は「データ転送」とジョブの実行ログ欄に、転送済み容量・割合・概算速度と、残り時間を表示できる場合はその目安が出る。bag 受信ではコピー後に Notebook の受信ファイルと Jetson の元ファイルを照合する。Jetson の照合は進捗がある間は継続し、120 秒間進まない場合にタイムアウトする。bag の一覧はフォルダをその場で開閉できる。複数の階層を開いたままチェックを入れ、「選択した件数を順次受信」で1件ずつ転送する。途中で受信に失敗した場合も、次の bag に進み、失敗理由はジョブに残る。
+転送中は「データ転送」とジョブの実行ログ欄に、転送済み容量・割合・概算速度と、表示できる場合は残り時間の目安が出る。bag 受信ではコピー後に Notebook の受信ファイルと Jetson の元ファイルを照合する。Jetson の照合は進捗がある間は継続し、120 秒間進まない場合にタイムアウトする。bag の一覧はフォルダをその場で開閉できる。複数の階層を開いたままチェックを入れ、「選択した件数を順次受信」で1件ずつ転送する。途中で受信に失敗した場合も、次の bag に進み、失敗理由はジョブに残る。
 
 ## Live / Input
 
@@ -200,7 +203,9 @@ Jetson で `./scripts/bringup.sh autonomous`、Notebook の Docker 内で `atd-w
 
 同じブラウザで次に開くと、最後に選んだ保存済みプリセットが表示される。適用前に値を調整でき、その組み合わせを残す場合は別名で保存する。「Notebook に保存」はプリセットを登録する操作で、走行中の値の変更には「一括適用」を使う。ノードの再起動時には起動設定が読み込まれる。
 
-直近 15 秒の折れ線で目標速度と VSLAM 推定速度 [m/s] を比較する。操舵・スロットルは Jetson が USB に送った正規化値で、スロットルの負側は自動走行中のブレーキを表す。PWM [µs] は送信指令に対応するパルス幅と Pico が報告した値を照合する。横軸はそれぞれ速度の元観測、指令の送信、基板報告の受信に対応する Jetson 上の時刻。基板報告は車輪・サーボ角の実測ではない。追跡喪失による停止要求は縦線で示し、プロポに戻した後も理由と時刻が残る。未受信区間は折れ線が途切れ、前回取得した値には時刻を付けて表示する。
+直近 15 秒の折れ線で目標速度、VSLAM 推定速度、RPM＋ジャイロ EKF の速度 [m/s] を比較する。操舵・スロットルは Jetson が USB に送った正規化値で、スロットルの負側は自動走行中のブレーキを表す。PWM [µs] は送信指令に対応するパルス幅と Pico が報告した値を照合する。横軸はそれぞれ速度の元観測、指令の送信、基板報告の受信に対応する Jetson 上の時刻。基板報告は車輪・サーボ角の実測ではない。追跡喪失による停止要求は縦線で示し、プロポに戻した後も理由と時刻が残る。未受信区間は折れ線が途切れ、前回取得した値には時刻を付けて表示する。
+
+「車両状態」や「詳細・設定」の「走行データの時系列」でも、EKF と VSLAM を同じ軸に重ねる。RPM 校正済みの `manual` で EKF が発行されていれば、VSLAM の停止中も EKF の線を表示する。RPM パルスは回転方向を持たないため、車速の比較は前進区間で行う。[RPM EKF の起動条件](../../ros2_ws/src/atd_localization/README.md#hobbywing-rpmd455-ジャイロと地図補正の比較)
 
 ### Notebook でライブプロットを画面収録する
 
@@ -284,7 +289,7 @@ Jetson で `./scripts/build.sh --packages-up-to atd_bringup` 後、`./scripts/br
 | 配置 | 責務 |
 | --- | --- |
 | `frontend/` | React / TypeScript / Vite。依存は pnpm lock で固定 |
-| `backend/` | FastAPI、資産・設定・ジョブ管理、SCP、公式 ROS CLI、Jetson 接続 |
+| `backend/` | FastAPI、資産・設定・ジョブ管理、rsync / SCP、公式 ROS CLI、Jetson 接続 |
 | `processing/` | Web に依存しない HDMap 幾何処理・ライン生成 |
 | `../../ros2_ws/src/atd_planning/` | 手動走行・別 bag 共通のライン投影と前方軌道・速度計算 |
 | `../../ros2_ws/src/atd_control/` | 速度適応 Pure Pursuit、速度 FF＋PID、プロポと DualSense の入力・操作経路との時刻照合 |

@@ -130,7 +130,7 @@ Chrome の起動や PC 用の重い解析・学習環境を標準起動へ含め
 flowchart LR
     browser["PC ホストの Chrome\n127.0.0.1:port"] --> ui["PC Docker の UI サーバー"]
     ui --> jobs["PC の offline 解析・地図作成ジョブ"]
-    ui --> files["bag 受信・地図送信\nSSH / SCP"]
+    ui --> files["bag 受信は rsync・地図送信は SCP\nSSH"]
     ui -->|SSH 経由の loopback HTTP| bridge["Jetson Docker の観測・設定 bridge"]
     ros["Jetson 内の ROS / DDS"] --> bridge
     files --> data["Jetson の bag・地図"]

@@ -1,4 +1,5 @@
-"""Run optional NVIDIA stereo depth and occupancy stages on a saved map copy."""
+"""Run the NVIDIA depth and reconstruction stages on a saved map copy."""
+from contextlib import contextmanager
 import os
 from pathlib import Path
 import shutil
@@ -12,6 +13,9 @@ IMAGE = 'occupancy_map_before_adjustment.png'
 YAML = 'occupancy_map_before_adjustment.yaml'
 FRAMES = 'map_frames/rectified/frames_meta.json'
 DIRECTORY = 'occupancy'
+DENSE_DIRECTORY = 'dense_pointcloud'
+PCD = 'pointcloud_map.pcd'
+MAP_MESH = 'mesh_before_adjustment.ply'
 DOMAIN = 93
 MODEL_SETUP = 'ros2 run isaac_ros_foundationstereo_models_install install_foundationstereo_models.sh --eula --model_res low_res'
 
@@ -33,18 +37,7 @@ def status(store, key):
         saved = assets(folder)
         if saved:
             return dict(ready=False, overlay=saved[0])
-        if doc.get('source', {}).get('kind') != 'nvidia_offline' or doc.get('frame') != 'map':
-            raise ValueError('rosbag から作成した NVIDIA 地図を選択してください')
-        rectified = confined(folder, 'nvidia/map_frames/rectified', exists=False)
-        if (not confined(folder, 'nvidia/' + FRAMES, exists=False).is_file()
-                or not any(p.is_file() and p.suffix.lower() in ('.png', '.jpg', '.jpeg') for p in rectified.rglob('*'))):
-            raise ValueError('cuVSLAM 地図作成時の保存画像と姿勢が必要です')
-        if not (shutil.which('ros2') or os.access('/opt/ros/lyrical/bin/ros2', os.X_OK)):
-            raise ValueError('Notebook の ROS / CUDA コンテナで実行してください')
-        workspace = os.environ.get('ISAAC_ROS_WS')
-        engine = Path(workspace or '/') / 'isaac_ros_assets/models/foundationstereo/deployable_v2.0/foundationstereo_320x736.engine'
-        if not workspace or not engine.is_file() or not engine.stat().st_size:
-            raise ValueError('FoundationStereo を準備してください。' + MODEL_SETUP)
+        require_reconstruction_inputs(folder, doc)
         return dict(ready=True, overlay=None)
     except (ValueError, OSError) as error:
         return dict(ready=False, overlay=None, issue=str(error))
@@ -59,6 +52,55 @@ def payload(store, key, revision):
     return dict(id=key, revision=revision)
 
 
+def require_reconstruction_inputs(folder, doc):
+    if doc.get('source', {}).get('kind') != 'nvidia_offline' or doc.get('frame') != 'map':
+        raise ValueError('rosbag から作成した NVIDIA 地図を選択してください')
+    frames = confined(folder, 'nvidia/' + FRAMES, exists=False)
+    if (not frames.is_file()
+            or not any(p.is_file() and p.suffix.lower() in ('.png', '.jpg', '.jpeg') for p in frames.parent.rglob('*'))):
+        raise ValueError('cuVSLAM 地図作成時の保存画像と姿勢が必要です')
+    if not (shutil.which('ros2') or os.access('/opt/ros/lyrical/bin/ros2', os.X_OK)):
+        raise ValueError('Notebook の ROS / CUDA コンテナで実行してください')
+    workspace = os.environ.get('ISAAC_ROS_WS')
+    engine = Path(workspace or '/') / 'isaac_ros_assets/models/foundationstereo/deployable_v2.0/foundationstereo_320x736.engine'
+    if not workspace or not engine.is_file() or not engine.stat().st_size:
+        raise ValueError('FoundationStereo を準備してください。' + MODEL_SETUP)
+
+
+def dense_assets(folder):
+    output = confined(folder, DENSE_DIRECTORY, exists=False)
+    if not output.exists():
+        return None
+    path = confined(output, PCD)
+    metadata = read_json(confined(output, 'metadata.json'))
+    if (not path.is_file() or not path.stat().st_size or not isinstance(metadata, dict)
+            or metadata.get('frame') != 'map' or type(metadata.get('point_count')) is not int
+            or metadata['point_count'] < 1):
+        raise ValueError('保存済みの3D点群地図を確認できません')
+    return metadata, path
+
+
+def dense_status(store, key):
+    folder, doc = store.folder(key), store.load_map(key)
+    try:
+        saved = dense_assets(folder)
+        if saved:
+            return dict(ready=False, cloud=saved[0])
+        require_reconstruction_inputs(folder, doc)
+        return dict(ready=True, cloud=None)
+    except (ValueError, OSError) as error:
+        return dict(ready=False, cloud=None, issue=str(error))
+
+
+def dense_payload(store, key, revision):
+    if store.load_map(key)['revision'] != revision:
+        raise ValueError('地図が更新されました。再読み込みしてください')
+    available = dense_status(store, key)
+    if not available['ready']:
+        raise ValueError(available.get('issue') or '3D 点群地図は作成済みです')
+    return dict(id=key, revision=revision)
+
+
 def relocate(value, run):
     if isinstance(value, dict):
         return {key: relocate(item, run) for key, item in value.items()}
@@ -70,13 +112,13 @@ def relocate(value, run):
     return value
 
 
-def generate(store, task, request):
+@contextmanager
+def reconstruction(store, task, request, directory, label, *, overrides=()):
     key, revision = request['id'], request['revision']
-    payload(store, key, revision)
     folder = store.folder(key)
     source = confined(folder, 'nvidia')
     frames_digest = digest(confined(source, FRAMES))
-    with tempfile.TemporaryDirectory(prefix='.occupancy-', dir=store.maps_root) as temp:
+    with tempfile.TemporaryDirectory(prefix=f'.{directory}-', dir=store.maps_root) as temp:
         work = Path(temp)
         run = work / 'nvidia'
         task.log('既存の画像・姿勢を保護する作業コピーを作成しています')
@@ -86,23 +128,48 @@ def generate(store, task, request):
             atomic_json(meta, relocate(read_json(meta), run))
         shutil.rmtree(run / 'map_frames/depth', ignore_errors=True)
         for name in (IMAGE, YAML, 'occupancy_map.png', 'occupancy_map.yaml', 'ground_plane.yaml',
-                     'mesh.ply', 'mesh_before_adjustment.ply', 'T_world_to_z0.json'):
+                     'mesh.ply', MAP_MESH, 'T_world_to_z0.json'):
             (run / name).unlink(missing_ok=True)
         task.run(['ros2', 'run', 'isaac_mapping_ros', 'create_map_offline.py', f'--map_dir={run}',
                   '--depth_model=foundationstereo', '--fs_model_res=low_res', '--print_mode=all',
-                  '--steps_to_run', 'depth', 'occupancy'],
+                  *overrides, '--steps_to_run', 'depth', 'occupancy'],
                  env=dict(os.environ, ROS_AUTOMATIC_DISCOVERY_RANGE='SYSTEM_DEFAULT', ROS_DOMAIN_ID=str(DOMAIN)))
         ready = work / 'publish'
         ready.mkdir()
-        helper = Path(__file__).resolve().parents[3] / 'processing/atd_processing/occupancy_metadata.py'
-        task.run(['/usr/bin/python3', str(helper), str(run), str(ready)])
-        shutil.move(confined(run, IMAGE), ready / IMAGE)
+        yield run, ready, frames_digest
         with store.lock('maps'):
             task.check()
             if store.load_map(key)['revision'] != revision or digest(confined(source, FRAMES)) != frames_digest:
                 raise ValueError('生成中に地図または保存画像・姿勢が変更されました')
-            target = confined(folder, DIRECTORY, exists=False)
+            target = confined(folder, directory, exists=False)
             if target.exists():
-                raise ValueError('Occupancy Grid は作成済みです')
+                raise ValueError(f'{label} は作成済みです')
             ready.rename(target)
-    return dict(map=key, occupancy_ready=True)
+
+
+def generate(store, task, request):
+    payload(store, request['id'], request['revision'])
+    with reconstruction(store, task, request, DIRECTORY, 'Occupancy Grid') as (run, ready, _):
+        helper = Path(__file__).resolve().parents[3] / 'processing/atd_processing/occupancy_metadata.py'
+        task.run(['/usr/bin/python3', str(helper), str(run), str(ready)])
+        shutil.move(confined(run, IMAGE), ready / IMAGE)
+    return dict(map=request['id'], occupancy_ready=True)
+
+
+def generate_dense(store, task, request):
+    from atd_processing.dense_pointcloud import export_pointcloud
+
+    key = request['id']
+    dense_payload(store, key, request['revision'])
+    with reconstruction(store, task, request, DENSE_DIRECTORY, '3D 点群地図',
+                        overrides=('--override', 'nvblox.fit_to_z0=false')) as (run, ready, frames_digest):
+        mesh = confined(run, MAP_MESH, exists=False)
+        if not mesh.is_file():
+            raise ValueError('Nvblox の地面合わせ前メッシュがありません。地図作成ログを確認してください')
+        task.check()
+        task.log('地面合わせ前のメッシュから map 座標の XYZ PCD を作成しています')
+        metadata = export_pointcloud(mesh, ready / PCD)
+        atomic_json(ready / 'metadata.json', dict(
+            metadata, frame='map', units='m', depth_source='foundationstereo', reconstruction='nvblox',
+            source_mesh=MAP_MESH, frames_meta_sha256=frames_digest))
+    return dict(map=key, point_count=metadata['point_count'])

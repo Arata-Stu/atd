@@ -25,17 +25,48 @@ import { MapCanvas } from './MapCanvas';
 import { ReferenceLineLegend } from './SpeedLegend';
 import { CaptureMap, GazeboGroundTruthLegend, LookaheadLegend } from './CaptureMap';
 import { Field, Icon, Tag } from './workspace_ui';
+import { EMPTY_VELOCITY_HISTORY, updateVelocityHistory, velocitySegments } from './live_velocity';
+import type { VelocitySeries } from './live_velocity';
 
-interface Sample { time: number; value: number }
-function SpeedPlot({ samples, label, unit }: { samples: Sample[]; label: string; unit: string }) {
+const VO_COLOR = '#16876b', RPM_IMU_COLOR = '#286baa';
+
+function SpeedPlot({ vo, rpmImu, label, unit, windowSeconds }: {
+  vo: VelocitySeries; rpmImu: VelocitySeries; label: string; unit: string; windowSeconds?: number;
+}) {
   const width = 900, height = 170, pad = 38;
-  const angularExtent = Math.max(.1, ...samples.map(p => Math.abs(p.value))) * 1.1;
-  const min = unit === 'rad/s' ? -angularExtent : Math.min(0, ...samples.map(p => p.value)) * 1.1;
-  const max = unit === 'rad/s' ? angularExtent : Math.max(1, ...samples.map(p => p.value)) * 1.1;
-  const first = samples[0]?.time ?? 0, last = samples.at(-1)?.time ?? 1;
-  const span = Math.max(30, last - first);
-  const line = samples.map((p, index) => `${!index || p.time - samples[index - 1].time > 5 ? 'M' : 'L'}${pad + (p.time - (last - span)) / span * (width - pad - 16)},${height - pad - (p.value - min) / (max - min) * (height - pad - 18)}`).join(' ');
-  return <div className="speed-plot"><svg viewBox={`0 0 ${width} ${height}`} role="img" aria-label={`受信した${label}の時系列。横軸は測定時刻の秒、縦軸は${unit}。`}>{[0, .5, 1].map(p => <g key={p}><line x1={pad} y1={height - pad - p * (height - pad - 18)} x2={width - 16} y2={height - pad - p * (height - pad - 18)} stroke="#e0e6e3"/><text x="2" y={height - pad - p * (height - pad - 18) + 4} fontSize="11" fill="#87958d">{(min + p * (max - min)).toFixed(1)}</text></g>)}<text x={width - 35} y={height - 6} fontSize="11" fill="#87958d">秒</text><text x={pad} y={height - 6} fontSize="11" fill="#87958d">−{span.toFixed(0)}</text><text x={width - 55} y={height - 6} fontSize="11" fill="#87958d">0</text><path d={line} fill="none" stroke="#16876b" strokeWidth="2.5" strokeLinejoin="round"/></svg>{!samples.length && <span className="chart-empty">{label}データの受信を待っています</span>}</div>;
+  const times = [...vo, ...rpmImu].flat().map(([time]) => time);
+  const first = times.length ? Math.min(...times) : 0, last = times.length ? Math.max(...times) : 1;
+  const span = windowSeconds ?? Math.max(30, last - first);
+  const windowStart = last - span;
+  const traces = [{ segments: vo, color: VO_COLOR }, { segments: rpmImu, color: RPM_IMU_COLOR, dash: '7 4' }]
+    .map(({segments, ...style}) => ({ ...style,
+      segments: segments.map(segment => segment.filter(([time]) => time >= windowStart)).filter(segment => segment.length) }));
+  const values = traces.flatMap(trace => trace.segments.flat().map(([, value]) => value));
+  const angularExtent = Math.max(.1, ...values.map(Math.abs)) * 1.1;
+  const min = unit === 'rad/s' ? -angularExtent : Math.min(0, ...values) * 1.1;
+  const max = unit === 'rad/s' ? angularExtent : Math.max(1, ...values) * 1.1;
+  const x = (time: number) => pad + (time - windowStart) / span * (width - pad - 16);
+  const y = (value: number) => height - pad - (value - min) / (max - min) * (height - pad - 18);
+  return <div className="speed-plot">
+    <svg viewBox={`0 0 ${width} ${height}`} role="img" aria-label={`受信した${label}の時系列。横軸は測定時刻の秒、縦軸は${unit}。`}>
+      {[0, .5, 1].map(p => {
+        const value = min + p * (max - min);
+        return <g key={p}><line x1={pad} y1={y(value)} x2={width - 16} y2={y(value)} stroke="#e0e6e3"/>
+          <text x="2" y={y(value) + 4} fontSize="11" fill="#87958d">{value.toFixed(1)}</text></g>;
+      })}
+      <text x={width - 35} y={height - 6} fontSize="11" fill="#87958d">秒</text>
+      <text x={pad} y={height - 6} fontSize="11" fill="#87958d">−{span.toFixed(0)}</text>
+      <text x={width - 55} y={height - 6} fontSize="11" fill="#87958d">0</text>
+      {traces.map(({segments, color, dash}) =>
+        <g stroke={color} strokeWidth="2.5" strokeLinejoin="round" key={color}>
+          {segments.map((points, i) => points.length === 1
+            ? <circle key={i} cx={x(points[0][0])} cy={y(points[0][1])} r="1.2" fill={color}/>
+            : <polyline key={i} points={points.map(([time, value]) => `${x(time)},${y(value)}`).join(' ')}
+                fill="none" strokeDasharray={dash}/>)}
+        </g>)}
+    </svg>
+    {!values.length && <span className="chart-empty">{label}データの受信を待っています</span>}
+  </div>;
 }
 interface LiveProps {
   notify: (message: string, error?: boolean) => void; capture: boolean; onCapture: (capture: boolean) => void;
@@ -67,7 +98,7 @@ function LiveSession({notify, capture, onCapture, target, selectTarget}: LivePro
   const [operatorStatus, setOperatorStatus] = useState<GazeboOperatorStatus | null>(null);
   const [requestTiming, setRequestTiming] = useState<{startedAt: number; receivedAtMs: number; roundTripMs: number} | null>(null);
   const [maps, setMaps] = useState<MapDocument[]>([]), [mapId, setMapId] = useState(''), [reference, setReference] = useState<MapReference | null>(null), [cloud, setCloud] = useState<Cloud | null>(null);
-  const [samples, setSamples] = useState<Sample[]>([]), [node, setNode] = useState(''), [parameters, setParameters] = useState<Parameter[]>([]), [drafts, setDrafts] = useState<Record<string, string>>({}), [busy, setBusy] = useState(false);
+  const [node, setNode] = useState(''), [parameters, setParameters] = useState<Parameter[]>([]), [drafts, setDrafts] = useState<Record<string, string>>({}), [busy, setBusy] = useState(false);
   const [parameterInstance, setParameterInstance] = useState('');
   const [tuningInstance, setTuningInstance] = useState('');
   const [presetInstance, setPresetInstance] = useState('');
@@ -78,7 +109,10 @@ function LiveSession({notify, capture, onCapture, target, selectTarget}: LivePro
     status?.identity?.environment === target && !!status.parameter_nodes?.includes(tuningNodes[target]);
   const liveInstance = gazebo ? operatorStatus?.instance :
     enabled && status?.connected && hasDriveNode ? status.identity?.instance_id : '';
-  const [angularSamples, setAngularSamples] = useState<Sample[]>([]), [plotMetric, setPlotMetric] = useState<'linear' | 'angular'>('linear');
+  const [velocityHistory, setVelocityHistory] = useState(EMPTY_VELOCITY_HISTORY);
+  const [rpmImuHistory, setRpmImuHistory] = useState(EMPTY_VELOCITY_HISTORY);
+  const [rpmImuExpired, setRpmImuExpired] = useState(true);
+  const [plotMetric, setPlotMetric] = useState<'linear' | 'angular'>('linear');
   const [expired, setExpired] = useState(false), [planExpired, setPlanExpired] = useState(false);
   const [controlExpired, setControlExpired] = useState(false), [speedExpired, setSpeedExpired] = useState(false);
   const [gtExpired, setGtExpired] = useState(true);
@@ -96,7 +130,7 @@ function LiveSession({notify, capture, onCapture, target, selectTarget}: LivePro
   const visualMap = displayedMap?.map_sha256;
   const [trail, setTrail] = useState<Point[]>([]);
   const poseStream = useRef('');
-  const velocityStream = useRef(''), lastVelocityStamp = useRef<number | null>(null);
+  const gazeboVelocityStream = useRef('');
   useEffect(() => {
     if (!details) return;
     let cancelled = false;
@@ -106,7 +140,7 @@ function LiveSession({notify, capture, onCapture, target, selectTarget}: LivePro
   }, [notify, details]);
   useEffect(() => {
     if (!enabled && !gazebo) return; let cancelled = false; let timer: ReturnType<typeof setTimeout>, expiry: ReturnType<typeof setTimeout>, planExpiry: ReturnType<typeof setTimeout> | undefined, controlExpiry: ReturnType<typeof setTimeout> | undefined, speedExpiry: ReturnType<typeof setTimeout> | undefined;
-    let gtExpiry: ReturnType<typeof setTimeout> | undefined, cameraExpiry: ReturnType<typeof setTimeout> | undefined, ftgExpiry: ReturnType<typeof setTimeout> | undefined;
+    let gtExpiry: ReturnType<typeof setTimeout> | undefined, cameraExpiry: ReturnType<typeof setTimeout> | undefined, ftgExpiry: ReturnType<typeof setTimeout> | undefined, rpmImuExpiry: ReturnType<typeof setTimeout> | undefined;
     async function poll() {
       let delay = 750;
       try {
@@ -132,6 +166,8 @@ function LiveSession({notify, capture, onCapture, target, selectTarget}: LivePro
           setInstanceId(instance);
           setDisplayedMap(null);
           setParameterNodes([]);
+          setVelocityHistory(EMPTY_VELOCITY_HISTORY);
+          setRpmImuHistory(EMPTY_VELOCITY_HISTORY);
           clearTimeout(cameraExpiry);
           setCamera(null);
           setCameraExpired(true);
@@ -169,6 +205,17 @@ function LiveSession({notify, capture, onCapture, target, selectTarget}: LivePro
         }
         clearTimeout(ftgExpiry);
         if (!gazebo) ftgExpiry = expireAfter(value.ftg?.current?.remaining_s, setFtgExpired);
+        clearTimeout(rpmImuExpiry);
+        if (!gazebo) {
+          const rpmImu = value.connected && value.rpm_imu_velocity && !value.rpm_imu_velocity.stale ? value.rpm_imu_velocity : null;
+          rpmImuExpiry = expireAfter(rpmImu?.remaining_s, expired => {
+            setRpmImuExpired(expired);
+            if (expired) setRpmImuHistory(previous => updateVelocityHistory(previous));
+          });
+          if (rpmImuExpiry !== undefined && rpmImu) {
+            setRpmImuHistory(previous => updateVelocityHistory(previous, rpmImu, rpmImu.stream_id));
+          }
+        }
         const loc = value.localization;
         const remaining = loc ? loc.remaining_s * 1000 - (performance.now() - start) : 2500;
         const timely = Number.isFinite(remaining) && remaining > 0;
@@ -176,29 +223,32 @@ function LiveSession({notify, capture, onCapture, target, selectTarget}: LivePro
         const pose = timely ? trackingPose(value) : null;
         const stream = pose ? streamId(value) : '';
         if (stream !== poseStream.current) { poseStream.current = stream; setTrail([]); }
-        if (timely) expiry = setTimeout(() => { setExpired(true); setTrail([]); poseStream.current = ''; }, remaining);
+        if (timely) expiry = setTimeout(() => {
+          setExpired(true); setTrail([]); poseStream.current = '';
+          setVelocityHistory(previous => updateVelocityHistory(previous));
+        }, remaining);
         if (pose) {
           setTrail(previous => { const last = previous.at(-1); return last && Math.hypot(last[0] - pose.x, last[1] - pose.y) < .01 ? previous : [...previous.slice(-5999), [pose.x, pose.y]]; });
         }
-        const velocity = timely && (!loc || stream) ? value.velocity : null;
-        const nextVelocityStream = loc ? stream : `${value.identity?.instance_id ?? ''}:${velocity?.frame ?? ''}`;
-        if (nextVelocityStream !== velocityStream.current) { velocityStream.current = nextVelocityStream; lastVelocityStamp.current = null; setSamples([]); setAngularSamples([]); }
-        if (value.connected && velocity && !velocity.stale && typeof velocity.age_s === 'number' && Number.isFinite(velocity.age_s) && velocity.age_s >= 0 && typeof velocity.stamp === 'number' && Number.isFinite(velocity.stamp) && velocity.stamp >= 0 && velocity.stamp !== lastVelocityStamp.current) {
-          const time = velocity.stamp;
-          if (lastVelocityStamp.current !== null && time < lastVelocityStamp.current) { setSamples([]); setAngularSamples([]); }
-          lastVelocityStamp.current = time;
-          if (Number.isFinite(velocity.linear_mps)) setSamples(previous => [...previous.slice(-239), { time, value: velocity.linear_mps }]);
-          if (Number.isFinite(velocity.angular_rps)) setAngularSamples(previous => [...previous.slice(-239), { time, value: velocity.angular_rps }]);
-        }
+        const velocity = value.connected && timely && (!loc || stream) ? value.velocity : null;
+        const velocityStream = loc ? stream : `${value.identity?.instance_id ?? ''}:${velocity?.frame ?? ''}`;
+        const resetGazeboHistory = gazebo && gazeboVelocityStream.current !== velocityStream;
+        if (resetGazeboHistory) gazeboVelocityStream.current = velocityStream;
+        setVelocityHistory(previous => updateVelocityHistory(resetGazeboHistory ? EMPTY_VELOCITY_HISTORY : previous,
+          velocity, velocityStream));
       } catch (e) {
         if (!cancelled) {
           if (gazebo) setOperatorStatus(null);
-          if (enabled) { setError((e as Error).message); setStatus(null); setTrail([]); poseStream.current = ''; }
+          if (enabled) {
+            setError((e as Error).message); setStatus(null); setTrail([]); poseStream.current = '';
+            setVelocityHistory(previous => updateVelocityHistory(previous));
+            setRpmImuHistory(previous => updateVelocityHistory(previous));
+          }
         }
       }
       if (!cancelled) timer = setTimeout(poll, delay);
     }
-    void poll(); return () => { cancelled = true; clearTimeout(timer); clearTimeout(expiry); clearTimeout(planExpiry); clearTimeout(controlExpiry); clearTimeout(speedExpiry); clearTimeout(gtExpiry); clearTimeout(cameraExpiry); clearTimeout(ftgExpiry); };
+    void poll(); return () => { cancelled = true; clearTimeout(timer); clearTimeout(expiry); clearTimeout(planExpiry); clearTimeout(controlExpiry); clearTimeout(speedExpiry); clearTimeout(gtExpiry); clearTimeout(cameraExpiry); clearTimeout(ftgExpiry); clearTimeout(rpmImuExpiry); };
   }, [enabled, target, gazebo]);
   useEffect(() => {
     let cancelled = false;
@@ -258,6 +308,8 @@ function LiveSession({notify, capture, onCapture, target, selectTarget}: LivePro
   const issue = loc && doc && reference ? mapIssue(loc, reference) : '';
   const mapPose = loc && doc && !issue && freshPose?.frame === 'map' ? freshPose : null;
   const freshVelocity = current && status?.velocity && !status.velocity.stale ? status.velocity : null;
+  const freshRpmImu = !gazebo && enabled && status?.connected && !rpmImuExpired &&
+    status.rpm_imu_velocity && !status.rpm_imu_velocity.stale ? status.rpm_imu_velocity : null;
   const tracking = !enabled ? '表示停止' : !status?.connected ? '未接続' : !loc ? '未受信'
     : expired || loc.stale ? '更新途絶' : trackingLabels[loc.state];
   const plan = status?.planning;
@@ -292,6 +344,10 @@ function LiveSession({notify, capture, onCapture, target, selectTarget}: LivePro
   const captureMap = <CaptureMap status={status} reference={doc ? reference : null} trail={trail} groundTruth={groundTruth}
     enabled={enabled} expired={expired} planExpired={planExpired} controlExpired={controlExpired}
     error={mapError} reload={() => setMapReload(n => n + 1)}/>;
+  const rpmImuSeries = velocitySegments(rpmImuHistory, 'linear_mps');
+  const metric = plotMetric === 'linear' ? 'linear_mps' : 'angular_rps';
+  const unit = plotMetric === 'linear' ? 'm/s' : 'rad/s';
+  const rpmImuValue = freshRpmImu?.[metric];
   const velocityPlot = <div className="live-velocity-history">
     <div className="card-heading"><div className="button-row">
       <h3>走行データの時系列</h3>
@@ -299,10 +355,18 @@ function LiveSession({notify, capture, onCapture, target, selectTarget}: LivePro
         onChange={e => setPlotMetric(e.target.value as 'linear' | 'angular')}>
         <option value="linear">車速 [m/s]</option><option value="angular">角速度 [rad/s]</option>
       </select></div>
-      <button className="button quiet small" onClick={() => { setSamples([]); setAngularSamples([]); }}>履歴をクリア</button>
+      <button className="button quiet small" onClick={() => {
+        setVelocityHistory(EMPTY_VELOCITY_HISTORY); setRpmImuHistory(EMPTY_VELOCITY_HISTORY);
+      }}>履歴をクリア</button>
     </div>
-    <SpeedPlot samples={plotMetric === 'linear' ? samples : angularSamples}
-      label={plotMetric === 'linear' ? '車速' : '角速度'} unit={plotMetric === 'linear' ? 'm/s' : 'rad/s'}/>
+    {!gazebo && <div className="planning-legend" aria-label="時系列の凡例">
+      <span><i style={{borderColor: VO_COLOR}}/>{!loc && freshVelocity ? '車速入力' : 'VSLAM'}</span>
+      <span><i style={{borderColor: RPM_IMU_COLOR, borderTopStyle: 'dashed'}}/>RPM＋ジャイロ EKF
+        {typeof rpmImuValue === 'number' && Number.isFinite(rpmImuValue) && ` ${rpmImuValue.toFixed(2)} ${unit}`}</span>
+    </div>}
+    <SpeedPlot vo={velocitySegments(velocityHistory, metric)}
+      rpmImu={plotMetric === 'linear' ? rpmImuSeries : velocitySegments(rpmImuHistory, metric)}
+      label={plotMetric === 'linear' ? '車速' : '角速度'} unit={unit} windowSeconds={gazebo ? undefined : 30}/>
   </div>;
   function togglePolling() {
     if (!enabled) {
@@ -310,6 +374,8 @@ function LiveSession({notify, capture, onCapture, target, selectTarget}: LivePro
       setCameraExpired(true);
     }
     setTrail([]);
+    setVelocityHistory(previous => updateVelocityHistory(previous));
+    setRpmImuHistory(previous => updateVelocityHistory(previous));
     setEnabled(!enabled);
   }
   return <div className={capture ? 'live-capture live-overview' : 'content-page live-page' + (details ? '' : ' live-overview') + (compact ? ' live-jetson-monitor' : '')}>
@@ -352,7 +418,7 @@ function LiveSession({notify, capture, onCapture, target, selectTarget}: LivePro
     {!details && !gazebo && monitor === 'map' && <AutoDrivePanel data={status?.auto_drive} connected={!!status?.connected} enabled={enabled}
       requestStartedAt={requestTiming?.startedAt ?? 0} capture={capture} receivedAtMs={requestTiming?.receivedAtMs}
       roundTripMs={requestTiming?.roundTripMs} compact={compact} showAutoTelemetry={!!observedMonitor?.autoActive}
-      captureMap={captureMap} fallbackPlot={velocityPlot}/>}
+      captureMap={captureMap} fallbackPlot={velocityPlot} rpmImuSeries={rpmImuSeries}/>}
     {details && <>
     <div className="telemetry-grid"><div className="metric-card"><span>車速</span><strong>{freshVelocity ? freshVelocity.linear_mps.toFixed(2) : '—'}<small>m/s</small></strong><span className="metric-caption">{freshVelocity ? `受信 ${freshVelocity.age_s?.toFixed(1) ?? '—'} 秒前` : '新しい速度データなし'}</span></div><div className="metric-card"><span>自己位置 X / Y</span><strong className="coordinate-value">{freshPose ? `${freshPose.x.toFixed(2)} / ${freshPose.y.toFixed(2)}` : '— / —'}<small>m</small></strong><span className="metric-caption">{freshPose?.frame || '座標系未受信'}</span></div><div className="metric-card"><span>姿勢角</span><strong>{freshPose ? (freshPose.yaw * 180 / Math.PI).toFixed(1) : '—'}<small>°</small></strong><span className="metric-caption">{freshPose ? `${freshPose.frame} 座標系のYaw` : '座標系未受信'}</span></div><div className="metric-card"><span>自己位置の追跡状態</span><strong aria-live="polite">{tracking}</strong><span className="metric-caption">{loc ? loc.map_id : '地図 ID 未受信'}</span></div></div>
     <div className="live-columns"><section className="content-card live-map"><div className="card-heading"><h3>{selectedLine ? LINE_NAMES[selectedLine] + ' の前方軌道' : '走行ラインと自己位置'}</h3><select aria-label="表示する地図" value={mapId} onChange={e => setMapId(e.target.value)}><option value="">{source} の地図を表示{loc?.map_id ? ' · ' + loc.map_id : ''}</option>{maps.map(map => <option value={map.id} key={map.id}>{map.title || map.id}</option>)}</select></div><div className="live-planning" aria-label="ライブ走行計画"><PlanningMetrics frame={planFrame}

@@ -1,4 +1,4 @@
-"""鍵認証 SSH と SCP。一時配置、内容 hash 検査後に公開する。"""
+"""鍵認証 SSH で bag を受信し、地図を送信する。内容の照合後に公開する。"""
 from __future__ import annotations
 
 import hashlib
@@ -16,7 +16,7 @@ import tempfile
 import uuid
 
 from .connection import connection, data_path
-from .store import confined, identifier
+from .store import atomic_json, confined, identifier, read_json
 
 OPTIONS = ['-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes', '-o', 'ConnectTimeout=8',
            '-o', 'ServerAliveInterval=10', '-o', 'ServerAliveCountMax=3']
@@ -237,11 +237,11 @@ def _received_bytes(root, files):
     return size
 
 
-def _copy(task, argv, files, measure, *, verification_message='転送完了。ファイルの照合中です'):
+def _copy(task, argv, files, measure, *, received=0, verification_message='転送完了。ファイルの照合中です'):
     total = sum(entry['size'] for entry in files.values())
-    previous_at, transferred = time.monotonic(), 0
+    previous_at, transferred = time.monotonic(), received
     next_poll = previous_at + 1.
-    task.transfer_progress('copying', total=total)
+    task.transfer_progress('copying', received, total)
 
     def update():
         nonlocal previous_at, transferred, next_poll
@@ -261,48 +261,67 @@ def _copy(task, argv, files, measure, *, verification_message='転送完了。�
             previous_at, transferred = now, current
         task.transfer_progress('copying', transferred, total, rate)
 
-    # Small transfers can finish between samples. SCP completion supplies the final size.
+    # サンプル間で転送が完了した場合も、コマンドの成功後は全量として照合を始める。
     task.run(argv, on_poll=update)
     task.transfer_progress('verifying', total, total, message=verification_message)
     return total
 
 
 def pull(store, task, raw, bag):
-    p, bag = connection(raw), relative(bag)
-    if not bag or bag == '.':
+    p, bag = connection(raw), Path(relative(bag)).as_posix()
+    if bag == '.':
         raise ValueError('bag ディレクトリを選択してください')
-    target = confined(store.record_root, bag, exists=False)
-    if target.exists():
-        raise ValueError('同名の bag があります')
-    task.transfer_progress('preparing', message='準備中。Jetson 側の bag を照合しています')
-    before = request(p, 'inventory', p['record_root'], bag, task=task)['files']
-    if 'metadata.yaml' not in before:
-        raise ValueError('metadata.yaml がある録画停止済み bag を選択してください')
-    store.record_root.mkdir(parents=True, exist_ok=True)
-    stage = Path(tempfile.mkdtemp(prefix='.atd-pull-', dir=store.record_root))
-    try:
-        destination = stage / 'bag'
+    with store.lock('bag-pull:' + bag):
+        task.check()
+        target = confined(store.record_root, bag, exists=False)
+        if target.exists():
+            raise ValueError('同名の bag があります')
+        task.transfer_progress('preparing', message='準備中。Jetson 側の bag を照合しています')
+        before = request(p, 'inventory', p['record_root'], bag, task=task)['files']
+        if 'metadata.yaml' not in before:
+            raise ValueError('metadata.yaml がある録画停止済み bag を選択してください')
+        stage = confined(store.record_root, '.atd-pull-' + hashlib.sha256(bag.encode()).hexdigest(), exists=False)
+        snapshot = confined(stage, 'source.json', exists=False)
+        if stage.exists() and (not snapshot.exists() or read_json(snapshot) != before):
+            shutil.rmtree(stage)
+        stage.mkdir(mode=0o700, exist_ok=True)
+        if not snapshot.exists():
+            atomic_json(snapshot, before)
+        destination = confined(stage, 'bag', exists=False)
+        destination.mkdir(exist_ok=True)
+        received = _received_bytes(destination, before)
+        if received:
+            task.log('前回の受信データを再利用します')
+        remote_shell = shlex.join(['ssh', *OPTIONS, '-p', str(p['port'])])
+        source = f"{p['user']}@{p['host']}:{p['record_root']}/{bag}/"
+        # 公開前の作業領域でのみ途中ファイルに直接書き込み、次回の rsync で再利用する。
         total = _copy(
-            task, ['scp', *OPTIONS, '-P', str(p['port']), '-r',
-                   f"{p['user']}@{p['host']}:{p['record_root']}/{bag}", str(destination)],
+            task, ['rsync', '-rt', '-s', '--inplace', '--delete', '-e', remote_shell, '--', source, str(destination)],
             before, lambda: _received_bytes(destination, before),
+            received=received,
             verification_message='転送完了。Notebook の受信ファイルを照合しています',
         )
         task.check()
-        if inventory(destination, task.check) != before:
+        try:
+            matched = inventory(destination, task.check) == before
+        except ValueError:
+            shutil.rmtree(stage)
+            raise
+        if not matched:
+            shutil.rmtree(stage)
             raise ValueError('bag の内容が変化したか、転送後の hash が一致しません')
         task.transfer_progress('verifying', total, total, message='Jetson の元の bag を再照合しています')
         if request(p, 'inventory', p['record_root'], bag, task=task)['files'] != before:
+            shutil.rmtree(stage)
             raise ValueError('転送中に Jetson の元の bag の内容が変化しました')
         target.parent.mkdir(parents=True, exist_ok=True)
         target = confined(store.record_root, bag, exists=False)
         if target.exists():
             raise ValueError('受信先が既に存在します')
         task.check()
-        os.rename(stage / 'bag', target)
-        return dict(record=bag, verified=True)
-    finally:
+        os.rename(destination, target)
         shutil.rmtree(stage)
+        return dict(record=bag, verified=True)
 
 
 def pull_batch(store, task, connection, relatives):

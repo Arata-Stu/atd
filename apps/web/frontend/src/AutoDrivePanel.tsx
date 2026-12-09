@@ -3,6 +3,7 @@ import type { ReactNode } from 'react';
 import { AUTO_HISTORY_S, autoReadout, autoSegments, autoStates, commandLabels, controlSources,
   switchPositions } from './auto_drive_view';
 import type { AutoObservation, AutoSeries } from './auto_drive_view';
+import type { VelocitySeries } from './live_velocity';
 import { LINE_NAMES } from './planning_view';
 import { captureTiming, clock, clockText } from './live_timing';
 import './auto_drive.css';
@@ -14,16 +15,21 @@ interface PlotAxis {
   name: string; unit: string; keys: [AutoSeries, AutoSeries]; labels: [string, string];
 }
 const axes: PlotAxis[] = [
-  {name:'速度', unit:'m/s', keys:['target_mps','estimated_mps'], labels:['目標速度','推定速度']},
+  {name:'速度', unit:'m/s', keys:['target_mps','estimated_mps'], labels:['目標速度','VSLAM 推定速度']},
   {name:'操舵', unit:'µs', keys:['command_servo','board_servo'], labels:['送信指令相当','サーボ報告']},
   {name:'スロットル', unit:'µs', keys:['command_esc','board_esc'], labels:['送信指令相当','ESC 報告']},
 ];
 
-function AutoPlot({data, axis, last}: {data: AutoObservation | null; axis: PlotAxis; last: boolean}) {
-  const end = data?.now_s ?? 0;
+function AutoPlot({data, axis, end, last, rpmImuSeries}: {
+  data: AutoObservation | null; axis: PlotAxis; end: number; last: boolean; rpmImuSeries: VelocitySeries;
+}) {
   const history = data?.history;
-  const lines = useMemo(() => axis.keys.map(key => autoSegments(history ?? [], key, end)), [axis, history, end]);
+  const baseLines = useMemo(() => axis.keys.map(key => autoSegments(history ?? [], key, end)), [axis, history, end]);
   const speed = axis.unit === 'm/s';
+  const ekf = speed ? rpmImuSeries.map(segment => segment.filter(([stamp]) => stamp >= end - AUTO_HISTORY_S && stamp <= end))
+    .filter(segment => segment.length > 0) : [];
+  const lines = ekf.length ? [...baseLines, ekf] : baseLines;
+  const labels = ekf.length ? [...axis.labels, 'RPM＋ジャイロ EKF'] : axis.labels;
   const points = lines.flat(2);
   const values = points.map(p => p[1]);
   const maxSpeed = Math.max(.5, data?.current?.max_speed_mps ?? 0, ...values.map(Math.abs));
@@ -32,16 +38,17 @@ function AutoPlot({data, axis, last}: {data: AutoObservation | null; axis: PlotA
   const pwmRange = Math.min(500, Math.ceil((deviation + 10) / 50) * 50);
   const high = speed ? Math.ceil(maxSpeed * 2) / 2 : 1500 + pwmRange;
   const low = speed ? (values.some(v => v < 0) ? -high : 0) : 1500 - pwmRange;
-  return <LiveTrace name={axis.name} unit={axis.unit} labels={axis.labels} lines={lines} end={end}
+  return <LiveTrace name={axis.name} unit={axis.unit} labels={labels} lines={lines} end={end}
     low={low} high={high} last={last} stopTime={data?.last_stop?.stamp_s}/>;
 }
 
 export function LiveTrace({name, unit, labels, lines, end, low, high, last, stopTime}: {
-  name: string; unit: string; labels: string[]; lines: [number,number][][][];
+  name: string; unit: string; labels: string[]; lines: VelocitySeries[];
   end: number; low: number; high: number; last: boolean; stopTime?: number;
 }) {
   const y = (v: number) => 4 + 92 * (high-v) / (high-low);
   const x = (t: number) => 1000 * (1 - (end-t) / AUTO_HISTORY_S);
+  const paintOrder = lines.length === 3 ? [1, 0, 2] : lines.map((_, i) => i).reverse();
   return <figure className="auto-trace">
     <figcaption><strong>{name} <small>[{unit}]</small></strong>
       {labels.map((label, i) => <span className={'auto-key auto-key-' + i} key={label}>{label}</span>)}
@@ -52,7 +59,7 @@ export function LiveTrace({name, unit, labels, lines, end, low, high, last, stop
         <svg viewBox="0 0 1000 100" preserveAspectRatio="none" role="img" aria-label={name + 'の直近15秒の折れ線グラフ'}>
           {[4,50,96].map(h => <line key={h} x1={0} x2={1000} y1={h} y2={h} className="auto-gridline"/>)}
           {[0,1000/3,2000/3,1000].map(w => <line key={w} x1={w} x2={w} y1={4} y2={96} className="auto-gridline"/>)}
-          {lines.map((_,i)=>i).reverse().map(i => <g className={'auto-line auto-line-' + i} key={i}>
+          {paintOrder.map(i => <g className={'auto-line auto-line-' + i} key={i}>
             {lines[i].map((segment, k) => segment.length === 1
               ? <line key={k} x1={x(segment[0][0])} x2={x(segment[0][0])+.3} y1={y(segment[0][1])} y2={y(segment[0][1])}/>
               : <polyline key={k} points={segment.map(([t,v]) => x(t).toFixed(2) + ',' + y(v).toFixed(2)).join(' ')}/>)}
@@ -67,10 +74,10 @@ export function LiveTrace({name, unit, labels, lines, end, low, high, last, stop
   </figure>;
 }
 
-export function AutoDrivePanel({data, enabled, connected, requestStartedAt, capture, receivedAtMs, roundTripMs, captureMap, fallbackPlot, compact, showAutoTelemetry}: {
+export function AutoDrivePanel({data, enabled, connected, requestStartedAt, capture, receivedAtMs, roundTripMs, captureMap, fallbackPlot, compact, showAutoTelemetry, rpmImuSeries}: {
   data?: AutoObservation | null; enabled: boolean; connected: boolean; requestStartedAt: number;
   capture: boolean; compact?: boolean; receivedAtMs?: number; roundTripMs?: number; captureMap: ReactNode; fallbackPlot: ReactNode;
-  showAutoTelemetry: boolean;
+  showAutoTelemetry: boolean; rpmImuSeries: VelocitySeries;
 }) {
   const [, refresh] = useState(0);
   // Jetson と Notebook の時計を比較せず、通信時間を含む経過の上限で現在値を判定する。
@@ -87,6 +94,7 @@ export function AutoDrivePanel({data, enabled, connected, requestStartedAt, capt
     return () => clearTimeout(timer);
   }, [refreshIn, data]);
   const history = data?.publishers === 1 && data.session_id && data.history.length > 0 ? data : null;
+  const historyEnd = data?.now_s ?? rpmImuSeries.at(-1)?.at(-1)?.[0];
   const stop = data?.publishers === 1 && data.session_id ? data.last_stop : null;
   const atStop = live.state?.state === 'latched_stop' || live.state?.state === 'braking';
   const stopMessage = (atStop || stop) && !(observed && stop?.overspeed) && <div className={'auto-stop' + (atStop ? '' : ' past')} role="status">
@@ -138,9 +146,10 @@ export function AutoDrivePanel({data, enabled, connected, requestStartedAt, capt
       </div>}
       {captureMap}
       {showAutoTelemetry ? <div className="auto-timeline"><div className="auto-timeline-title"><h4>直近 {AUTO_HISTORY_S} 秒</h4>
-        <span>右端 {clockText(history?.now_s)}</span>
+        <span>右端 {clockText(historyEnd)}</span>
         {history && stop && stop.stamp_s >= history.now_s - AUTO_HISTORY_S && <span className="auto-stop-key">停止要求</span>}</div>
-        {axes.map((axis, i) => <AutoPlot key={axis.name} axis={axis} data={history} last={i === axes.length-1}/>)}</div> : fallbackPlot}
+        {axes.map((axis, i) => <AutoPlot key={axis.name} axis={axis} data={history} end={historyEnd ?? 0}
+          last={i === axes.length-1} rpmImuSeries={rpmImuSeries}/>)}</div> : fallbackPlot}
     </div>
   </section>;
 }

@@ -74,8 +74,13 @@ def test_api_has_no_drive_command_route(client):
 
 
 def test_live_auto_read_only_snapshot_and_disconnect(client):
-    snapshot = {'auto_drive': {'publishers': 1, 'current': {'source': 'propo'},
-                               'history': [{'source': 'autonomous'}], 'last_stop': {'reason': '追跡喪失'}}}
+    snapshot = {
+        'auto_drive': {'publishers': 1, 'current': {'source': 'propo'},
+                       'history': [{'source': 'autonomous'}], 'last_stop': {'reason': '追跡喪失'}},
+        'velocity': None,
+        'rpm_imu_velocity': {'linear_mps': 1.2, 'angular_rps': 0.1, 'frame': 'base_link', 'stamp': 100.0,
+                             'age_s': 0.1, 'remaining_s': 2.4, 'stale': False, 'stream_id': 'test-ekf'},
+    }
     with patch('atd_api.live_input.bridge_request', side_effect=[snapshot, BridgeUnavailable('SSH 切断')]) as bridge:
         assert client.get('/api/live/status').json() == snapshot
         offline = client.get('/api/live/status').json()

@@ -26,7 +26,7 @@ export function TransferProgress({ job }: { job?: Job }) {
       {batch && <span>{batch.index} / {batch.count} 件目 · {batch.target}</span>}
     </div>
     {total > 0 && <>
-      <progress max={total} value={done} aria-label="SCP 転送の進捗"/>
+      <progress max={total} value={done} aria-label="データ転送の進捗"/>
       <div className="transfer-progress-line">
         <span>{percentage}% · {bytes(done)} / {bytes(total)}</span>
         {phase === 'copying' && <span>{rate == null ? '速度計測中' : `${bytes(rate)}/s`}

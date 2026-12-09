@@ -41,6 +41,7 @@
 .auto-trace figcaption small {font-weight:400;}
 .auto-key::before {content:'';display:inline-block;vertical-align:middle;width:18px;margin-right:5px;border-top:2px dashed #92602f;}
 .auto-key-1::before {border-top:2px solid #127163;}
+.auto-key-2::before {border-top:2px dotted #286baa;}
 .auto-trace-grid {display:grid;grid-template-columns:34px minmax(0,1fr);gap:2px 8px;}
 .auto-trace-area {position:relative;height:60px;background:#fafcf9;}
 .auto-trace-area svg {display:block;width:100%;height:100%;}
@@ -48,6 +49,8 @@
 .auto-line polyline,.auto-line line,.auto-stop-line {fill:none;stroke:#92602f;stroke-width:2;stroke-linejoin:round;stroke-linecap:round;vector-effect:non-scaling-stroke;}
 .auto-line-0 {stroke-dasharray:6 3;}
 .auto-line-1 polyline,.auto-line-1 line {stroke:#127163;}
+.auto-line-2 {stroke-dasharray:3 3;}
+.auto-line-2 polyline,.auto-line-2 line {stroke:#286baa;}
 .auto-stop-line {stroke:#ab503b;stroke-dasharray:2 3;stroke-width:1.5;}
 .auto-trace-empty {position:absolute;inset:0;display:grid;place-items:center;font-size:11px;color:#6b7970;}
 .auto-ticks-y,.auto-ticks-x {display:flex;justify-content:space-between;color:#596c60;font:11px ui-monospace,monospace;}

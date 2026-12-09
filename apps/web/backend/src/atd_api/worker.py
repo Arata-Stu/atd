@@ -62,6 +62,9 @@ def execute(store, task, action, payload):
     if action == 'occupancy':
         from .occupancy import generate as generate_occupancy
         return generate_occupancy(store, task, payload)
+    if action == 'dense_pointcloud':
+        from .occupancy import generate_dense
+        return generate_dense(store, task, payload)
     if action == 'pull':
         from .transfers import pull, pull_batch
         if 'relatives' in payload:

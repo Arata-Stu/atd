@@ -24,7 +24,7 @@ def connection(raw):
 
 
 def data_path(value, *, absolute=False):
-    # OpenSSH 9 の SCP (SFTP 既定) へ単一 argv として渡す。shell 用の引用は加えない。
+    # SFTP 方式の SCP と rsync -s に単一 argv として渡す。shell 用の引用は加えない。
     # Unicode と空白を保持し、展開・制御・相対脱出につながる文字だけを拒否する。
     if not isinstance(value, str):
         raise ValueError('データパスは文字列で指定してください')

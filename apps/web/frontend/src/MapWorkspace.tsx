@@ -1,6 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api, bytes } from './api';
-import type { Bag, CaptureOptions, Cloud, EditTarget, GenerationSettings, Job, LineKind, MapDocument, OccupancyOverlay, OccupancyStatus, RacelineLimitKey } from './types';
+import type { Bag, CaptureOptions, Cloud, DensePointCloudStatus, EditTarget, GenerationSettings, Job, LineKind, MapDocument, OccupancyOverlay, OccupancyStatus, RacelineLimitKey } from './types';
 import { MapCanvas, MAPPING_TRAJECTORY_COLOR } from './MapCanvas';
 import { cloudTrajectory } from './map_cloud_fit';
 import { ReferenceLineLegend } from './SpeedLegend';
@@ -27,13 +27,15 @@ export function MapWorkspace({ notify, onDirty, onJob, jobs, onTransfer }: Props
   const [showOdom, setShowOdom] = useState(false);
   const [showOccupancy, setShowOccupancy] = useState(false);
   const [occupancy, setOccupancy] = useState<{id: string; status: OccupancyStatus} | null>(null);
+  const [densePointCloud, setDensePointCloud] = useState<{id: string; status: DensePointCloudStatus} | null>(null);
   const [occupancyImage, setOccupancyImage] = useState<{
     id: string; overlay: OccupancyOverlay; raster: OccupancyOverlay & { image: HTMLImageElement };
   } | null>(null);
-  const occupancyId = nvidiaMap(doc) ? doc?.id : undefined;
-  const occupancyStatus = occupancy?.id === occupancyId ? occupancy?.status ?? null : null;
+  const mapAssetId = nvidiaMap(doc) ? doc?.id : undefined;
+  const occupancyStatus = occupancy?.id === mapAssetId ? occupancy?.status ?? null : null;
+  const densePointCloudStatus = densePointCloud?.id === mapAssetId ? densePointCloud?.status ?? null : null;
   const occupancyOverlay = occupancyStatus?.overlay;
-  const displayedGrid = showOccupancy && occupancyImage && occupancyImage.id === occupancyId
+  const displayedGrid = showOccupancy && occupancyImage && occupancyImage.id === mapAssetId
     && occupancyImage.overlay === occupancyOverlay ? occupancyImage.raster : undefined;
   const trajectory = useMemo(() => cloudTrajectory(cloud), [cloud]);
   const hasTrajectory = doc?.frame === 'map' && trajectory.length >= 2;
@@ -97,24 +99,29 @@ export function MapWorkspace({ notify, onDirty, onJob, jobs, onTransfer }: Props
     return () => { cancelled = true; clearTimeout(timer); };
   }, [doc?.id, doc?.revision, captureBag, captureModel, captureRefresh]);
   useEffect(() => {
-    if (!occupancyId) return;
+    if (!mapAssetId) return;
     const controller = new AbortController();
-    const path = `maps/${encodeURIComponent(occupancyId)}/occupancy`;
-    void api<OccupancyStatus>(path, undefined, undefined, controller.signal).then(status => {
-      if (!controller.signal.aborted) setOccupancy({id: occupancyId, status});
+    const path = `maps/${encodeURIComponent(mapAssetId)}`;
+    void api<OccupancyStatus>(`${path}/occupancy`, undefined, undefined, controller.signal).then(status => {
+      if (!controller.signal.aborted) setOccupancy({id: mapAssetId, status});
     }).catch(error => {
-      if (!controller.signal.aborted) setOccupancy({id: occupancyId, status: {ready: false, overlay: null, issue: error.message}});
+      if (!controller.signal.aborted) setOccupancy({id: mapAssetId, status: {ready: false, overlay: null, issue: error.message}});
+    });
+    void api<DensePointCloudStatus>(`${path}/dense-pointcloud`, undefined, undefined, controller.signal).then(status => {
+      if (!controller.signal.aborted) setDensePointCloud({id: mapAssetId, status});
+    }).catch(error => {
+      if (!controller.signal.aborted) setDensePointCloud({id: mapAssetId, status: {ready: false, cloud: null, issue: error.message}});
     });
     return () => controller.abort();
-  }, [occupancyId, captureRefresh]);
+  }, [mapAssetId, captureRefresh]);
   useEffect(() => {
-    if (!occupancyId || !occupancyOverlay || !showOccupancy) return;
+    if (!mapAssetId || !occupancyOverlay || !showOccupancy) return;
     const image = new Image();
-    image.onload = () => setOccupancyImage({id: occupancyId, overlay: occupancyOverlay, raster: {...occupancyOverlay, image}});
+    image.onload = () => setOccupancyImage({id: mapAssetId, overlay: occupancyOverlay, raster: {...occupancyOverlay, image}});
     image.onerror = () => notify('Occupancy Grid の画像を読み込めませんでした', true);
-    image.src = `/api/maps/${encodeURIComponent(occupancyId)}/occupancy/image`;
+    image.src = `/api/maps/${encodeURIComponent(mapAssetId)}/occupancy/image`;
     return () => { image.onload = null; image.onerror = null; };
-  }, [occupancyId, occupancyOverlay, showOccupancy, notify]);
+  }, [mapAssetId, occupancyOverlay, showOccupancy, notify]);
   useEffect(() => {
     const terminal = new Set<string>();
     for (const job of jobs) {
@@ -125,6 +132,10 @@ export function MapWorkspace({ notify, onDirty, onJob, jobs, onTransfer }: Props
       const update = completionUpdate(job, prior, tracked, selectionAtCompletion, dirtyRef.current);
       if (update) {
         trackedJobs.current.delete(job.id);
+        if (job.action === 'dense_pointcloud') {
+          if (update.mapId === selectionAtCompletion) setCaptureRefresh(value => value + 1);
+          continue;
+        }
         void refresh().then(async () => {
           if (update.action === 'defer') { setDeferred(update.mapId); notify('処理が完了しました。未保存の編集を保持しています'); }
           else if (update.action === 'refresh' || update.action === 'open') {
@@ -183,6 +194,13 @@ export function MapWorkspace({ notify, onDirty, onJob, jobs, onTransfer }: Props
       const saved = await save();
       await queue(`maps/${encodeURIComponent(saved.id)}/occupancy`, { revision: saved.revision }, saved.id);
       notify('Occupancy Grid の作成を開始しました');
+    });
+  }
+  function generateDensePointCloud() {
+    if (!doc || !densePointCloudStatus?.ready) return;
+    void run(async () => {
+      await queue(`maps/${encodeURIComponent(doc.id)}/dense-pointcloud`, { revision: doc.revision }, doc.id);
+      notify('NDT 用 3D 点群の作成を開始しました');
     });
   }
   function generate(nextKind: LineKind) {
@@ -327,6 +345,7 @@ export function MapWorkspace({ notify, onDirty, onJob, jobs, onTransfer }: Props
       {(!doc || nvidia) && <PreparationPanel doc={doc} options={capture} loading={captureLoading} error={captureError}
         pointcloudReady={pointcloudReady} dirty={dirty} busy={locked} stageJob={stageJob} offlineJob={offlineJob}
         occupancy={occupancyStatus} onOccupancy={generateOccupancy}
+        densePointCloud={densePointCloudStatus} onDensePointCloud={generateDensePointCloud}
         onBuild={() => setShowBuild(true)} onVgl={() => setVglDialog('prepare')} onCapture={() => setShowCapture(true)}
         onEdit={openEditor} onRefresh={() => setCaptureRefresh(value => value + 1)}/>}
       {doc && <>

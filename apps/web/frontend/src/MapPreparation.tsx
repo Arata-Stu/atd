@@ -1,13 +1,13 @@
-import type { Bag, CaptureOptions, Job, MapDocument, OccupancyStatus } from './types';
+import type { Bag, CaptureOptions, DensePointCloudStatus, Job, MapDocument, OccupancyStatus } from './types';
 import { STATUS } from './job_status';
 import { Field, Icon, Modal } from './ui';
 
 type StepState = 'complete' | 'ready' | 'blocked' | 'unknown' | 'failed' | 'running';
 interface StepProps {
   index: string; name: string; state: StepState; status: string;
-  job?: Job; action?: string; onAction?: () => void; disabled?: boolean; detail?: string;
+  job?: Job; action?: string; onAction?: () => void; disabled?: boolean; detail?: string; downloadHref?: string;
 }
-function PreparationStep({ index, name, state, status, job, action, onAction, disabled, detail }: StepProps) {
+function PreparationStep({ index, name, state, status, job, action, onAction, disabled, detail, downloadHref }: StepProps) {
   if (job) {
     state = job.status === 'orphaned' ? 'failed' : 'running';
     status = STATUS[job.status] ?? job.status;
@@ -21,6 +21,8 @@ function PreparationStep({ index, name, state, status, job, action, onAction, di
     {detail && <p className="preparation-step-detail">{detail}</p>}
     {action && <button type="button" className="button preparation-step-action" disabled={disabled || !!job}
       onClick={onAction}>{action}<Icon name="arrow" size={14}/></button>}
+    {downloadHref && <a className="button preparation-step-action" href={downloadHref} download>
+      PCD をダウンロード<Icon name="download" size={14}/></a>}
   </li>;
 }
 
@@ -28,10 +30,11 @@ interface PreparationProps {
   doc: MapDocument | null; options: CaptureOptions | null; loading: boolean; error: string;
   pointcloudReady: boolean; dirty: boolean; busy: boolean; stageJob?: Job; offlineJob?: Job;
   occupancy: OccupancyStatus | null; onOccupancy: () => void;
+  densePointCloud: DensePointCloudStatus | null; onDensePointCloud: () => void;
   onBuild: () => void; onVgl: () => void; onCapture: () => void; onEdit: () => void; onRefresh: () => void;
 }
 export function PreparationPanel({ doc, options, loading, error, pointcloudReady, dirty, busy, stageJob, offlineJob,
-  occupancy, onOccupancy, onBuild, onVgl, onCapture, onEdit, onRefresh }: PreparationProps) {
+  occupancy, onOccupancy, densePointCloud, onDensePointCloud, onBuild, onVgl, onCapture, onEdit, onRefresh }: PreparationProps) {
   const workLocked = busy || !!offlineJob;
   const vglReady = options?.vgl_ready === true;
   const checked = !!options && !loading && !error;
@@ -40,6 +43,7 @@ export function PreparationPanel({ doc, options, loading, error, pointcloudReady
   const canCheckCapture = checked && vglReady;
   const hasEdits = !!doc && (doc.left.length > 0 || doc.right.length > 0 || doc.custom.length > 0);
   const hdmapState = !pointcloudReady ? 'blocked' : hasEdits && !dirty ? 'complete' : 'ready';
+  const pcd = densePointCloud?.cloud;
 
   return <section className="property-section preparation-panel" aria-label="地図を編集する準備">
     <div className="section-top"><h3>地図を編集する準備</h3>{doc && <button className="icon-button"
@@ -70,6 +74,14 @@ export function PreparationPanel({ doc, options, loading, error, pointcloudReady
         disabled={workLocked || !occupancy?.ready}
         detail={occupancy?.overlay ? 'キャンバス下部の「Occupancy Grid」で表示できます。'
           : occupancy?.issue || '保存画像から深度を推定し、編集用の背景を作ります。処理には時間がかかります。'}/>
+      <PreparationStep index="06" name="NDT 用 3D 点群（任意）"
+        state={pcd ? 'complete' : densePointCloud?.ready ? 'ready' : doc && !densePointCloud ? 'unknown' : 'blocked'}
+        status={pcd ? '作成済み' : !doc ? '地図の作成後' : !densePointCloud ? '確認中' : densePointCloud.ready ? '未作成' : '準備が必要'}
+        job={stageJob?.action === 'dense_pointcloud' ? stageJob : undefined}
+        action={pcd ? undefined : '3D 点群を作成'} onAction={onDensePointCloud} disabled={workLocked || !densePointCloud?.ready}
+        downloadHref={pcd && doc ? `/api/maps/${encodeURIComponent(doc.id)}/dense-pointcloud/file` : undefined}
+        detail={pcd ? `${pcd.point_count.toLocaleString()} 点 · ボクセル ${pcd.voxel_size_m} m`
+          : densePointCloud?.issue || '地図の姿勢と深度から XYZ の PCD を作成します。'}/>
     </ol>
     {offlineJob && offlineJob.id !== stageJob?.id && <p className="small-note">{offlineJob.title}（{STATUS[offlineJob.status] ?? offlineJob.status}）</p>}
   </section>;

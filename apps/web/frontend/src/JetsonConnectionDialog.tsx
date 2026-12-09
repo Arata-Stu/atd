@@ -66,7 +66,7 @@ function ConnectionForm({connection, onSave}: {connection: JetsonConnection; onS
             : <input required value={draft[key]} onChange={e => setDraft({...draft, [key]:e.target.value})}/>}</Field>
         )}</div>
         <details>
-          <summary>SCP転送先のディレクトリ</summary>
+          <summary>Jetson のデータディレクトリ</summary>
           <div className="field-grid">{(['record_root', 'map_root'] as const).map(key =>
             <Field key={key} label={key === 'record_root' ? '記録ディレクトリ' : '地図ディレクトリ'}>
               <input value={draft[key]} onChange={e => setDraft({...draft, [key]:e.target.value})}/>

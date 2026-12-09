@@ -366,6 +366,9 @@ class CompositionTests(unittest.TestCase):
         files = [group.actions[0].args[0].args[0] for group in groups]
         self.assertEqual(files.count('/share/atd_web_bridge/launch/input.launch.py'), 1)
         self.assertFalse(any(path.endswith('/bridge.launch.py') for path in files))
+        inputs = groups[files.index('/share/atd_web_bridge/launch/input.launch.py')].actions[0]
+        self.assertEqual(dict(inputs.launch_arguments)['pico_telemetry_qos_depth'].perform(
+            {'pico_telemetry_qos_depth': '10'}), '10')
 
     def test_manual_starts_calibrated_rpm_in_the_d455_container_without_a_map(self):
         from atd_bringup.launching import description

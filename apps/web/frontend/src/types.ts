@@ -26,6 +26,7 @@ export interface OccupancyOverlay {
 export interface OccupancyStatus { ready: boolean; overlay: OccupancyOverlay | null; issue?: string }
 export interface DensePointCloudStatus {
   ready: boolean; cloud: {point_count: number; voxel_size_m: number} | null; issue?: string;
+  reuse_occupancy_mesh?: boolean;
 }
 export interface CaptureOptions {
   ready: boolean; issues: string[]; source_bag: string; bag: string; model_dir: string;

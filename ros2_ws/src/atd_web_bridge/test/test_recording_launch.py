@@ -99,6 +99,9 @@ class RecordingLaunchTests(unittest.TestCase):
             declarations = {item.args[0]: item.default_value for item in actions if hasattr(item, 'default_value')}
             self.assertNotIn('joy_drive', declarations)
             self.assertEqual(declarations['pico_target_container'], '/atd_input_container')
+            self.assertEqual(declarations['pico_telemetry_qos_depth'], '')
+            self.assertEqual(dict(groups['pico.launch.py'].launch_arguments)['telemetry_qos_depth'].args[0],
+                             'pico_telemetry_qos_depth')
 
 
 if __name__ == '__main__':

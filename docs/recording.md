@@ -36,6 +36,23 @@ Jetson ホストのプロジェクト直下で実行する。
 
 `calibration` はプロポで手動走行して車両モデルを校正するための記録設定。左右の IR 画像と CameraInfo、静的 TF、分離した加速度・ジャイロ、Pico のテレメトリを必須にする。画像の記録は左右 IR に絞る。D455 の起動設定は別に選択できる。[車両校正用の走行と解析手順](vehicle_calibration.md)
 
+### Pico テレメトリの配信キューを比較する
+
+Jetson で `atd build --packages-up-to atd_bringup` を実行する。下のコマンドを1回ずつ起動し、同じ D455 設定、記録プロファイル、記録時間・走行条件で別々の bag を記録する。各回で bag の保存を確認してから bringup を終了する。変更する設定は Pico テレメトリの配信側キュー深さのみで、既定は 10。
+
+```bash
+atd bringup manual recording_profile:=calibration pico_telemetry_qos_depth:=1
+atd bringup manual recording_profile:=calibration pico_telemetry_qos_depth:=10
+```
+
+Notebook の Docker で `atd build --packages-up-to atd_vehicle_calibration` を実行し、ROS workspace を読み込んだ端末で比較する。引数には `metadata.yaml` と MCAP を含む bag ディレクトリを指定する。
+
+```bash
+ros2 run atd_vehicle_calibration compare_pico_bags "/data/record/rosbags/<深さ1のbag>" "/data/record/rosbags/<深さ10のbag>"
+```
+
+各 bag のメタデータに記録された配信深さ、同一 Pico 接続内の連番欠落率と欠落件数、最長の連続欠落、接続区間数が表示される。接続の切り替えは欠落率の集計から外す。出力を機械処理するときは `--json` を指定する。
+
 標準の `inputs`、`mapping`、`calibration` は、配信中の `/localization/rpm_imu/odom`（`nav_msgs/msg/Odometry`）を任意 topic として記録する。地図なしの `manual` でも、RPM 校正済みでジャイロと回転パルスがそろえば収録できる。記録後は `ros2 bag info <bagディレクトリ>` で件数を確認する。
 
 `recording:=false` は manager の起動を除外する。`recording_config` はコンテナ内の独自 ROS parameter YAML の絶対パス。設定ファイルは [atd_recording/config](../ros2_ws/src/atd_recording/config/) を基に作り、対象topic・保存先・空き容量等を起動時に指定する。記録は明示したtopicを対象にする。

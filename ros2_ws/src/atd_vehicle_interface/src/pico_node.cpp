@@ -4,6 +4,7 @@
 
 #include <chrono>
 #include <cmath>
+#include <cstddef>
 #include <memory>
 #include <string>
 
@@ -39,12 +40,17 @@ public:
     sysfs_ = declare_parameter<std::string>("sysfs_dir", "/sys/class/tty", fixed);
     dev_ = declare_parameter<std::string>("device_dir", "/dev", fixed);
     timeout_ = declare_parameter<double>("telemetry_timeout_s", 0.3, fixed);
+    const auto telemetry_depth = declare_parameter<int>("telemetry_qos_depth", 10, fixed);
     const int scan_ms = declare_parameter<int>("scan_period_ms", 1000, fixed);
     if (!std::isfinite(timeout_) || timeout_ < 0.05 || timeout_ > 5.0 || scan_ms < 100 || scan_ms > 10000) {
       throw std::invalid_argument("telemetry_timeout_s: .05..5, scan_period_ms: 100..10000");
     }
+    if (telemetry_depth < 1 || telemetry_depth > 100) {
+      throw std::invalid_argument("telemetry_qos_depth: 1..100");
+    }
     boot_id_ = std::to_string(std::chrono::system_clock::now().time_since_epoch().count()) + "-" + std::to_string(::getpid());
-    telemetry_pub_ = create_publisher<atd_interfaces::msg::PicoTelemetry>("vehicle/pico/telemetry", rclcpp::QoS(1).reliable());
+    telemetry_pub_ = create_publisher<atd_interfaces::msg::PicoTelemetry>(
+      "vehicle/pico/telemetry", rclcpp::QoS(static_cast<std::size_t>(telemetry_depth)).reliable());
     status_pub_ = create_publisher<std_msgs::msg::String>("vehicle/pico/status", rclcpp::QoS(1).reliable());
     // Poll faster than the 10 ms board interval to limit batching at the host timestamp.
     io_timer_ = create_wall_timer(std::chrono::milliseconds(5), [this]() {poll();});

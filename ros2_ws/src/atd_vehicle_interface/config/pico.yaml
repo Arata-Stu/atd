@@ -6,4 +6,5 @@
     sysfs_dir: /sys/class/tty
     device_dir: /dev
     telemetry_timeout_s: 0.3
+    telemetry_qos_depth: 10
     scan_period_ms: 1000

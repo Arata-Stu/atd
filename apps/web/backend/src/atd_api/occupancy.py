@@ -16,6 +16,7 @@ DIRECTORY = 'occupancy'
 DENSE_DIRECTORY = 'dense_pointcloud'
 PCD = 'pointcloud_map.pcd'
 MAP_MESH = 'mesh_before_adjustment.ply'
+RECONSTRUCTION = 'reconstruction.json'
 DOMAIN = 93
 MODEL_SETUP = 'ros2 run isaac_ros_foundationstereo_models_install install_foundationstereo_models.sh --eula --model_res low_res'
 
@@ -80,12 +81,32 @@ def dense_assets(folder):
     return metadata, path
 
 
+def reusable_occupancy_mesh(folder, frames_digest=None):
+    try:
+        mesh = confined(folder, f'{DIRECTORY}/{MAP_MESH}', exists=False)
+        if not mesh.is_file() or not mesh.stat().st_size:
+            return None
+        info = read_json(confined(folder, f'{DIRECTORY}/{RECONSTRUCTION}'))
+        if not isinstance(info, dict) or info.get('frame') != 'map' or not info.get('mesh_sha256'):
+            return None
+        if frames_digest is None:
+            frames_digest = digest(confined(folder, 'nvidia/' + FRAMES))
+        if info.get('frames_meta_sha256') == frames_digest:
+            return mesh, info['mesh_sha256']
+    except (ValueError, OSError):
+        return None
+    return None
+
+
 def dense_status(store, key):
     folder, doc = store.folder(key), store.load_map(key)
     try:
         saved = dense_assets(folder)
         if saved:
             return dict(ready=False, cloud=saved[0])
+        if (doc.get('source', {}).get('kind') == 'nvidia_offline' and doc.get('frame') == 'map'
+                and reusable_occupancy_mesh(folder)):
+            return dict(ready=True, cloud=None, reuse_occupancy_mesh=True)
         require_reconstruction_inputs(folder, doc)
         return dict(ready=True, cloud=None)
     except (ValueError, OSError) as error:
@@ -113,30 +134,16 @@ def relocate(value, run):
 
 
 @contextmanager
-def reconstruction(store, task, request, directory, label, *, overrides=()):
+def reconstruction_output(store, task, request, directory, label):
     key, revision = request['id'], request['revision']
     folder = store.folder(key)
     source = confined(folder, 'nvidia')
     frames_digest = digest(confined(source, FRAMES))
     with tempfile.TemporaryDirectory(prefix=f'.{directory}-', dir=store.maps_root) as temp:
         work = Path(temp)
-        run = work / 'nvidia'
-        task.log('既存の画像・姿勢を保護する作業コピーを作成しています')
-        _copy_tree(source, run, task.check)
-        for meta in (run / 'map_frames').rglob('frames_meta.json'):
-            task.check()
-            atomic_json(meta, relocate(read_json(meta), run))
-        shutil.rmtree(run / 'map_frames/depth', ignore_errors=True)
-        for name in (IMAGE, YAML, 'occupancy_map.png', 'occupancy_map.yaml', 'ground_plane.yaml',
-                     'mesh.ply', MAP_MESH, 'T_world_to_z0.json'):
-            (run / name).unlink(missing_ok=True)
-        task.run(['ros2', 'run', 'isaac_mapping_ros', 'create_map_offline.py', f'--map_dir={run}',
-                  '--depth_model=foundationstereo', '--fs_model_res=low_res', '--print_mode=all',
-                  *overrides, '--steps_to_run', 'depth', 'occupancy'],
-                 env=dict(os.environ, ROS_AUTOMATIC_DISCOVERY_RANGE='SYSTEM_DEFAULT', ROS_DOMAIN_ID=str(DOMAIN)))
         ready = work / 'publish'
         ready.mkdir()
-        yield run, ready, frames_digest
+        yield source, work / 'nvidia', ready, frames_digest
         with store.lock('maps'):
             task.check()
             if store.load_map(key)['revision'] != revision or digest(confined(source, FRAMES)) != frames_digest:
@@ -147,12 +154,35 @@ def reconstruction(store, task, request, directory, label, *, overrides=()):
             ready.rename(target)
 
 
+def run_reconstruction(task, source, run):
+    task.log('既存の画像・姿勢を保護する作業コピーを作成しています')
+    _copy_tree(source, run, task.check)
+    for meta in (run / 'map_frames').rglob('frames_meta.json'):
+        task.check()
+        atomic_json(meta, relocate(read_json(meta), run))
+    shutil.rmtree(run / 'map_frames/depth', ignore_errors=True)
+    for name in (IMAGE, YAML, 'occupancy_map.png', 'occupancy_map.yaml', 'ground_plane.yaml',
+                 'mesh.ply', MAP_MESH, 'T_world_to_z0.json'):
+        (run / name).unlink(missing_ok=True)
+    task.run(['ros2', 'run', 'isaac_mapping_ros', 'create_map_offline.py', f'--map_dir={run}',
+              '--depth_model=foundationstereo', '--fs_model_res=low_res', '--print_mode=all',
+              '--override', 'nvblox.fit_to_z0=false', '--steps_to_run', 'depth', 'occupancy'],
+             env=dict(os.environ, ROS_AUTOMATIC_DISCOVERY_RANGE='SYSTEM_DEFAULT', ROS_DOMAIN_ID=str(DOMAIN)))
+
+
 def generate(store, task, request):
     payload(store, request['id'], request['revision'])
-    with reconstruction(store, task, request, DIRECTORY, 'Occupancy Grid') as (run, ready, _):
+    with reconstruction_output(store, task, request, DIRECTORY, 'Occupancy Grid') as (source, run, ready, frames_digest):
+        run_reconstruction(task, source, run)
         helper = Path(__file__).resolve().parents[3] / 'processing/atd_processing/occupancy_metadata.py'
         task.run(['/usr/bin/python3', str(helper), str(run), str(ready)])
         shutil.move(confined(run, IMAGE), ready / IMAGE)
+        mesh = confined(run, MAP_MESH, exists=False)
+        if mesh.is_file() and mesh.stat().st_size:
+            task.check()
+            atomic_json(ready / RECONSTRUCTION, dict(frame='map', frames_meta_sha256=frames_digest,
+                                                    mesh_sha256=digest(mesh)))
+            mesh.rename(ready / MAP_MESH)
     return dict(map=request['id'], occupancy_ready=True)
 
 
@@ -161,11 +191,17 @@ def generate_dense(store, task, request):
 
     key = request['id']
     dense_payload(store, key, request['revision'])
-    with reconstruction(store, task, request, DENSE_DIRECTORY, '3D 点群地図',
-                        overrides=('--override', 'nvblox.fit_to_z0=false')) as (run, ready, frames_digest):
-        mesh = confined(run, MAP_MESH, exists=False)
-        if not mesh.is_file():
-            raise ValueError('Nvblox の地面合わせ前メッシュがありません。地図作成ログを確認してください')
+    with reconstruction_output(store, task, request, DENSE_DIRECTORY, '3D 点群地図') as (source, run, ready, frames_digest):
+        saved = reusable_occupancy_mesh(source.parent, frames_digest)
+        if saved and digest(saved[0]) == saved[1]:
+            mesh = saved[0]
+            task.log('Occupancy Grid 作成時の地面合わせ前メッシュを再利用します')
+        else:
+            require_reconstruction_inputs(source.parent, store.load_map(key))
+            run_reconstruction(task, source, run)
+            mesh = confined(run, MAP_MESH, exists=False)
+            if not mesh.is_file():
+                raise ValueError('Nvblox の地面合わせ前メッシュがありません。地図作成ログを確認してください')
         task.check()
         task.log('地面合わせ前のメッシュから map 座標の XYZ PCD を作成しています')
         metadata = export_pointcloud(mesh, ready / PCD)

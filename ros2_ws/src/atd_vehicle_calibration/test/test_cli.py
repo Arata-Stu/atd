@@ -4,10 +4,30 @@ from importlib.util import find_spec
 import json
 from pathlib import Path
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
 from atd_vehicle_calibration.cli import check_bag, main, source_info
+from atd_vehicle_calibration.pico_bag_quality import sequence_stats
+
+
+class PicoBagQualityTests(unittest.TestCase):
+    def test_counts_short_gaps_and_wrap_without_counting_reconnect(self):
+        samples = [
+            SimpleNamespace(serial='pico', instance_id=session, sequence_number=number)
+            for session, number in [('a', 0xfffffffd), ('a', 0xffffffff), ('a', 0), ('a', 0),
+                                    ('a', 3), ('b', 1000), ('b', 1001)]
+        ]
+        result = sequence_stats(samples)
+        self.assertEqual((result['received'], result['missing'], result['sessions'], result['duplicates']), (6, 3, 2, 1))
+        self.assertEqual(result['gap_lengths'], {1: 1, 2: 1})
+        self.assertAlmostEqual(result['loss_percent'], 100 / 3)
+
+    def test_rejects_sequence_regression_in_same_session(self):
+        samples = [SimpleNamespace(serial='pico', instance_id='a', sequence_number=n) for n in (10, 9)]
+        with self.assertRaisesRegex(ValueError, '逆行'):
+            sequence_stats(samples)
 
 
 class CalibrationRunTests(unittest.TestCase):

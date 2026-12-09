@@ -1,3 +1,4 @@
+from hashlib import sha256
 import struct
 from pathlib import Path
 from shutil import copyfile
@@ -12,6 +13,7 @@ from atd_api.main import create_app
 from atd_api.offline import blank
 from atd_api.store import atomic_json, read_json
 from atd_processing.dense_pointcloud import export_pointcloud
+from atd_processing.occupancy_metadata import publish_metadata
 
 
 def read_xyz_pcd(path):
@@ -89,6 +91,73 @@ def test_existing_pcd_is_preserved(tmp_path):
     with pytest.raises(FileExistsError):
         export_pointcloud(mesh, pcd)
     assert pcd.read_bytes() == b'existing'
+
+
+def test_dense_map_reuses_mesh_published_by_occupancy_job(tmp_path, monkeypatch):
+    app = create_app(tmp_path / 'record', tmp_path / 'results')
+    store = app.state.store
+    folder = store.maps_root / 'track'
+    atomic_json(folder / 'hdmap/map.json', dict(blank('track'), source={'kind': 'nvidia_offline'}))
+    frames = folder / 'nvidia' / occupancy.FRAMES
+    atomic_json(frames, {'image': '/old/map_frames/rectified/left.png'})
+    (frames.parent / 'left.png').write_bytes(b'image')
+    engine = tmp_path / 'workspace/isaac_ros_assets/models/foundationstereo/deployable_v2.0/foundationstereo_320x736.engine'
+    engine.parent.mkdir(parents=True)
+    engine.write_bytes(b'engine')
+    monkeypatch.setenv('ISAAC_ROS_WS', str(tmp_path / 'workspace'))
+    monkeypatch.setattr(occupancy.shutil, 'which', lambda _: '/opt/ros/lyrical/bin/ros2')
+
+    mesh_data = (b'ply\nformat ascii 1.0\nelement vertex 1\nproperty float x\n'
+                 b'property float y\nproperty float z\nend_header\n1.0 2.0 3.0\n')
+    image_data = b'\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR' + struct.pack('>II', 20, 30)
+    commands = []
+
+    def reconstruct(args, env=None):
+        commands.append(args[0])
+        if args[0] == 'ros2':
+            assert args[-3:] == ['--steps_to_run', 'depth', 'occupancy']
+            assert args[args.index('--override') + 1] == 'nvblox.fit_to_z0=false'
+            work = Path(next(arg.split('=', 1)[1] for arg in args if arg.startswith('--map_dir=')))
+            (work / occupancy.MAP_MESH).write_bytes(mesh_data)
+            (work / occupancy.IMAGE).write_bytes(image_data)
+            (work / occupancy.YAML).write_text(f'image: {occupancy.IMAGE}\norigin: [0, 0, 0]\nresolution: 0.05\n')
+        else:
+            assert Path(args[1]).name == 'occupancy_metadata.py'
+            publish_metadata(Path(args[2]), Path(args[3]))
+
+    task = SimpleNamespace(check=lambda: None, log=lambda _: None, run=reconstruct)
+    request = {'id': 'track', 'revision': 1}
+    assert worker.execute(store, task, 'occupancy', request) == {'map': 'track', 'occupancy_ready': True}
+    assert commands == ['ros2', '/usr/bin/python3']
+    overlay = folder / occupancy.DIRECTORY
+    mesh = overlay / occupancy.MAP_MESH
+    assert mesh.read_bytes() == mesh_data
+    reconstruction = read_json(overlay / 'reconstruction.json')
+    assert reconstruction['frame'] == 'map'
+    assert reconstruction['frames_meta_sha256'] == sha256(frames.read_bytes()).hexdigest()
+    assert reconstruction['mesh_sha256'] == sha256(mesh_data).hexdigest()
+
+    engine.unlink()
+    client = TestClient(app)
+    route = '/api/maps/track/dense-pointcloud'
+    expected = {'ready': True, 'cloud': None, 'reuse_occupancy_mesh': True}
+    assert client.get(route).json() == expected
+    mesh.write_bytes(mesh_data.replace(b'1.0 2.0 3.0', b'2.0 2.0 3.0'))
+    with pytest.raises(ValueError, match='FoundationStereo'):
+        worker.execute(store, task, 'dense_pointcloud', request)
+    assert client.get(route + '/file').status_code == 404
+    mesh.write_bytes(mesh_data)
+    original_frames = frames.read_bytes()
+    atomic_json(frames, {'image': '/old/map_frames/rectified/left.png', 'updated': True})
+    assert client.get(route).json()['ready'] is False
+    frames.write_bytes(original_frames)
+    assert client.get(route).json() == expected
+
+    assert worker.execute(store, task, 'dense_pointcloud', request) == {'map': 'track', 'point_count': 1}
+    assert commands == ['ros2', '/usr/bin/python3']
+    np.testing.assert_array_equal(read_xyz_pcd(folder / occupancy.DENSE_DIRECTORY / occupancy.PCD), [[1, 2, 3]])
+    assert client.get('/api/maps/track/occupancy/image').content == image_data
+    assert mesh.read_bytes() == mesh_data
 
 
 @pytest.mark.parametrize('mesh_generated', [True, False])

@@ -81,7 +81,9 @@ export function PreparationPanel({ doc, options, loading, error, pointcloudReady
         action={pcd ? undefined : '3D 点群を作成'} onAction={onDensePointCloud} disabled={workLocked || !densePointCloud?.ready}
         downloadHref={pcd && doc ? `/api/maps/${encodeURIComponent(doc.id)}/dense-pointcloud/file` : undefined}
         detail={pcd ? `${pcd.point_count.toLocaleString()} 点 · ボクセル ${pcd.voxel_size_m} m`
-          : densePointCloud?.issue || '地図の姿勢と深度から XYZ の PCD を作成します。'}/>
+          : densePointCloud?.issue || (densePointCloud?.reuse_occupancy_mesh
+            ? 'Occupancy Grid 作成時のメッシュを XYZ の PCD に変換します。'
+            : '保存画像の深度と地図の姿勢から XYZ の PCD を作成します。')}/>
     </ol>
     {offlineJob && offlineJob.id !== stageJob?.id && <p className="small-note">{offlineJob.title}（{STATUS[offlineJob.status] ?? offlineJob.status}）</p>}
   </section>;

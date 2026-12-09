@@ -12,6 +12,12 @@ def start(context):
     parameters = [LaunchConfiguration('config').perform(context)]
     overrides = {name: LaunchConfiguration(name).perform(context) for name in ('serial', 'sensor_path')}
     parameters.append({name: value for name, value in overrides.items() if value})
+    depth = LaunchConfiguration('telemetry_qos_depth').perform(context)
+    if depth:
+        value = int(depth)
+        if not 1 <= value <= 100:
+            raise ValueError('telemetry_qos_depth は 1〜100 の整数を指定してください')
+        parameters[-1]['telemetry_qos_depth'] = value
     namespace = LaunchConfiguration('namespace').perform(context)
     if LaunchConfiguration('composed').perform(context) == 'true':
         component = ComposableNode(
@@ -35,6 +41,7 @@ def generate_launch_description():
         DeclareLaunchArgument('config', default_value=str(config)),
         DeclareLaunchArgument('serial', default_value=''),
         DeclareLaunchArgument('sensor_path', default_value=''),
+        DeclareLaunchArgument('telemetry_qos_depth', default_value=''),
         DeclareLaunchArgument('namespace', default_value=''),
         DeclareLaunchArgument('target_container', default_value=''),
         DeclareLaunchArgument('composed', default_value='true', choices=['true', 'false']),

@@ -55,7 +55,7 @@ ros2 run atd_vehicle_calibration compare_pico_bags "/data/record/rosbags/<深さ
 
 各 bag のメタデータに記録された配信深さ、同一 Pico 接続内の連番欠落率と欠落件数、最長の連続欠落、接続区間数が表示される。接続の切り替えは欠落率の集計から外す。出力を機械処理するときは `--json` を指定する。
 
-標準の `inputs`、`mapping`、`calibration` は、配信中の `/localization/rpm_imu/odom`（`nav_msgs/msg/Odometry`）を任意 topic として記録する。地図なしの `manual` でも、RPM 校正済みでジャイロと回転パルスがそろえば収録できる。記録後は `ros2 bag info <bagディレクトリ>` で件数を確認する。
+同梱の全設定で、D455 の生の加速度・ジャイロと統合 IMU、RPM のエッジ数・周期を含む `/vehicle/pico/telemetry`、RPM＋IMU EKF の `/localization/rpm_imu/odom` を記録対象に含める。実際に入るのは配信されたデータ。EKF の odom は地図なしの `manual` でも、RPM 校正値、ジャイロ、取付 TF、回転パルスがそろうと収録できる。`mapping` と `inputs` は IMU を OFF にしても、各プロファイルの条件を満たせば記録できる。`calibration` は生の加速度・ジャイロと Pico テレメトリ、`experiment_full` は生の加速度・ジャイロ、`ndt_replay` は EKF odom をそれぞれ必須とする。記録後は `ros2 bag info <bagディレクトリ>` で件数を確認する。
 
 `recording:=false` は manager の起動を除外する。`recording_config` はコンテナ内の独自 ROS parameter YAML の絶対パス。設定ファイルは [atd_recording/config](../ros2_ws/src/atd_recording/config/) を基に作り、対象topic・保存先・空き容量等を起動時に指定する。記録は明示したtopicを対象にする。
 
@@ -156,14 +156,14 @@ Jetson で停止状態の車両を使い、トピック構成 2 種類とキャ�
 
 | `mode` | bag の記録対象 |
 | --- | --- |
-| `limited` | 左右 IR と CameraInfo、`/tf`・`/tf_static`、D455・Jetson の診断 |
-| `full` | limited の全対象に RGB、Depth と各 CameraInfo、加速度、ジャイロを追加。結合 IMU は配信時に記録 |
+| `limited` | 左右 IR と CameraInfo、`/tf`・`/tf_static`、D455・Jetson の診断。IMU・RPM・EKF odom は配信時に収録 |
+| `full` | limited の全対象に RGB、Depth と各 CameraInfo を追加。生の加速度・ジャイロも必須 |
 
 両条件で RGB・Depth・IMU の配信を有効にする。これで録画対象を絞る効果を比較できる。D455 が全ストリーム同時構成を受け付けない場合は、対応するモードを選んで両条件に適用し、IR の実設定 FPS を控える。カメラ側も OFF にした場合の効果は別の試行として測る。Jetson 負荷解析に必要な jtop は既定の有効状態で使う。
 
 ### 6 条件を連続実行
 
-既存の bringup を終了し、停車状態で Jetson ホストから実行する。試験中は Jetson の走行指令と Joy・プロポの操作イベント生成を無効にする。スクリプトが録画開始・停止を要求し、各条件でストリーム準備、キャッシュ適用値、保存結果を確認してから次へ進む。
+既存の bringup を終了し、停車状態で Jetson ホストから実行する。試験中は Jetson の走行指令と Joy・プロポの操作イベント生成を無効にする。この自動試験では Pico 受信も無効なので、RPM と EKF odom は配信されない。スクリプトが録画開始・停止を要求し、各条件でストリーム準備、キャッシュ適用値、保存結果を確認してから次へ進む。
 
 ```bash
 atd python ros run -- python /workspaces/atd/scripts/tools/recording_cache_experiment.py

@@ -10,6 +10,7 @@ from unittest.mock import patch
 import yaml
 
 PACKAGE = Path(__file__).resolve().parents[1]
+IMU_TOPICS = {'/camera/camera/' + suffix for suffix in ('accel/sample', 'gyro/sample', 'imu')}
 
 
 class RecordingContractTest(unittest.TestCase):
@@ -44,7 +45,6 @@ class RecordingContractTest(unittest.TestCase):
                 self.assertIn('/vehicle/joy_drive/status', best_effort)
                 self.assertIn('/localization/status', topics)
                 self.assertNotIn('/localization/status', required)
-                self.assertIn('/localization/rpm_imu/odom', topics)
                 self.assertNotIn('/localization/rpm_imu/odom', required)
                 self.assertIn('/system/jetson/diagnostics', topics)
                 self.assertNotIn('/system/jetson/diagnostics', required)
@@ -53,7 +53,14 @@ class RecordingContractTest(unittest.TestCase):
                 autonomous = {'/planning/status', '/control/status', '/control/speed_status', '/vehicle/auto_drive/status'}
                 self.assertTrue(autonomous <= set(topics))
                 self.assertTrue(autonomous.isdisjoint(required))
-                self.assertTrue({'/camera/camera/accel/sample', '/camera/camera/imu'} <= best_effort)
+
+    def test_all_bundled_configs_record_imu_rpm_and_ekf_odometry(self):
+        for path in sorted((PACKAGE / 'config').glob('*.yaml')):
+            with self.subTest(config=path.stem):
+                config = self.config(path.stem)
+                self.assertTrue(IMU_TOPICS <= set(config['best_effort_topics']))
+                self.assertTrue(IMU_TOPICS | {'/vehicle/pico/telemetry', '/localization/rpm_imu/odom'}
+                                <= set(config['topics']))
 
     def test_mapping_requires_stereo_and_static_tf(self):
         config = self.config('mapping')
@@ -74,9 +81,9 @@ class RecordingContractTest(unittest.TestCase):
         self.assertFalse(self.config('mapping').get('trace_stereo_receives', False))
         self.assertEqual(limited['required_topics'], self.config('mapping')['required_topics'])
         self.assertEqual(set(limited['topics']) - set(limited['required_topics']),
-                         {'/tf', '/diagnostics', '/system/jetson/diagnostics'})
-        extra = ('color/image_raw', 'color/camera_info', 'accel/sample', 'gyro/sample', 'imu',
-                 'depth/image_rect_raw', 'depth/camera_info')
+                         IMU_TOPICS | {'/tf', '/diagnostics', '/system/jetson/diagnostics',
+                                       '/vehicle/pico/telemetry', '/localization/rpm_imu/odom'})
+        extra = ('color/image_raw', 'color/camera_info', 'depth/image_rect_raw', 'depth/camera_info')
         self.assertEqual(set(full['topics']) - set(limited['topics']),
                          {'/camera/camera/' + topic for topic in extra})
         for config in (limited, full):
@@ -99,7 +106,7 @@ class RecordingContractTest(unittest.TestCase):
         config = self.config('inputs')
         self.assertFalse(config.get('required_topics', []))
         self.assertEqual({topic for topic in config['topics'] if topic.startswith('/camera/')},
-                         {'/camera/camera/accel/sample', '/camera/camera/imu'})
+                         IMU_TOPICS)
         self.assertNotIn('/recording/status', config['topics'])
 
     def launch_module(self):

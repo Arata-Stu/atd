@@ -8,7 +8,9 @@
       - /camera/camera/depth/camera_info
       - /localization/rpm_imu/odom
       - /tf_static
+      - /camera/camera/accel/sample
       - /camera/camera/gyro/sample
+      - /camera/camera/imu
       - /vehicle/pico/telemetry
       - /diagnostics
       - /system/jetson/diagnostics
@@ -25,6 +27,8 @@
     best_effort_topics:
       - /camera/camera/depth/image_rect_raw
       - /camera/camera/depth/camera_info
+      - /camera/camera/accel/sample
       - /camera/camera/gyro/sample
+      - /camera/camera/imu
     transient_local_topics:
       - /tf_static

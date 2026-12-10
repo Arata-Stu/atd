@@ -17,7 +17,9 @@ ros2 launch atd_recording recording.launch.py profile:=inputs
 | --- | --- | --- |
 | mapping | 左右 IR Image / CameraInfo、`/tf_static` | RGB、IMU、動的 TF、Joy / プロポ / Pico / 車体設定の状態 |
 | calibration | mapping の必須 topic、accel / gyro sample、Pico telemetry | TF、入力・状態 |
-| inputs | カメラ不要。保存成功には記録メッセージが必要 | TF、Joy / プロポ / Pico / 車体設定の状態、起動中の D455 加速度・自己位置状態 |
+| inputs | カメラ不要。保存成功には記録メッセージが必要 | TF、Joy / プロポ / Pico / 車体設定の状態、D455 IMU、自己位置状態 |
+
+同梱の全設定で、生の加速度・ジャイロと統合 IMU、RPM のエッジ数・周期を含む `/vehicle/pico/telemetry`、`/localization/rpm_imu/odom` を記録対象に含める。`calibration` では IMU 生データと Pico テレメトリ、`experiment_full` では IMU 生データ、`ndt_replay` では EKF odom が必須。各設定の残りの必須 topic は [config](config/) を参照する。
 
 `topics` に列挙した topic だけを購読する。後から出現する任意 topic は rosbag2 の discovery で取得する。自身の `/recording/status` は記録対象にできない。inputs の空 bag が自身の状態通知だけで成功することを防ぐ。
 
@@ -25,7 +27,7 @@ ros2 launch atd_recording recording.launch.py profile:=inputs
 
 ## 入力と状態
 
-各プロファイルは起動中の `/localization/status` を記録する。自己位置ノードが追跡中に報告する `speed_mps` は、そのステレオ観測時刻における車体前方を正とする速度 [m/s]。D455 の加速度には `/camera/camera/accel/sample`、統合 IMU 設定では `/camera/camera/imu` と、取付姿勢を特定する `/tf_static` を使う。地図を使わずに記録し、走行後のステレオ VO で速度を得る場合は、左右 IR 画像と CameraInfo を含む `mapping` または `calibration` を選ぶ。
+標準の3プロファイルは起動中の `/localization/status` を記録する。自己位置ノードが追跡中に報告する `speed_mps` は、そのステレオ観測時刻における車体前方を正とする速度 [m/s]。D455 の加速度には `/camera/camera/accel/sample`、統合 IMU 設定では `/camera/camera/imu` と、取付姿勢を特定する `/tf_static` を使う。地図を使わずに記録し、走行後のステレオ VO で速度を得る場合は、左右 IR 画像と CameraInfo を含む `mapping` または `calibration` を選ぶ。
 
 - `/teleop/events`、`atd_interfaces/msg/OperatorEvent`、`source=joy`
 - `/rc/events`、同型、`source=propo`

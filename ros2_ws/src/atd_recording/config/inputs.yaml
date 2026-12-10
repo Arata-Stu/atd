@@ -22,6 +22,7 @@
       - /control/speed_status
       - /vehicle/auto_drive/status
       - /camera/camera/accel/sample
+      - /camera/camera/gyro/sample
       - /camera/camera/imu
       - /vehicle/pico/telemetry
       - /vehicle/pico/status
@@ -30,6 +31,7 @@
       - /vehicle/layout/status
     best_effort_topics:
       - /camera/camera/accel/sample
+      - /camera/camera/gyro/sample
       - /camera/camera/imu
       - /joy/raw
       - /vehicle/joy_drive/status

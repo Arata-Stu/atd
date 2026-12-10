@@ -4,9 +4,11 @@
 #include "typed_bag_message.hpp"
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
@@ -27,10 +29,13 @@
 #include <nlohmann/json.hpp>
 #include <pcl/conversions.h>
 #include <pcl/io/pcd_io.h>
+#include <rcl_interfaces/msg/parameter_descriptor.hpp>
 #include <rclcpp/rclcpp.hpp>
 #include <rosbag2_transport/reader_writer_factory.hpp>
 #include <sensor_msgs/msg/camera_info.hpp>
 #include <sensor_msgs/msg/image.hpp>
+#include <sensor_msgs/msg/point_cloud2.hpp>
+#include <sensor_msgs/msg/point_field.hpp>
 #include <tf2/buffer_core.hpp>
 #include <tf2_msgs/msg/tf_message.hpp>
 
@@ -40,8 +45,10 @@ namespace
 {
 using Clock = std::chrono::steady_clock;
 using PointCloud = pcl::PointCloud<pcl::PointXYZ>;
+using CloudMessage = sensor_msgs::msg::PointCloud2;
 using Image = sensor_msgs::msg::Image;
 using Info = sensor_msgs::msg::CameraInfo;
+using Stamp = builtin_interfaces::msg::Time;
 using Transform = geometry_msgs::msg::TransformStamped;
 using Json = nlohmann::json;
 namespace fs = std::filesystem;
@@ -63,6 +70,11 @@ struct Config
     depth = node.declare_parameter<std::string>("depth_topic", "/camera/camera/depth/image_rect_raw");
     info = node.declare_parameter<std::string>("camera_info_topic", "/camera/camera/depth/camera_info");
     odom = node.declare_parameter<std::string>("odom_topic", "/localization/rpm_imu/odom");
+    rcl_interfaces::msg::ParameterDescriptor startup_only;
+    startup_only.read_only = true;
+    visualization = node.declare_parameter("visualization", false, startup_only);
+    visualization_wait_for_subscribers = node.declare_parameter(
+      "visualization_wait_for_subscribers", false, startup_only);
     const auto x = node.declare_parameter("initial_x", 0.);
     const auto y = node.declare_parameter("initial_y", 0.);
     const auto z = node.declare_parameter("initial_z", 0.);
@@ -107,6 +119,7 @@ struct Config
   double rate{}, start{}, duration{}, resolution{}, leaf{}, min_depth{}, max_depth{};
   double inlier_distance{}, min_inliers{}, min_geometry{}, max_translation{}, max_yaw{}, odom_gap{};
   int max_points{}, iterations{}, min_points{};
+  bool visualization{}, visualization_wait_for_subscribers{};
   Eigen::Isometry3f initial_pose;
 };
 
@@ -216,13 +229,19 @@ struct FrameResult
   std::optional<Match> match;
 };
 
+struct VisualizationFrame
+{
+  PointCloud::ConstPtr scan;
+  Eigen::Matrix4f prior;
+};
+
 class Runner
 {
 public:
   Runner(const Config & config, const RecordedInputs & recorded, Matcher & matcher, const QualityMap & quality)
   : config_(config), recorded_(recorded), matcher_(matcher), quality_(quality) {}
 
-  FrameResult process(const Image & image, const Info * camera)
+  FrameResult process(const Image & image, const Info * camera, VisualizationFrame * view)
   {
     FrameResult result;
     const auto stamp = input_stamp_ns(image.header.stamp);
@@ -263,6 +282,10 @@ public:
     const Eigen::Matrix4f guess = prior_->second * odom->odom_from_base;
     if (!rigid_pose(guess)) {result.status = "invalid_prior"; return result;}
 
+    if (view) {
+      view->scan = projected.cloud;
+      view->prior = guess;
+    }
     result.match = matcher_.align(projected.cloud, guess);
     const auto & match = *result.match;
     if (!rigid_pose(match.pose)) {
@@ -300,6 +323,151 @@ private:
   std::optional<std::pair<std::string, Eigen::Matrix4f>> prior_;
   std::optional<int64_t> last_stamp_;
   int64_t anchor_stamp_{};
+};
+
+std::unique_ptr<CloudMessage> visualization_cloud(const Stamp & stamp,
+  const PointCloud * cloud = nullptr, const Eigen::Matrix4f * pose = nullptr)
+{
+  constexpr uint32_t point_bytes = 3 * sizeof(float);
+  const auto points = cloud ? cloud->size() : 0;
+  if (points > std::numeric_limits<uint32_t>::max() / point_bytes) {
+    throw std::runtime_error("点群が PointCloud2 の型で表せるサイズを超えています");
+  }
+  auto message = std::make_unique<CloudMessage>();
+  message->header.frame_id = "map";
+  message->header.stamp = stamp;
+  message->width = static_cast<uint32_t>(points);
+  message->height = 1;
+  message->point_step = point_bytes;
+  message->row_step = message->width * point_bytes;
+  message->is_dense = true;
+  const uint16_t endian = 1;
+  message->is_bigendian = *reinterpret_cast<const unsigned char *>(&endian) == 0;
+  for (const auto * name : {"x", "y", "z"}) {
+    auto & field = message->fields.emplace_back();
+    field.name = name;
+    field.offset = (message->fields.size() - 1) * sizeof(float);
+    field.datatype = sensor_msgs::msg::PointField::FLOAT32;
+    field.count = 1;
+  }
+  if (points == 0) {return message;}
+
+  // Write XYZ into the outbound message without a transformed PCL cloud or padding.
+  message->data.resize(message->row_step);
+  auto * out = message->data.data();
+  for (const auto & point : *cloud) {
+    Eigen::Vector3f xyz = point.getVector3fMap();
+    if (pose) {xyz = pose->block<3, 3>(0, 0) * point.getVector3fMap() + pose->block<3, 1>(0, 3);}
+    std::memcpy(out, xyz.data(), point_bytes);
+    out += point_bytes;
+  }
+  return message;
+}
+
+class ReplayVisualization
+{
+  using Publisher = rclcpp::Publisher<CloudMessage>;
+  struct ScanLayer
+  {
+    Publisher::SharedPtr publisher;
+    bool has_points{};
+  };
+
+public:
+  explicit ReplayVisualization(rclcpp::Node & node)
+  {
+    const auto qos = rclcpp::QoS(1).reliable().transient_local();
+    rclcpp::PublisherOptions options;
+    options.use_intra_process_comm = rclcpp::IntraProcessSetting::Disable;
+    map_ = node.create_publisher<CloudMessage>("/atd/ndt_replay/map", qos, options);
+    prior_.publisher = node.create_publisher<CloudMessage>("/atd/ndt_replay/scan_prior", qos, options);
+    aligned_.publisher = node.create_publisher<CloudMessage>("/atd/ndt_replay/scan_aligned", qos, options);
+    rejected_.publisher = node.create_publisher<CloudMessage>("/atd/ndt_replay/scan_rejected", qos, options);
+    static_tf_ = node.create_publisher<tf2_msgs::msg::TFMessage>("/tf_static", qos, options);
+  }
+
+  void start(rclcpp::Node & node, const PointCloud & map, const Config & config)
+  {
+    if (config.visualization_wait_for_subscribers) {
+      const auto deadline = Clock::now() + std::chrono::seconds(8);
+      while (rclcpp::ok() && !viewers_connected() && Clock::now() < deadline) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(25));
+      }
+      if (rclcpp::ok() && !viewers_connected()) {
+        RCLCPP_WARN(node.get_logger(), "RViz のスキャン購読を確認できないまま再生を開始します");
+      }
+    }
+    if (!rclcpp::ok()) {return;}
+
+    // Declare the fixed frame for RViz using the user-supplied initial base pose.
+    tf2_msgs::msg::TFMessage transforms;
+    auto & tf = transforms.transforms.emplace_back();
+    tf.header.frame_id = "map";
+    tf.child_frame_id = "ndt_replay_initial_base";
+    const auto xyz = config.initial_pose.translation();
+    const Eigen::Quaternionf q(config.initial_pose.rotation());
+    tf.transform.translation.x = xyz.x();
+    tf.transform.translation.y = xyz.y();
+    tf.transform.translation.z = xyz.z();
+    tf.transform.rotation.x = q.x();
+    tf.transform.rotation.y = q.y();
+    tf.transform.rotation.z = q.z();
+    tf.transform.rotation.w = q.w();
+    static_tf_->publish(transforms);
+    map_->publish(visualization_cloud(Stamp{}, &map));
+    for (const auto * layer : {&prior_, &aligned_, &rejected_}) {
+      // A preceding backend may have left its final scan visible in RViz.
+      layer->publisher->publish(visualization_cloud(Stamp{}));
+    }
+  }
+
+  void publish_frame(const Stamp & stamp, const VisualizationFrame & view, const FrameResult & result)
+  {
+    const auto * scan = view.scan.get();
+    publish_scan(prior_, stamp, scan, scan ? &view.prior : nullptr);
+    const bool has_match = scan && result.match && result.common_gate != "invalid_match_pose";
+    const auto * pose = has_match ? &result.match->pose : nullptr;
+    const bool accepted = result.status == "accepted";
+    publish_scan(aligned_, stamp, accepted && has_match ? scan : nullptr, pose);
+    publish_scan(rejected_, stamp, !accepted && has_match ? scan : nullptr, pose);
+  }
+
+  void flush(rclcpp::Node & node) const
+  {
+    const std::array<const rclcpp::PublisherBase *, 5> publishers{
+      map_.get(), prior_.publisher.get(), aligned_.publisher.get(), rejected_.publisher.get(), static_tf_.get()};
+    const auto deadline = Clock::now() + std::chrono::milliseconds(500);
+    try {
+      for (const auto * publisher : publishers) {
+        if (!rclcpp::ok() || !publisher->get_subscription_count()) {continue;}
+        const auto remaining = std::max(Clock::duration::zero(), deadline - Clock::now());
+        if (!publisher->wait_for_all_acked(remaining)) {
+          RCLCPP_WARN(node.get_logger(), "可視化の最終メッセージの受信確認がタイムアウトしました");
+          return;
+        }
+      }
+    } catch (const std::exception & error) {
+      RCLCPP_WARN(node.get_logger(), "可視化の最終メッセージの受信確認に失敗しました: %s", error.what());
+    }
+  }
+
+private:
+  bool viewers_connected() const
+  {
+    return prior_.publisher->get_subscription_count() || aligned_.publisher->get_subscription_count() ||
+           rejected_.publisher->get_subscription_count();
+  }
+
+  static void publish_scan(ScanLayer & layer, const Stamp & stamp, const PointCloud * scan,
+    const Eigen::Matrix4f * pose)
+  {
+    if (scan || layer.has_points) {layer.publisher->publish(visualization_cloud(stamp, scan, pose));}
+    layer.has_points = scan != nullptr;
+  }
+
+  Publisher::SharedPtr map_;
+  ScanLayer prior_, aligned_, rejected_;
+  rclcpp::Publisher<tf2_msgs::msg::TFMessage>::SharedPtr static_tf_;
 };
 
 // Local, typed ROS transport; no serialized image publisher or inter-process image hop.
@@ -468,6 +636,11 @@ void run(const std::shared_ptr<rclcpp::Node> & node)
   Runner runner(config, recorded, *matcher, quality);
   IntraProcessInput input(node, config);
   input.wait_for_connection();
+  std::optional<ReplayVisualization> visualization;
+  if (config.visualization) {
+    visualization.emplace(*node);
+    visualization->start(*node, *map, config);
+  }
 
   reader = open_reader(config);
   rosbag2_storage::StorageFilter filter;
@@ -485,6 +658,7 @@ void run(const std::shared_ptr<rclcpp::Node> & node)
   std::optional<int64_t> first_receive;
   Clock::time_point replay_start, last_result;
   size_t frames = 0, matched = 0, accepted = 0;
+  double visualization_ms = 0.;
   while (rclcpp::ok() && reader->has_next()) {
     const auto item = reader->read_next();
     if (item->topic_name != config.depth) {continue;}
@@ -506,7 +680,8 @@ void run(const std::shared_ptr<rclcpp::Node> & node)
     const auto sent = Clock::now();
     input.depth(std::move(image));
     const auto received = Clock::now();
-    const auto result = runner.process(input.image(), input.camera());
+    VisualizationFrame view;
+    const auto result = runner.process(input.image(), input.camera(), visualization ? &view : nullptr);
     last_result = Clock::now();
     ++frames;
     matched += result.match.has_value();
@@ -514,6 +689,11 @@ void run(const std::shared_ptr<rclcpp::Node> & node)
     write_frame(csv, frames, stamp, item->recv_timestamp, result, deserialize,
       milliseconds(received - sent), milliseconds(last_result - sent),
       milliseconds(last_result - due), milliseconds(last_result - replay_start));
+    if (visualization) {
+      const auto view_start = Clock::now();
+      visualization->publish_frame(stamp > 0 ? input.image().header.stamp : Stamp{}, view, result);
+      visualization_ms += milliseconds(Clock::now() - view_start);
+    }
   }
   csv.close();
   if (!rclcpp::ok()) {throw std::runtime_error("NDT replay を中断しました");}
@@ -525,11 +705,13 @@ void run(const std::shared_ptr<rclcpp::Node> & node)
     {"initial_anchor_stamp_ns", runner.anchor_stamp() ? Json(runner.anchor_stamp()) : Json(nullptr)},
     {"prior_mode", "fixed_initial_map_pose_and_open_loop_odom"}, {"depth_transport", "typed_intra_process"},
     {"input_payload_storage", "host"}, {"point_projection", "cpu"}, {"bag_decode", "cdr_to_typed_image"},
-    {"reported_transfers", "adapter_explicit_only"}});
+    {"reported_transfers", "adapter_explicit_only"}, {"visualization_enabled", config.visualization},
+    {"visualization_publish_total_ms", config.visualization ? Json(visualization_ms) : Json(nullptr)}});
   std::ofstream details(directory / "manifest.json");
   details.exceptions(std::ios::badbit | std::ios::failbit);
   details << manifest.dump(2) << '\n';
   details.close();
+  if (visualization) {visualization->flush(*node);}
   std::cout << config.backend << " NDT replay: " << accepted << '/' << frames << " pose updates\n";
 }
 }  // namespace

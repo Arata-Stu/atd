@@ -24,6 +24,7 @@ from .replay_dds import replay_dds_profile
 from .replay_inputs import independent_bag, inspect_inputs
 from .replay_report import TrackingReport
 from .replay_player import TypedBagInput, _check_publishers, _connection_issues, _endpoints, resume_when_connected
+from .replay_viewer import start_rviz
 
 STATUS = '/localization/status'
 DOMAIN = 95
@@ -116,22 +117,6 @@ def trace_connections(node):
             missing.extend(_connection_issues(topic, publishers, _endpoints(subscribers, kind, consumer),
                                                source, consumer))
     return missing
-
-
-def start_rviz(domain):
-    from ament_index_python.packages import get_package_share_directory
-
-    if not (os.environ.get('DISPLAY') or os.environ.get('WAYLAND_DISPLAY')):
-        raise ValueError('RViz の画面出力先がありません。Notebook のデスクトップから atd dev を起動してください')
-    if not shutil.which('rviz2'):
-        raise ValueError('Notebook コンテナに rviz2 が見つかりません')
-    config = Path(get_package_share_directory('atd_localization')) / 'config/fixed_map_replay.rviz'
-    if not config.is_file():
-        raise ValueError(f'RViz 設定がありません: {config}。atd-build --packages-up-to atd_localization を実行してください')
-    return subprocess.Popen(['rviz2', '-d', str(config), '--ros-args', '-p', 'use_sim_time:=true',
-                             '-r', '__node:=rviz2'],
-                            env=dict(os.environ, ROS_DOMAIN_ID=str(domain), ROS_STATIC_PEERS=''),
-                            stdin=subprocess.DEVNULL, start_new_session=True)
 
 
 def check_rviz(rviz):

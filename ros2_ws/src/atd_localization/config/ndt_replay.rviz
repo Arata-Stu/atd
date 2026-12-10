@@ -1,0 +1,106 @@
+Panels:
+  - Class: rviz_common/Displays
+    Name: Displays
+  - Class: rviz_common/Views
+    Name: Views
+Visualization Manager:
+  Enabled: true
+  Global Options:
+    Fixed Frame: map
+    Background Color: 22; 25; 30
+    Frame Rate: 30
+  Displays:
+    - Class: rviz_default_plugins/Grid
+      Name: Grid (1 m)
+      Enabled: true
+      Cell Size: 1
+      Plane Cell Count: 60
+      Alpha: 0.16
+    - Class: rviz_default_plugins/PointCloud2
+      Name: PCD map
+      Enabled: true
+      Topic:
+        Value: /atd/ndt_replay/map
+        History Policy: Keep Last
+        Depth: 1
+        Reliability Policy: Reliable
+        Durability Policy: Transient Local
+      Style: Points
+      Size (Pixels): 2
+      Decay Time: 0
+      Color Transformer: FlatColor
+      Color: 163; 177; 193
+      Alpha: 0.65
+    - Class: rviz_default_plugins/PointCloud2
+      Name: Depth at odometry prior
+      Enabled: true
+      Topic:
+        Value: /atd/ndt_replay/scan_prior
+        History Policy: Keep Last
+        Depth: 1
+        Reliability Policy: Reliable
+        Durability Policy: Transient Local
+      Style: Points
+      Size (Pixels): 3
+      Decay Time: 0
+      Color Transformer: FlatColor
+      Color: 255; 182; 70
+      Alpha: 0.75
+      Selectable: false
+    - Class: rviz_default_plugins/PointCloud2
+      Name: NDT accepted
+      Enabled: true
+      Topic:
+        Value: /atd/ndt_replay/scan_aligned
+        History Policy: Keep Last
+        Depth: 1
+        Reliability Policy: Reliable
+        Durability Policy: Transient Local
+      Style: Points
+      Size (Pixels): 3
+      Decay Time: 0
+      Color Transformer: FlatColor
+      Color: 65; 230; 203
+      Alpha: 1
+      Selectable: false
+    - Class: rviz_default_plugins/PointCloud2
+      Name: NDT rejected
+      Enabled: true
+      Topic:
+        Value: /atd/ndt_replay/scan_rejected
+        History Policy: Keep Last
+        Depth: 1
+        Reliability Policy: Reliable
+        Durability Policy: Transient Local
+      Style: Points
+      Size (Pixels): 3
+      Decay Time: 0
+      Color Transformer: FlatColor
+      Color: 255; 98; 121
+      Alpha: 1
+      Selectable: false
+  Tools:
+    - Class: rviz_default_plugins/Interact
+    - Class: rviz_default_plugins/MoveCamera
+    - Class: rviz_default_plugins/FocusCamera
+  Views:
+    Current:
+      Class: rviz_default_plugins/Orbit
+      Target Frame: ndt_replay_initial_base
+      Distance: 12
+      Pitch: 0.9
+      Yaw: 0.8
+      Focal Point:
+        X: 0
+        Y: 0
+        Z: 0
+    Saved:
+      - Class: rviz_default_plugins/TopDownOrtho
+        Name: Overhead
+        Target Frame: ndt_replay_initial_base
+        Scale: 50
+        X: 0
+        Y: 0
+Window Geometry:
+  Width: 1200
+  Height: 800

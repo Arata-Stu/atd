@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 from bisect import bisect_left
 from collections import Counter
+from contextlib import ExitStack
 import csv
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -17,6 +18,8 @@ from statistics import fmean
 import subprocess
 import sys
 from uuid import uuid4
+
+from .replay_viewer import start_rviz
 
 
 BACKENDS = ('pcl', 'cundt')
@@ -281,6 +284,8 @@ def _parser():
     parser.add_argument('--initial-z', type=float, default=0., help='初期姿勢の z [m]（既定 0）')
     parser.add_argument('--backend', choices=(*BACKENDS, 'both'),
                         help='既定は both。pcl と cundt を順に実行')
+    parser.add_argument('--visualization', choices=('on', 'off'), default='on',
+                        help='PCD 地図と照合前後の Depth 点群を表示する（既定 on）')
     parser.add_argument('--output', type=Path, help=f'新規結果ディレクトリ（既定 {RUNS}/<run>）')
     parser.add_argument('--cundt-library', type=Path,
                         help='ビルド時と同じ cuNDT 共有ライブラリであることを確認するパス。'
@@ -351,7 +356,7 @@ def _inputs(args):
 def _common_parameters(args):
     x, y, yaw = args.initial_pose
     return {'bag_path': str(args.bag), 'map_path': str(args.pcd), 'initial_x': x, 'initial_y': y,
-            'initial_z': args.initial_z, 'initial_yaw': yaw,
+            'initial_z': args.initial_z, 'initial_yaw': yaw, 'visualization': args.visualization == 'on',
             **{key: getattr(args, key) for key in (*TOPICS, *NUMBERS)}}
 
 
@@ -369,6 +374,27 @@ def _command(name, output, settings, library):
 def _digest(path):
     with path.open('rb') as stream:
         return hashlib.file_digest(stream, 'sha256').hexdigest()
+
+
+def _start_visualization(args, output, environment, children):
+    if args.visualization == 'off':
+        return None, {'enabled': False, 'rviz': 'disabled'}
+
+    log = output / 'rviz.log'
+    with log.open('x', encoding='utf-8') as stream:
+        try:
+            from atd_mapping.capture_snapshot import stop
+
+            rviz = start_rviz(args.domain, config_name='ndt_replay.rviz', use_sim_time=False,
+                              environment=environment, log=stream)
+        except (ImportError, LookupError, OSError, ValueError) as error:
+            print(str(error), file=stream)
+            print(f'RViz を起動できません。点群を ROS domain {args.domain} に配信して再生します。{error}',
+                  file=sys.stderr, flush=True)
+            return None, {'enabled': True, 'rviz': 'unavailable', 'log': log.name, 'error': str(error)}
+
+    children.callback(stop, rviz)
+    return rviz, {'enabled': True, 'rviz': 'started', 'log': log.name}
 
 
 def _run_backend(name, output, settings, library, environment, reference, max_gap):
@@ -414,30 +440,46 @@ def run(args):
     environment = dict(os.environ, ROS_DOMAIN_ID=str(args.domain),
                        ROS_AUTOMATIC_DISCOVERY_RANGE='LOCALHOST', ROS_STATIC_PEERS='')
     frames, backends = {}, {}
-    for name in BACKENDS if args.backend == 'both' else (args.backend,):
-        report, results = _run_backend(name, output, settings, args.cundt_library, environment, reference, max_gap)
-        backends[name] = report
-        if results is not None:
-            frames[name] = results
-    comparison = compare(*(frames[name] for name in BACKENDS), reference, max_gap) if len(frames) == 2 else None
-    without_attempts = [name for name in frames if not backends[name]['counts']['attempted']]
-    complete = len(frames) == len(backends) and not without_attempts and (
-        comparison is None or comparison['input_frames_match'])
-    result = {'schema': 'atd-ndt-replay-v1', 'outcome': 'completed' if complete else 'incomplete',
-              'settings': settings, **settings_hashes, 'domain': args.domain,
-              'reference_tum': str(args.reference_tum.resolve()) if args.reference_tum else None,
-              'reference_max_gap_s': args.reference_max_gap if reference is not None else None,
-              'backends': backends, 'comparison': comparison}
-    summary = output / 'summary.json'
-    with summary.open('x', encoding='utf-8') as stream:
-        json.dump(result, stream, ensure_ascii=False, allow_nan=False, indent=2)
-        stream.write('\n')
-    print(f'比較結果 {summary}')
-    if without_attempts:
-        print(f'照合まで進んだフレームがありません（{", ".join(without_attempts)}）。採否の内訳を確認してください。',
-              file=sys.stderr)
-    if comparison is not None and not comparison['input_frames_match']:
-        print('比較対象の Depth フレームが一致しません。共通フレーム数を確認してください。', file=sys.stderr)
+    with ExitStack() as children:
+        rviz, visualization = _start_visualization(args, output, environment, children)
+        for name in BACKENDS if args.backend == 'both' else (args.backend,):
+            wait_for_subscribers = rviz is not None and rviz.poll() is None
+            backend_settings = dict(settings, visualization_wait_for_subscribers=wait_for_subscribers)
+            report, results = _run_backend(
+                name, output, backend_settings, args.cundt_library, environment, reference, max_gap)
+            backends[name] = report
+            if results is not None:
+                frames[name] = results
+        comparison = compare(*(frames[name] for name in BACKENDS), reference, max_gap) if len(frames) == 2 else None
+        without_attempts = [name for name in frames if not backends[name]['counts']['attempted']]
+        complete = len(frames) == len(backends) and not without_attempts and (
+            comparison is None or comparison['input_frames_match'])
+        if rviz is not None and (rviz_exit := rviz.poll()) is not None:
+            visualization['rviz_exit_code'] = rviz_exit
+            if rviz_exit:
+                print(f'RViz が終了コード {rviz_exit} で終了しました。{output / "rviz.log"} を確認してください。',
+                      file=sys.stderr, flush=True)
+        result = {'schema': 'atd-ndt-replay-v1', 'outcome': 'completed' if complete else 'incomplete',
+                  'settings': settings, **settings_hashes, 'domain': args.domain, 'visualization': visualization,
+                  'reference_tum': str(args.reference_tum.resolve()) if args.reference_tum else None,
+                  'reference_max_gap_s': args.reference_max_gap if reference is not None else None,
+                  'backends': backends, 'comparison': comparison}
+        summary = output / 'summary.json'
+        with summary.open('x', encoding='utf-8') as stream:
+            json.dump(result, stream, ensure_ascii=False, allow_nan=False, indent=2)
+            stream.write('\n')
+        print(f'比較結果 {summary}', flush=True)
+        if without_attempts:
+            print(f'照合まで進んだフレームがありません（{", ".join(without_attempts)}）。採否の内訳を確認してください。',
+                  file=sys.stderr)
+        if comparison is not None and not comparison['input_frames_match']:
+            print('比較対象の Depth フレームが一致しません。共通フレーム数を確認してください。', file=sys.stderr)
+        if rviz is not None and rviz.poll() is None and frames and sys.stdin.isatty():
+            print('点群の重なりを確認後、RViz を閉じてください。', flush=True)
+            try:
+                rviz.wait()
+            except KeyboardInterrupt:
+                pass  # 結果保存後の Ctrl+C は表示のみ終了する。
     return 0 if complete else 1
 
 

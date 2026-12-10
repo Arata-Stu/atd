@@ -241,7 +241,7 @@ run_from_menu() {
                          saved-map '保存地図で自己位置を検証（ステレオ・等速・RViz 表示可）'
                          rgbd 'RGB-D（左右 IR＋Depth・RViz）')
             fi
-            options+=(ndt 'NDT 比較（D455 Depth・PCD・PCL / cuNDT）') ;;
+            options+=(ndt 'NDT 比較（D455 Depth・PCD・RViz）') ;;
         display)
             options=(status '現在の設定を表示' cui '次回起動を CUI に設定' gui '次回起動を GUI に設定') ;;
         performance)

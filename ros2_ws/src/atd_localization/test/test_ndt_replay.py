@@ -5,6 +5,7 @@ from pathlib import Path
 import subprocess
 
 import pytest
+import yaml
 
 from atd_localization import ndt_replay
 
@@ -74,13 +75,18 @@ def test_compare_runs_same_settings_count_rates_and_preserve_old_output(tmp_path
 
     monkeypatch.setattr(ndt_replay.subprocess, 'run', replay)
     monkeypatch.delenv('ATD_CUNDT_LIBRARY', raising=False)
+    monkeypatch.delenv('DISPLAY', raising=False)
+    monkeypatch.delenv('WAYLAND_DISPLAY', raising=False)
     assert ndt_replay.main(argv) == 0
     assert [name for name, _ in calls] == ['pcl', 'cundt']
     assert calls[0][1] == calls[1][1]
     assert calls[0][1]['initial_z'] == .05
     assert calls[0][1]['map_path'] == argv[1]
+    assert calls[0][1]['visualization'] is True
+    assert calls[0][1]['visualization_wait_for_subscribers'] is False
     report = json.loads((output / 'summary.json').read_text())
     assert report['outcome'] == 'completed'
+    assert report['visualization']['rviz'] == 'unavailable'
     assert report['backends']['pcl']['hz']['accepted_wall'] == .8
     assert report['backends']['pcl']['hz']['depth_stamp'] == 10
     assert report['backends']['pcl']['status_counts'] == {'accepted': 1, 'not_converged': 1}
@@ -106,6 +112,8 @@ def test_unavailable_gpu_is_reported_without_falling_back(tmp_path, monkeypatch)
     argv, output = _run_args(tmp_path)
 
     def replay(command, *, env, stdout, stderr):
+        assert 'visualization:=false' in command
+        assert 'visualization_wait_for_subscribers:=false' in command
         name = json.loads(next(item for item in command if item.startswith('backend:=')).split(':=', 1)[1])
         if name == 'pcl':
             _samples(output / name, name)
@@ -114,9 +122,11 @@ def test_unavailable_gpu_is_reported_without_falling_back(tmp_path, monkeypatch)
         return subprocess.CompletedProcess(command, 3)
 
     monkeypatch.setattr(ndt_replay.subprocess, 'run', replay)
-    assert ndt_replay.main(argv) == 1
+    assert ndt_replay.main([*argv, '--visualization', 'off']) == 1
     report = json.loads((output / 'summary.json').read_text())
     assert report['outcome'] == 'incomplete'
+    assert report['visualization'] == {'enabled': False, 'rviz': 'disabled'}
+    assert not (output / 'rviz.log').exists()
     assert report['comparison'] is None
     assert report['backends']['pcl']['outcome'] == 'completed'
     assert report['backends']['cundt']['exit_code'] == 3
@@ -155,3 +165,60 @@ def test_replay_without_any_solve_is_incomplete(tmp_path, monkeypatch):
     assert report['outcome'] == 'incomplete'
     assert report['backends']['pcl']['counts']['attempted'] == 0
     assert report['backends']['pcl']['status_counts'] == {'missing_odom': 2}
+
+
+def test_rviz_starts_once_in_the_backend_domain_and_closes_after_results(tmp_path, monkeypatch):
+    from atd_mapping import capture_snapshot
+
+    argv, output = _run_args(tmp_path)
+    events = []
+
+    class Viewer:
+        def poll(self):
+            return None
+
+        def wait(self):
+            assert (output / 'summary.json').is_file()
+            events.append('wait')
+
+    viewer = Viewer()
+
+    def start(domain, *, config_name, use_sim_time, environment, log):
+        assert domain == 131 and environment['ROS_DOMAIN_ID'] == '131'
+        assert environment['ROS_AUTOMATIC_DISCOVERY_RANGE'] == 'LOCALHOST'
+        assert config_name == 'ndt_replay.rviz' and not use_sim_time
+        log.write('viewer started\n')
+        events.append('start')
+        return viewer
+
+    def replay(command, *, env, stdout, stderr):
+        assert env['ROS_DOMAIN_ID'] == '131'
+        assert 'visualization:=true' in command
+        assert 'visualization_wait_for_subscribers:=true' in command
+        name = json.loads(next(item for item in command if item.startswith('backend:=')).split(':=', 1)[1])
+        events.append(name)
+        _samples(output / name, name)
+        return subprocess.CompletedProcess(command, 0)
+
+    monkeypatch.setattr(ndt_replay, 'start_rviz', start)
+    monkeypatch.setattr(ndt_replay.subprocess, 'run', replay)
+    monkeypatch.setattr(ndt_replay.sys.stdin, 'isatty', lambda: True)
+    monkeypatch.setattr(capture_snapshot, 'stop', lambda rviz: events.append(('stop', rviz)))
+    assert ndt_replay.main([*argv, '--domain', '131']) == 0
+    assert events == ['start', 'pcl', 'cundt', 'wait', ('stop', viewer)]
+    report = json.loads((output / 'summary.json').read_text())
+    assert report['visualization'] == {'enabled': True, 'rviz': 'started', 'log': 'rviz.log'}
+
+
+def test_ndt_rviz_preset_uses_map_and_distinct_latest_clouds():
+    config = Path(__file__).resolve().parents[1] / 'config/ndt_replay.rviz'
+    manager = yaml.safe_load(config.read_text())['Visualization Manager']
+    assert manager['Global Options']['Fixed Frame'] == 'map'
+    clouds = {display['Topic']['Value']: display for display in manager['Displays'] if 'Topic' in display}
+    assert set(clouds) == {f'/atd/ndt_replay/{name}' for name in ('map', 'scan_prior', 'scan_aligned', 'scan_rejected')}
+    assert len({cloud['Color'] for cloud in clouds.values()}) == len(clouds)
+    for display in clouds.values():
+        assert display['Enabled'] and display['Class'] == 'rviz_default_plugins/PointCloud2'
+        assert display['Topic']['Reliability Policy'] == 'Reliable'
+        assert display['Topic']['Durability Policy'] == 'Transient Local'
+        assert display['Topic']['Depth'] == 1 and display['Decay Time'] == 0

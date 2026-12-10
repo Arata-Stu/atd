@@ -66,6 +66,29 @@ class BuildRuntimeTests(PythonEnvironmentFixture, unittest.TestCase):
         self.assertEqual(build['args'][5:9], ['--packages-select', 'atd_example', '--executor', 'sequential'])
         self.assertEqual(build['env']['MAKEFLAGS'], '-j3')
         self.assertEqual(build['env']['CMAKE_BUILD_PARALLEL_LEVEL'], '3')
+        self.assertIn('パッケージ同時実行 上限 1 / パッケージ内 CMake ジョブ 上限 3', result.stdout)
+
+    def test_package_workers_parallelizes_packages_and_limits_each_cmake_build(self):
+        result = self.invoke('--package-workers=8', env={'MAKEFLAGS': '-j12', 'CMAKE_BUILD_PARALLEL_LEVEL': '12'})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        build = self.build()
+        self.assertEqual(build['args'][5:9], ['--executor', 'parallel', '--parallel-workers', '8'])
+        self.assertEqual(build['env']['MAKEFLAGS'], '-j1')
+        self.assertEqual(build['env']['CMAKE_BUILD_PARALLEL_LEVEL'], '1')
+        self.assertIn('パッケージ同時実行 上限 8 / パッケージ内 CMake ジョブ 上限 1', result.stdout)
+
+    def test_package_workers_rejects_invalid_values_and_competing_executors(self):
+        for arguments in (('--package-workers',), ('--package-workers=0',),
+                          ('--package-workers', '8', '--jobs=2'),
+                          ('--package-workers=8', '--package-workers', '2'),
+                          ('--executor=sequential', '--package-workers=8'),
+                          ('--package-workers=8', '--parallel-workers=2')):
+            with self.subTest(arguments=arguments):
+                result = self.invoke(*arguments)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn('--package-workers', result.stderr)
+                self.assertEqual(self.calls(), [])
+                self.assertFalse(self.build_log.exists())
 
     def test_invalid_jobs_do_not_start_build_preparation(self):
         for arguments in (('--jobs',), ('--jobs=0',), ('--jobs', '-2'),

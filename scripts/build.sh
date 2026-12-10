@@ -8,15 +8,17 @@ while (($#)); do
     case "$1" in
         -h|--help)
             cat <<'EOF'
-使い方: scripts/build.sh [--host notebook|pc|jetson] [--dry-run] [--jobs N] [colcon build の引数...]
+使い方: scripts/build.sh [--host notebook|pc|jetson] [--dry-run] [--package-workers N | --jobs N] [colcon build の引数...]
 
 例: scripts/build.sh
     scripts/build.sh --packages-up-to atd_web_bridge
+    scripts/build.sh --package-workers 8
     scripts/build.sh --jobs 4 --packages-up-to atd_web_bridge
     scripts/build.sh --dry-run --packages-select atd_teleop
 
 PC / Jetson は自動判定します。--host / --dry-run は build 引数より前に指定します。
 --symlink-install と CMAKE_BUILD_TYPE=Release が既定です。ビルド型は --cmake-args で上書きできます。
+--package-workers N は最大 N パッケージを並列処理し、各 CMake ビルドを 1 ジョブに制限します。
 --jobs N はパッケージを順次処理し、各 CMake ビルドの並列ジョブを N に制限します。
 起動済み Docker を使用します。先に scripts/dev.sh で起動してください。
 EOF

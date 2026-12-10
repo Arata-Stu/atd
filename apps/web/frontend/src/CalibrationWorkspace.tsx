@@ -3,7 +3,7 @@ import { api, bytes } from './api';
 import { DeleteAnalysisButton } from './DeleteAnalysisButton';
 import { CalibrationCandidates } from './CalibrationCandidates';
 import { AutoCalibrationEditor } from './AutoCalibrationEditor';
-import { bagFromHash, calibrationHash, displayedRun, poseSourceKey, referenceCandidates, requestedPoseFrame, topExclusions, validPoseFrame, wheelbaseMetres } from './calibration';
+import { archivedPoses, bagFromHash, calibrationHash, displayedRun, referenceCandidates, topExclusions, wheelbaseMetres } from './calibration';
 import type { CalibrationOptions, CalibrationRun } from './calibration';
 import { ACTIVE, STATUS } from './job_status';
 import type { Bag, Job } from './types';
@@ -73,7 +73,7 @@ export function CalibrationWorkspace({ jobs, onTransfer, onLog, onOpenMap }: {
   jobs: Job[]; onTransfer: () => void; onLog: (id: string) => void; onOpenMap: (id: string) => void;
 }) {
   const [bags, setBags] = useState<Bag[] | null>(null);
-  const [bag, setBag] = useState(() => bagFromHash(window.location.hash)), [poseFrame, setPoseFrame] = useState(''), [sourceKey, setSourceKey] = useState('');
+  const [bag, setBag] = useState(() => bagFromHash(window.location.hash)), [poseId, setPoseId] = useState('');
   const [wheelbase, setWheelbase] = useState(''), [reference, setReference] = useState('');
   const [options, setOptions] = useState<CalibrationOptions | null>(null);
   const [selectedRun, setSelectedRun] = useState(''), [submitted, setSubmitted] = useState<Job | null>(null);
@@ -106,18 +106,17 @@ export function CalibrationWorkspace({ jobs, onTransfer, onLog, onOpenMap }: {
 
   function chooseBag(value: string) {
     window.history.replaceState(null, '', calibrationHash(value));
-    setSelectedRun(''); setOptions(null); setBag(value); setSourceKey(''); setPoseFrame(''); setReference(''); setStartError('');
+    setSelectedRun(''); setOptions(null); setBag(value); setPoseId(''); setReference(''); setStartError('');
   }
-  const poses = options?.poses ?? [], runs = options?.runs ?? [];
-  const source = poses.length === 1 ? poses[0] : poses.find(item => poseSourceKey(item) === sourceKey);
-  const frame = requestedPoseFrame(poses, source, poseFrame);
+  const poses = archivedPoses(options?.poses ?? []), runs = options?.runs ?? [];
+  const source = poses.length === 1 ? poses[0] : poses.find(item => item.pose_id === poseId);
   const references = options ? referenceCandidates(options) : [];
   const comparison = references.find(item => item.id === reference);
   const run = displayedRun(options, bag, selectedRun, completedRunId);
   const measured = wheelbaseMetres(wheelbase);
   const usesBag = (item: Job) => ACTIVE.has(item.status) && item.resources?.includes(recordResource);
   const bagBusy = calibrationJobs.some(usesBag) || (job && usesBag(job));
-  const canStart = !!options && !!bags?.some(item => item.id === bag) && frame !== null &&
+  const canStart = !!options && !!bags?.some(item => item.id === bag) && (!poses.length || !!source) &&
     measured !== null && (!reference || !!comparison) && !bagBusy && !recordsError;
 
   async function start() {
@@ -125,7 +124,7 @@ export function CalibrationWorkspace({ jobs, onTransfer, onLog, onOpenMap }: {
     setStartError(''); setSubmitting(true);
     try {
       const result = await api<Job>('calibration/runs', {
-        bag, pose_frame: frame, map_id: source?.map_id, pose_id: source?.pose_id, wheelbase_m: measured, reference_run: comparison?.id,
+        bag, pose_id: source?.pose_id, wheelbase_m: measured, reference_run: comparison?.id,
       });
       setSubmitted(result); setSelectedRun('');
     } catch (e) { setStartError((e as Error).message); }
@@ -145,7 +144,7 @@ export function CalibrationWorkspace({ jobs, onTransfer, onLog, onOpenMap }: {
   }
 
   return <div className="content-page calibration-page">
-    <div className="page-intro"><div><h2>手動走行の車両校正</h2><p>ステレオ VO で後輪軸中央の運動を推定し、プロポ入力と IMU に重ねて応答を調べます。</p></div>
+    <div className="page-intro"><div><h2>手動走行の車両校正</h2><p>平面拘束付き VO で後輪軸中央の運動を推定し、プロポ入力と IMU に重ねて応答を調べます。</p></div>
       <button className="button" onClick={() => { setOptions(null); setRevision(value => value + 1); }}><Icon name="refresh" size={16}/>一覧を更新</button>
     </div>
     <div className="calibration-columns">
@@ -160,20 +159,12 @@ export function CalibrationWorkspace({ jobs, onTransfer, onLog, onOpenMap }: {
           </select></Field>
           {bag && options?.warnings?.map(warning => <p className="inline-note" role="status" key={warning}><Icon name="info" size={16}/>{warning}</p>)}
           {bag && options && (poses.length > 1 ?
-            <Field label="再利用する VO 軌跡"><select required value={sourceKey} onChange={e => { setSourceKey(e.target.value); setPoseFrame(''); }}>
-              <option value="">軌跡を選択してください</option>{poses.map(item => <option key={poseSourceKey(item)} value={poseSourceKey(item)}>{item.pose_id ? '校正用 VO · ' + item.pose_id : '地図 · ' + item.map_id}</option>)}
+            <Field label="再利用する平面拘束付き VO"><select required value={poseId} onChange={e => setPoseId(e.target.value)}>
+              <option value="">軌跡を選択してください</option>{poses.map(item => <option key={item.pose_id} value={item.pose_id}>{item.pose_id}</option>)}
             </select></Field> :
-            <p className="calibration-pose-note">{source ? 'この bag の VO 軌跡を再利用します。' + (source.pose_id ? '校正用 VO · ' + source.pose_id : '地図 · ' + source.map_id) : 'VO 軌跡を新規生成し、生成時に記録した子フレームで解析します。'}</p>)}
-          {source?.pose_frame && <p className="calibration-pose-note">軌跡の生成記録とファイルを照合しました。子フレームは <code>{source.pose_frame}</code> です。</p>}
-          {source && !source.pose_frame && <>
-            <Field label="確認した VO 軌跡の子フレーム" hint="この保存軌跡には子フレームの証跡がありません。使用した cuVSLAM の設定・ログで odom_poses.tum の子フレームを確認してください。">
-            <input required value={poseFrame} disabled={!bag || !options} list="calibration-frame-hints" autoComplete="off"
-              placeholder="確認したフレーム名を選択または入力" onChange={e => setPoseFrame(e.target.value)}/>
-          </Field>
-          <datalist id="calibration-frame-hints">{Array.from(new Set([source?.base_frame, 'base_link', 'camera_link'].filter(Boolean))).map(frame => <option key={frame} value={frame!}/>)}</datalist>
-          {source?.base_frame && <p className="calibration-pose-note">選択した生成設定の base_frame は <code>{source.base_frame}</code> です。</p>}
-          {poseFrame && !validPoseFrame(poseFrame) && <p className="inline-note" role="alert">ROS フレーム名を入力してください。先頭・末尾の / や空白は使用できません。</p>}
-          </>}
+            <p className="calibration-pose-note">{source ? `保存済みの平面拘束付き VO を再利用します（${source.pose_id}）。`
+              : 'この bag のステレオ画像から平面拘束付き VO を生成します。'}</p>)}
+          {source?.pose_frame && <p className="calibration-pose-note">軌跡の子フレームは <code>{source.pose_frame}</code> です。</p>}
           <details className="calibration-optional"><summary>ホイールベース・比較走行（任意）</summary>
             <Field label="実測ホイールベース (mm)" hint="入力すると曲率から等価操舵角も推定します。"><input type="number" step="any" min="0" value={wheelbase}
               placeholder="前後の車軸間距離" onChange={e => setWheelbase(e.target.value)}/></Field>

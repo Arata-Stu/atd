@@ -1,20 +1,27 @@
-"""Run the NVIDIA stages that produce the continuous stereo odometry."""
+"""Generate ground-constrained stereo odometry for vehicle calibration."""
 from argparse import ArgumentParser
 from functools import partial
 from importlib.util import module_from_spec, spec_from_file_location
 from inspect import signature
 import json
 import math
+import os
 from pathlib import Path
+import shlex
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
 import time
 
+from .planar_vo import project_tum
+
 
 PACKAGE = 'isaac_mapping_ros'
+CUVSLAM_PACKAGE = 'isaac_ros_cuvslam'
 ODOM_POSES = 'odom_poses.tum'
-UNSUPPORTED_EXIT_CODE = 4
+ODOMETRY_OPTIONS = {'ground_constraint': True, 'slam': False}
+VO_TRACKER_OPTIONS = ('cfg_denoising', 'cfg_max_frame_delta_s', 'cfg_multicam_mode',
+                      'border_top', 'border_bottom', 'border_left', 'border_right')
 
 
 class UnsupportedMappingAPI(RuntimeError):
@@ -53,52 +60,80 @@ def _operation(module, name, *args, **kwargs):
     return partial(function, *args, **kwargs)
 
 
-def generate(bag, output, camera_config, base_frame, slam_max_map_size):
+def _run_tracker(command, library_dir, log_path):
+    env = os.environ.copy()
+    library_path = env.get('LD_LIBRARY_PATH')
+    env['LD_LIBRARY_PATH'] = f'{library_path}:{library_dir}' if library_path else str(library_dir)
+    print('cuVSLAM ステレオ VO を開始: ' + shlex.join(command), flush=True)
+    with log_path.open('w', encoding='utf-8') as log, subprocess.Popen(
+            command, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            text=True, encoding='utf-8', errors='replace') as process:
+        for line in process.stdout:
+            log.write(line)
+            log.flush()
+            print(line, end='', flush=True)
+        status = process.wait()
+    if status:
+        raise subprocess.CalledProcessError(status, command)
+
+
+def generate(bag, output, camera_config, base_frame):
     official, config_path = _load_official()
     source_duration = _operation(official, 'get_rosbag_duration', bag)
-    overrides = ['cuvslam.cfg_planar=true', f'cuvslam.cfg_slam_max_map_size={slam_max_map_size}']
-    parse_overrides = _operation(official, 'parse_config_overrides', overrides)
-    load_config = _operation(official, 'load_map_creation_config', config_path, parse_overrides())
+    load_config = _operation(official, 'load_map_creation_config', config_path, {})
+    library_dir = _operation(official, 'get_isaac_ros_cuvslam_package_path')() / 'lib'
+    map_config = load_config()
+    tracker_config = map_config.get('cuvslam') if isinstance(map_config, dict) else None
+    if not isinstance(tracker_config, dict) or not tracker_config:
+        raise UnsupportedMappingAPI('NVIDIA の cuVSLAM 設定を読み込めません')
+    tracking_flags = [f'--{key}={str(tracker_config[key]).lower()}' for key in VO_TRACKER_OPTIONS
+                      if key in tracker_config and tracker_config[key] is not None]
+    duration = source_duration()
     logs = output / 'logs'
     with TemporaryDirectory(prefix='.vo-work-', dir=output) as directory:
         scratch = Path(directory)
-        edex, map_dir, poses = (scratch / name for name in ('edex', 'cuvslam_map', 'poses'))
+        edex, raw, poses = (scratch / name for name in ('edex', 'raw', 'poses'))
         extract = _operation(official, 'generate_edex_from_rosbag', bag, edex, '.jpg', logs, 'tail',
-                             timeout=0, camera_topic_config=camera_config, base_link_name=base_frame, use_raw_image=False)
-        track = _operation(official, 'create_cuvslam_map', edex, map_dir, poses, logs, 'tail',
-                           timeout=0, map_config={}, use_raw_image=False, use_cuvslam_opencv_compat=True)
-        map_config = load_config()
-        slam = map_config.get('cuvslam') if isinstance(map_config, dict) else None
-        if (not isinstance(slam, dict) or slam.get('cfg_planar') is not True
-                or type(slam.get('cfg_slam_max_map_size')) is not int
-                or slam['cfg_slam_max_map_size'] != slam_max_map_size):
-            raise UnsupportedMappingAPI('NVIDIA の設定に指定した cuVSLAM の平面拘束・姿勢グラフ上限が反映されません')
+                             timeout=math.ceil(duration * 5), camera_topic_config=camera_config,
+                             base_link_name=base_frame, use_raw_image=False)
+        prepare = _operation(official, 'prepare_cuvslam_edex_dataset', edex_path=edex)
+        convert = _operation(official, 'convert_cuvslam_pose_outputs_for_opencv_edex', raw)
 
-        duration = source_duration()
-        for folder in (edex, map_dir, poses, logs):
+        for folder in (edex, raw, poses, logs):
             folder.mkdir()
         started = time.monotonic()
-        extract(timeout=math.ceil(duration * 5))
+        extract()
+        launcher_edex = prepare()
         extraction_seconds = time.monotonic() - started
         print(f'NVIDIA の EDEX 抽出完了（{extraction_seconds:.1f} 秒）', flush=True)
 
+        odom = raw / ODOM_POSES
+        command = ['ros2', 'run', CUVSLAM_PACKAGE, 'cuvslam_api_launcher', f'--dataset={launcher_edex}',
+                   *tracking_flags, '--cfg_enable_slam=false', '--cfg_enable_export=false',
+                   '--cfg_odom_mode=0', '--cfg_horizontal=true', '--ignore_tracking_errors=false',
+                   '--ros_frame_conversion=true', '--print_format=tum', f'--print_odom_poses={odom}']
         started = time.monotonic()
-        track(timeout=math.ceil(duration * 7), map_config=map_config)
+        _run_tracker(command, library_dir, logs / 'run_cuvslam_api_launcher.log')
         tracking_seconds = time.monotonic() - started
-        print(f'NVIDIA の cuVSLAM 追跡完了（{tracking_seconds:.1f} 秒）', flush=True)
-        odom = poses / ODOM_POSES
+        print(f'NVIDIA の cuVSLAM VO 追跡完了（{tracking_seconds:.1f} 秒）', flush=True)
         if odom.is_symlink() or not odom.is_file() or not odom.stat().st_size:
             raise ValueError('NVIDIA の出力に非空の odom_poses.tum がありません')
-        published = output / 'poses'
-        published.mkdir()
-        odom.rename(published / ODOM_POSES)
+
+        started = time.monotonic()
+        convert()
+        count = project_tum(odom, poses / ODOM_POSES)
+        projection_seconds = time.monotonic() - started
+        print(f'VO の平面拘束完了（{count} 姿勢、{projection_seconds:.1f} 秒）', flush=True)
         timings = [
             {'label': 'ステレオ画像の抽出', 'seconds': extraction_seconds},
             {'label': 'cuVSLAM 追跡・軌跡出力', 'seconds': tracking_seconds},
+            {'label': 'VO 軌跡の平面拘束', 'seconds': projection_seconds},
         ]
-        sidecar = scratch / 'timings.json'
-        sidecar.write_text(json.dumps(timings, ensure_ascii=False, allow_nan=False) + '\n', encoding='utf-8')
-        sidecar.rename(output / sidecar.name)
+        for name, value in (('timings.json', timings), ('odometry_options.json', ODOMETRY_OPTIONS)):
+            sidecar = scratch / name
+            sidecar.write_text(json.dumps(value, ensure_ascii=False) + '\n', encoding='utf-8')
+            sidecar.rename(output / name)
+        poses.rename(output / 'poses')
 
 
 def main(argv=None):
@@ -106,8 +141,8 @@ def main(argv=None):
     parser.add_argument('--bag', type=Path, required=True)
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--camera-config', type=Path, required=True)
-    parser.add_argument('--base-frame', default='base_link')
-    parser.add_argument('--slam-max-map-size', type=int, default=0)
+    parser.add_argument('--base-frame', choices=('base_link',), default='base_link')
+    parser.add_argument('--vo-only', action='store_true', required=True, help='車両校正用の平面拘束付き VO を生成')
     args = parser.parse_args(argv)
     if not all(path.is_absolute() for path in (args.bag, args.output, args.camera_config)):
         parser.error('bag、output、camera-config は絶対パスで指定してください')
@@ -115,14 +150,9 @@ def main(argv=None):
         parser.error('bag ディレクトリとカメラの設定ファイルを指定してください')
     if args.output.is_symlink() or not args.output.is_dir() or any(args.output.iterdir()):
         parser.error('output には作成済みの空ディレクトリを指定してください')
-    if args.slam_max_map_size < 0:
-        parser.error('slam-max-map-size は 0 以上で指定してください')
     try:
-        generate(args.bag, args.output, args.camera_config, args.base_frame, args.slam_max_map_size)
-    except UnsupportedMappingAPI as error:
-        print(str(error), file=sys.stderr, flush=True)
-        return UNSUPPORTED_EXIT_CODE
-    except (OSError, RuntimeError, ValueError, subprocess.SubprocessError, SystemExit) as error:
-        print(f'NVIDIA の連続オドメトリ生成に失敗しました: {error}', file=sys.stderr, flush=True)
+        generate(args.bag, args.output, args.camera_config, args.base_frame)
+    except (LookupError, OSError, RuntimeError, ValueError, subprocess.SubprocessError, SystemExit) as error:
+        print(f'平面拘束付き VO の生成に失敗しました: {error}', file=sys.stderr, flush=True)
         return 1
     return 0

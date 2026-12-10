@@ -1,11 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { bagFromHash, calibrationHash, displayedRun, poseSourceKey, receivedBag, referenceCandidates, requestedPoseFrame, topExclusions, validPoseFrame, wheelbaseMetres } from '../src/calibration.ts';
-
-test('an explicitly entered legacy TUM child frame must be canonical', () => {
-  for (const frame of ['', '/base_link', 'camera//left', 'camera/', 'unknown frame']) assert.equal(validPoseFrame(frame), false);
-  for (const frame of ['base_link', 'camera/camera_link']) assert.equal(validPoseFrame(frame), true);
-});
+import { archivedPoses, bagFromHash, calibrationHash, displayedRun, receivedBag, referenceCandidates, topExclusions, wheelbaseMetres } from '../src/calibration.ts';
 
 test('wheelbase is measured in millimetres and left out when unknown', () => {
   assert.equal(wheelbaseMetres('257'), 0.257);
@@ -32,18 +27,11 @@ test('only a verified finished transfer can preselect its exact bag after naviga
   assert.equal(bagFromHash('#transfer?bag=stale'), '');
 });
 
-test('only a legacy source requests its frame; multiple trajectories require an explicit selection', () => {
-  const legacy = {map_id: 'legacy', base_frame: 'base_link'};
-  const known = {map_id: 'known', pose_frame: 'camera_link'};
-  const archive = {pose_id: 'known', pose_frame: 'base_link'};
-  assert.equal(poseSourceKey(known), 'map:known');
-  assert.equal(poseSourceKey(archive), 'pose:known');
-  assert.equal(requestedPoseFrame([], undefined, 'stale_input'), undefined);
-  assert.equal(requestedPoseFrame([known], known, 'stale_input'), undefined);
-  assert.equal(requestedPoseFrame([legacy, archive], undefined, 'base_link'), null);
-  assert.equal(requestedPoseFrame([legacy, archive], archive, 'stale_input'), undefined);
-  assert.equal(requestedPoseFrame([legacy], legacy, ''), null);
-  assert.equal(requestedPoseFrame([legacy], legacy, 'camera_link'), 'camera_link');
+test('new calibration analyses select saved VO archives by pose ID', () => {
+  const map = {map_id: 'legacy', pose_frame: 'camera_link'};
+  const archive = {pose_id: 'archive', pose_frame: 'base_link'};
+  assert.deepEqual(archivedPoses([map, archive, {pose_id: ''}]), [archive]);
+  assert.deepEqual(archivedPoses([map]), []);
 });
 
 test('explicit history can select other trips but default results require matching bag and digest', () => {

@@ -1,6 +1,6 @@
 # atd_vehicle_calibration
 
-Notebook の Docker 内で、手動走行 bag と offline VSLAM の姿勢ファイルを使って車両応答を解析する。基準は後輪車軸中心 `base_link` の縦速度とする。VSLAM の実行、走行指令の送信、記録開始、車両設定や制御器へのモデル自動反映は行わない。
+Notebook の Docker 内で、手動走行 bag から平面拘束付きの連続 VO を生成し、車両応答を解析する。基準は後輪車軸中心 `base_link` の縦速度とする。VO は SLAM を無効にした cuVSLAM で追跡し、ATD が車体相対移動を水平面上で積分する。
 
 本車両ではエンコーダを使わず、RPM／edge 数からの速度校正は対象外とする。VSLAM による速度・yaw rate と、プロポ入力・基板状態・IMU を対応づける。実車の校正結果と、解析処理の portable test の結果を区別する。
 
@@ -8,7 +8,7 @@ Notebook の Docker 内で、手動走行 bag と offline VSLAM の姿勢ファ�
 
 Jetson で `recording_profile:=calibration` の bag を記録し、Notebook へ受信する。ATD Studio の「車両校正」で bag を選ぶと、入力検査・VO 軌跡の準備・車両応答の解析を一括実行できる。[記録から UI での解析まで](../../../docs/vehicle_calibration.md)
 
-微分窓や重力ベクトルを個別に指定する場合は CLI を使う。事前に同じ bag の offline VSLAM で姿勢ファイルを用意し、Notebook の Docker 内で実行する。`<...>` は実在する入力に置き換える。
+微分窓や重力ベクトルを個別に指定する場合は CLI を使う。ATD Studio で同じ bag の平面拘束付き VO を用意し、Notebook の Docker 内で実行する。`<...>` は実在する入力に置き換える。
 
 ```bash
 /workspaces/atd/scripts/build.sh --packages-up-to atd_vehicle_calibration
@@ -16,8 +16,8 @@ source /workspaces/isaac_ros-dev/install/setup.bash
 
 ros2 run atd_vehicle_calibration analyze \
   --bag '/data/record/rosbags/<bag_id>' \
-  --poses '/data/results/maps/<map_id>/nvidia/poses/odom_poses.tum' \
-  --pose-frame '<確認したframe>'
+  --poses '/data/results/runs/vehicle_calibration_vo/<pose_id>/nvidia/poses/odom_poses.tum' \
+  --pose-frame base_link
 ```
 
 `build.sh` は子プロセスなので、build 後に使うシェルでも `install/setup.bash` を source する。

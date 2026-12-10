@@ -5,6 +5,7 @@ import unittest
 
 from atd_vehicle_calibration.inputs import multiply, rotate
 from atd_vehicle_calibration.motion import estimate_motion, load_tum
+from atd_vehicle_calibration.planar_vo import project_tum
 
 
 IDENTITY = [0., 0., 0., 1.]
@@ -154,6 +155,67 @@ class MotionTest(unittest.TestCase):
             path.write_text('1000.1 1 2 3 0 0 1\n')
             with self.assertRaisesRegex(ValueError, 'line 1'):
                 load_tum(path, pose_frame='camera_link')
+
+
+class PlanarVoTest(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.raw = Path(temporary.name) / 'raw.tum'
+        self.projected = Path(temporary.name) / 'odom_poses.tum'
+
+    def project(self, records):
+        self.raw.write_text('\n'.join(' '.join(map(str, (stamp, *pos, *quat))) for stamp, pos, quat in records))
+        self.assertEqual(project_tum(self.raw, self.projected), len(records))
+        return load_tum(self.projected, pose_frame='base_link')
+
+    def test_planar_inputs_and_wrapped_heading_are_preserved(self):
+        records = [('1700000000.000000001', [1., 2., 0.], yaw(2.9)),
+                   ('1700000000.000000002', [2., 4., 0.], yaw(-2.9))]
+        result = self.project(records)
+        self.assertEqual([line.split()[0] for line in self.projected.read_text().splitlines()],
+                         [record[0] for record in records])
+        for row, (_, position, orientation) in zip(result, records):
+            for actual, expected in zip(row['position'], position):
+                self.assertAlmostEqual(actual, expected, places=12)
+            self.assertAlmostEqual(abs(sum(a*b for a, b in zip(row['orientation'], orientation))), 1., places=12)
+
+    def test_relative_forward_motion_and_lateral_axis_define_the_ground_track(self):
+        roll = [math.sin(.25), 0., 0., math.cos(.25)]
+        pitch = [0., math.sin(.2), 0., math.cos(.2)]
+        tilted = multiply(roll, pitch)
+        turn = -.55
+        turned = multiply(tilted, yaw(turn))
+        observed = rotate([2., 0., 0.], tilted)
+        next_position = [x + dx for x, dx in zip(observed, rotate([1., 0., 0.], turned))]
+        # In roll*pitch the horizontal projection of the lateral axis points still left.
+        # The forward axis's projection would imply an incorrect nonzero initial yaw.
+        result = self.project([('10.1', [0., 0., 0.], tilted), ('10.2', observed, turned),
+                               ('10.3', next_position, turned)])
+        expected = [([0., 0., 0.], 0.), ([2., 0., 0.], turn),
+                    ([2.+math.cos(turn), math.sin(turn), 0.], turn)]
+        for row, (position, angle) in zip(result, expected):
+            for actual, value in zip(row['position'], position):
+                self.assertAlmostEqual(actual, value, places=12)
+            for actual, value in zip(row['orientation'], yaw(angle)):
+                self.assertAlmostEqual(actual, value, places=12)
+
+    def test_invalid_input_refuses_to_publish_partial_trajectory(self):
+        initial = '1700000000.000000002 0 0 0 0 0 0 1\n'
+        for row, reason in [
+            ('1700000000.000000001 0 0 0 0 0 0 1', '厳密に増加'),
+            ('1700000000.000000002 0 0 0 0 0 0 1', '厳密に増加'),
+            ('NaN 0 0 0 0 0 0 1', '正の有限値'),
+            ('1700000000.000000003 0 0 0 0 0 0', '8列'),
+            ('1700000000.000000003 0 0 inf 0 0 0 1', 'non-finite'),
+            ('1700000000.000000003 0 0 0 0 0 0 0', 'unit norm'),
+            ('1700000000.000000003 0 0 0 0.7071067811865476 0 0 0.7071067811865476', '横軸が鉛直'),
+        ]:
+            with self.subTest(row=row):
+                self.raw.write_text(initial + row + '\n')
+                with self.assertRaisesRegex(ValueError, f'2 行目.*{reason}'):
+                    project_tum(self.raw, self.projected)
+                self.assertFalse(self.projected.exists())
 
 
 if __name__ == '__main__':

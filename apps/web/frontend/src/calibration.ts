@@ -1,7 +1,6 @@
 import type { Job } from './types';
 
-type PoseReference = { map_id: string; pose_id?: never } | { pose_id: string; map_id?: never };
-export type PoseSource = PoseReference & { base_frame: string | null; pose_frame?: string | null };
+type PoseSource = { pose_id?: string; map_id?: string; pose_frame?: string | null };
 export interface CalibrationRun {
   id: string;
   bag: string;
@@ -17,18 +16,9 @@ export interface CalibrationOptions {
   metadata_sha256?: string | null;
 }
 
-export function validPoseFrame(value: string) {
-  return /^[A-Za-z_][A-Za-z_0-9]*(?:\/[A-Za-z_0-9]+)*$/.test(value.trim());
-}
-
-export function poseSourceKey(source: PoseSource) {
-  return source.pose_id ? `pose:${source.pose_id}` : `map:${source.map_id}`;
-}
-
-/** undefined lets the worker use its verified frame; null means more user input is needed. */
-export function requestedPoseFrame(poses: PoseSource[], source: PoseSource | undefined, entered: string) {
-  if (!poses.length || source?.pose_frame) return undefined;
-  return source && validPoseFrame(entered) ? entered.trim() : null;
+export function archivedPoses(poses: PoseSource[]) {
+  return poses.filter((source): source is PoseSource & { pose_id: string } =>
+    typeof source.pose_id === 'string' && source.pose_id.length > 0);
 }
 
 export function displayedRun(options: CalibrationOptions | null, bag: string, selected: string, completed: string) {

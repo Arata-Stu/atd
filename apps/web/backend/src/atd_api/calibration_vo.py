@@ -11,7 +11,13 @@ from .transfers import inventory
 
 
 POSE_RUNS = Path('runs/vehicle_calibration_vo')
-UNSUPPORTED_SDK = 4
+ODOMETRY_OPTIONS = {'ground_constraint': True, 'slam': False}
+
+
+def is_ground_vo(options):
+    # The legacy mapping options described SLAM, not the continuous VO that calibration consumes.
+    return (isinstance(options, dict) and options.keys() == ODOMETRY_OPTIONS.keys()
+            and all(options[key] is value for key, value in ODOMETRY_OPTIONS.items()))
 
 
 def _record_generation_timings(task, output, elapsed):
@@ -42,7 +48,6 @@ def build(store, task, pose_id, bag, bag_digest):
     if hashlib.sha256(metadata.read_bytes()).hexdigest() != bag_digest:
         raise ValueError('要求後に bag の metadata が変わりました。選び直してください')
     inputs = offline.DEFAULT_INPUTS.copy()
-    map_size = offline.OFFLINE_SLAM_MAX_MAP_SIZE
     root.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(prefix='.vo-', dir=root) as directory:
         stage = Path(directory)
@@ -50,18 +55,20 @@ def build(store, task, pose_id, bag, bag_digest):
         atomic_json(config, offline.stereo_topics(inputs))
         nvidia = stage / 'nvidia'
         nvidia.mkdir()
-        command = ['ros2', 'run', 'atd_vehicle_calibration', 'generate_vo', '--bag', str(bag_path),
-                   '--output', str(nvidia), '--camera-config', str(config), '--base-frame', inputs['base_frame'],
-                   '--slam-max-map-size', str(map_size)]
+        command = ['ros2', 'run', 'atd_vehicle_calibration', 'generate_vo', '--vo-only', '--bag', str(bag_path),
+                   '--output', str(nvidia), '--camera-config', str(config), '--base-frame', inputs['base_frame']]
         started = time.monotonic()
         try:
-            status = task.run(command, allowed_exit_codes=(0, UNSUPPORTED_SDK),
-                              env=dict(os.environ, ROS_AUTOMATIC_DISCOVERY_RANGE='SYSTEM_DEFAULT', ROS_DOMAIN_ID='93'))
+            task.run(command, env=dict(os.environ, ROS_AUTOMATIC_DISCOVERY_RANGE='SYSTEM_DEFAULT', ROS_DOMAIN_ID='93'))
         finally:
             _record_generation_timings(task, nvidia, time.monotonic() - started)
-        if status == UNSUPPORTED_SDK:
-            task.log('導入済みの NVIDIA SDK は校正用 VO の短縮経路に対応していません。公式地図生成を使います')
-            return False
+        try:
+            options = read_json(confined(nvidia, 'odometry_options.json'))
+        except (OSError, ValueError):
+            options = None
+        if not is_ground_vo(options):
+            raise ValueError('生成した VO の平面拘束・SLAM 無効の記録を確認できません。Notebook Docker 内で '
+                             '/workspaces/atd/scripts/build.sh --packages-up-to atd_vehicle_calibration を実行してください')
         pose_path = offline.ODOM_POSES.relative_to('nvidia').as_posix()
         poses = inventory(nvidia, task.check, digest_paths={pose_path}).get(pose_path)
         if not poses or poses['size'] <= 0:
@@ -69,7 +76,7 @@ def build(store, task, pose_id, bag, bag_digest):
         if hashlib.sha256(metadata.read_bytes()).hexdigest() != bag_digest:
             raise ValueError('VO 生成中に bag の metadata が変わりました。選び直してください')
         source = dict(kind='nvidia_calibration_vo', bag=bag, metadata_sha256=bag_digest, inputs=inputs,
-                      mapping_options=dict(ground_constraint=True, slam_max_map_size=map_size),
+                      odometry_options=options,
                       odom_poses=dict(path=offline.ODOM_POSES.as_posix(), sha256=poses['sha256'],
                                       frame=inputs['base_frame']))
         atomic_json(stage / 'mapping.json', dict(command=command, source=source, completed=time.time()))
@@ -78,4 +85,3 @@ def build(store, task, pose_id, bag, bag_digest):
         if target.exists():
             raise ValueError('同名の車両校正用 VO があります')
         stage.rename(target)
-    return True

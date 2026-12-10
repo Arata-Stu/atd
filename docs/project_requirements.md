@@ -293,7 +293,7 @@ bringup 実行中の可視化は今回の要件に含むが、アプリからの
 - React + TypeScript / Vite の frontend、FastAPI の backend、Web 非依存の geometry / ライン生成を `apps/web/` に実装した。framework と UI の Notebook 専用配置は採用済み。
 - Map / Transfer / Live / Input を統合する。地図・転送処理は独立 worker で実行し、結果先の `runs/web/` に設定・ジョブ状態・ログを保持する。
 - 地図作成は公式 `create_map_offline.py`、VGL 地図は公式 builder / `create_cuvgl_map.py` を呼ぶ。自作 `atd_mapping` が保存地図の作業コピーと元 bag を使い、VGL hint・localize 成功後の非空点群・軌跡・TF を採取する。完了時だけ snapshot を公開して編集可能にする。apt 導入、モデル資産、GPU engine、地図成果物、点群取得成功を別に扱う。
-- オフラインの cuVSLAM 処理は、地図作成・車両校正・rosbag 解析で SLAM の平面拘束 `cfg_planar=true` を指定して保存地図へ記録する。Gazebo・bag の追跡や点群取得・保存地図での自己位置推定は、cuVSLAM のオドメトリと SLAM の平面拘束を有効にする。点群取得・自己位置推定に使うオフライン地図の平面拘束が無効または未記録の場合や、map identity・VGL との対応 hash がない旧資産には再生成を案内する。
+- 地図作成・地図を生成する rosbag 解析は、SLAM の平面拘束 `cfg_planar=true` を指定して保存地図へ記録する。車両校正は `cfg_enable_slam=false` で連続 VO を生成し、後輪車軸中心の軌跡に平面拘束を適用して使う。Gazebo・bag の追跡や点群取得・保存地図での自己位置推定は、cuVSLAM のオドメトリと SLAM の平面拘束を有効にする。点群取得・自己位置推定に使うオフライン地図の平面拘束が無効または未記録の場合や、map identity・VGL との対応 hash がない旧資産には再生成を案内する。
 - Notebook で地図・自己位置検証・車両校正・速度比較を利用する場合は、Docker 内で初回に `atd-build --packages-up-to atd_control atd_vehicle_calibration` を実行する。`atd-web check` で公式・自作 package の導入状態を診断する。
 - Centerline の region と、独立した `raceline` 環境による mincurv / mincurv_iqp を実装した。旧 paired / local への fallback は設けない。単体テスト、小規模閉路で実 QP / IQP solver を使うテスト、frontend の型検査・build はローカルで確認した。
 - Jetson 側に C++ component の `atd_joy` と、観測・設定用の `atd_web_bridge` を追加した。Notebook API は SSH から Jetson loopback HTTP へアクセスし、車載 DDS に直接参加しない。

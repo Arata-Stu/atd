@@ -24,16 +24,21 @@ def store(tmp_path):
     return store
 
 
-def make_map(store, key, bag, digest=None, *, frame='base_link', archive=False):
+def make_pose(store, key, bag, digest=None, *, frame='base_link', archive=True, legacy=False):
     folder = (store.result_root / calibration.calibration_vo.POSE_RUNS if archive else store.maps_root) / key
     metadata = (store.record_root / bag / 'metadata.yaml').read_bytes()
     kind = 'nvidia_calibration_vo' if archive else 'nvidia_offline'
     source = dict(kind=kind, bag=bag, metadata_sha256=digest or sha256(metadata).hexdigest(), inputs=dict(base_frame='base_link'))
+    if archive and not legacy:
+        source['odometry_options'] = {'ground_constraint': True, 'slam': False}
+    else:
+        source['mapping_options'] = {'ground_constraint': True, 'slam_max_map_size': 0}
     poses = b'0 0 0 0 0 0 0 1\n'
     if frame is not None:
         source['odom_poses'] = dict(path=calibration.POSE_FILE.as_posix(), sha256=sha256(poses).hexdigest(), frame=frame)
     atomic_json(folder / 'mapping.json', dict(source=source))
     write(folder / calibration.POSE_FILE, poses)
+    return folder
 
 
 def request(store, **args):
@@ -62,27 +67,27 @@ def task_with_result(eligible=3):
 
 
 def test_discover_and_revalidate_generation_source(store):
-    make_map(store, 'valid', 'a/run')
-    make_map(store, 'other', 'b/run', sha256(b'a/run').hexdigest())
-    make_map(store, 'outdated', 'a/run', sha256(b'old').hexdigest())
-    make_map(store, 'empty', 'a/run', frame=None)
-    write(store.maps_root / 'empty' / calibration.POSE_FILE, b'')
-    make_map(store, 'symlink', 'a/run', frame=None)
-    linked = store.maps_root / 'symlink' / calibration.POSE_FILE
+    valid = make_pose(store, 'valid', 'a/run')
+    make_pose(store, 'other', 'b/run', sha256(b'a/run').hexdigest())
+    make_pose(store, 'outdated', 'a/run', sha256(b'old').hexdigest())
+    empty = make_pose(store, 'empty', 'a/run', frame=None)
+    write(empty / calibration.POSE_FILE, b'')
+    symlink = make_pose(store, 'symlink', 'a/run', frame=None)
+    linked = symlink / calibration.POSE_FILE
     linked.unlink()
-    linked.symlink_to(store.maps_root / 'valid' / calibration.POSE_FILE)
+    linked.symlink_to(valid / calibration.POSE_FILE)
     candidates = calibration.options(store, 'a/run')['poses']
-    assert [pose['map_id'] for pose in candidates] == ['valid']
+    assert [pose['pose_id'] for pose in candidates] == ['valid']
     assert candidates[0]['base_frame'] == 'base_link'
     assert candidates[0]['pose_frame'] == 'base_link'
     with pytest.raises(ValueError):
-        request(store, map_id='other')
+        request(store, pose_id='other')
     payload = request(store)
-    assert calibration.resources(payload) == ['record:a/run', 'map:valid']
-    make_map(store, 'another-valid', 'a/run')
+    assert calibration.resources(payload) == ['record:a/run', 'pose:valid']
+    make_pose(store, 'another-valid', 'a/run')
     with pytest.raises(ValueError, match='複数'):
         request(store)
-    assert request(store, map_id='another-valid')['map_id'] == 'another-valid'
+    assert request(store, pose_id='another-valid')['pose_id'] == 'another-valid'
     write(store.record_root / 'a/run/metadata.yaml', b'changed')
     task = task_with_result()
     with pytest.raises(ValueError, match='選び直し'):
@@ -94,8 +99,7 @@ def test_discover_and_revalidate_generation_source(store):
 def test_generate_reuse_and_report(store, monkeypatch, eligible, outcome):
     task = task_with_result(eligible)
     def generate(store, task, key, bag, digest):
-        make_map(store, key, bag, digest, archive=True)
-        return True
+        make_pose(store, key, bag, digest)
 
     build = Mock(side_effect=generate)
     full_build = Mock(side_effect=AssertionError('VO のみの生成で地図は不要'))
@@ -104,7 +108,7 @@ def test_generate_reuse_and_report(store, monkeypatch, eligible, outcome):
     job = request(store, wheelbase_m=0.257)
     key = job['pose_id']
     assert job['generate'] and calibration.resources(job) == [
-        'record:a/run', 'pose:' + key, 'map:' + key, 'ros-domain:93', 'offline-mapping']
+        'record:a/run', 'pose:' + key, 'ros-domain:93', 'offline-mapping']
     result = execute(store, task, 'calibration', job)
     assert result['outcome'] == outcome and result['pose_reused'] is False
     assert result['pose_id'] == key and 'map_id' not in result
@@ -152,7 +156,7 @@ def test_invalid_or_cancelled_jobs_do_not_publish(store, monkeypatch):
     with pytest.raises(ValueError, match='VO 処理が失敗'):
         execute(store, task, 'calibration', job)
     full_build.assert_not_called()
-    make_map(store, 'valid', 'a/run')
+    make_pose(store, 'valid', 'a/run')
     job = request(store)
     task = task_with_result()
     task.check.side_effect = [None, None, None, Cancelled()]
@@ -167,60 +171,55 @@ def test_invalid_or_cancelled_jobs_do_not_publish(store, monkeypatch):
     assert calibration.options(store)['runs'] == []
 
 
-def test_frame_association_and_legacy_override(store, monkeypatch):
+def test_frame_association_and_unverified_generation(store, monkeypatch):
     with pytest.raises(ValueError, match='新規生成の設定'):
         request(store, pose_frame='camera_link')
-    make_map(store, 'old', 'b/run', frame=None)
-    assert calibration.options(store, 'b/run')['poses'][0]['pose_frame'] is None
-    with pytest.raises(ValueError, match='姿勢フレームを指定'):
-        request(store, bag='b/run')
-    legacy = request(store, bag='b/run', pose_frame='camera_link')
-    assert execute(store, task_with_result(), 'calibration', legacy)['pose_frame'] == 'camera_link'
     # 新しい公式処理が証跡を残さない場合も、既定設定から frame を推測しない。
     job = request(store)
     def generate_without_evidence(store, task, key, bag, digest):
-        make_map(store, key, bag, digest, frame=None, archive=True)
-        return True
+        make_pose(store, key, bag, digest, frame=None)
 
     monkeypatch.setattr(calibration.calibration_vo, 'build', generate_without_evidence)
     with pytest.raises(ValueError, match='証跡がありません'):
         execute(store, task_with_result(), 'calibration', job)
-    make_map(store, 'new', 'b/run')
+    folder = make_pose(store, 'new', 'b/run')
     with pytest.raises(ValueError, match='生成記録の base_link'):
-        request(store, bag='b/run', map_id='new', pose_frame='camera_link')
-    accepted = request(store, bag='b/run', map_id='new')
-    make_map(store, 'new', 'b/run', frame=None)
+        request(store, bag='b/run', pose_id='new', pose_frame='camera_link')
+    accepted = request(store, bag='b/run', pose_id='new')
+    update = read_json(folder / 'mapping.json')
+    changed = b'0 1 0 0 0 0 0 1\n'
+    (folder / calibration.POSE_FILE).write_bytes(changed)
+    update['source']['odom_poses']['sha256'] = sha256(changed).hexdigest()
+    atomic_json(folder / 'mapping.json', update)
     with pytest.raises(ValueError, match='生成記録が変わり'):
         execute(store, task_with_result(), 'calibration', accepted)
 
 
-def test_map_and_archive_with_same_id_are_distinct_sources(store):
-    make_map(store, 'same', 'a/run')
-    make_map(store, 'same', 'a/run', archive=True)
-    assert calibration.options(store, 'a/run')['poses'] == [
-        {'map_id': 'same', 'base_frame': 'base_link', 'pose_frame': 'base_link',
-         'pose_sha256': sha256(b'0 0 0 0 0 0 0 1\n').hexdigest()},
-        {'pose_id': 'same', 'base_frame': 'base_link', 'pose_frame': 'base_link',
-         'pose_sha256': sha256(b'0 0 0 0 0 0 0 1\n').hexdigest()},
-    ]
-    with pytest.raises(ValueError, match='複数'):
-        request(store)
-    with pytest.raises(ValueError, match='どちらか一方'):
-        request(store, map_id='same', pose_id='same')
-    assert 'pose_id' not in request(store, map_id='same')
-    assert 'map_id' not in request(store, pose_id='same')
+def test_legacy_artifacts_do_not_prevent_fresh_generation_or_override_new_vo(store):
+    legacy_map = make_pose(store, 'same', 'a/run', archive=False)
+    legacy = make_pose(store, 'old', 'a/run', legacy=True)
+    assert calibration.options(store, 'a/run')['poses'] == []
+    assert request(store)['generate'] is True
+    with pytest.raises(ValueError, match='元の bag.*再生成'):
+        request(store, map_id='same')
+    with pytest.raises(ValueError, match='元の bag.*再生成'):
+        request(store, pose_id='old')
+    make_pose(store, 'same', 'a/run')
+    assert [pose['pose_id'] for pose in calibration.options(store, 'a/run')['poses']] == ['same']
+    assert request(store)['pose_id'] == 'same' and request(store)['generate'] is False
     with pytest.raises(ValueError, match='一致しません'):
         request(store, bag='b/run', pose_id='same')
+    assert (legacy_map / calibration.POSE_FILE).is_file() and (legacy / calibration.POSE_FILE).is_file()
 
 
 @pytest.mark.parametrize('damage', ['tum', 'path', 'frame', 'base_frame', 'null'])
 def test_invalid_pose_record_is_never_treated_as_legacy(store, damage):
-    make_map(store, 'broken', 'a/run')
-    path = store.maps_root / 'broken/mapping.json'
+    folder = make_pose(store, 'broken', 'a/run')
+    path = folder / 'mapping.json'
     doc = read_json(path)
     evidence = doc['source']['odom_poses']
     if damage == 'tum':
-        write(store.maps_root / 'broken' / calibration.POSE_FILE, b'tampered')
+        write(folder / calibration.POSE_FILE, b'tampered')
     elif damage == 'path':
         evidence['path'] = '../../elsewhere.tum'
     elif damage == 'frame':
@@ -232,19 +231,19 @@ def test_invalid_pose_record_is_never_treated_as_legacy(store, damage):
     atomic_json(path, doc)
     # 別走行にある不正な証跡はこの bag の候補検査に影響しない。
     assert calibration.options(store, 'b/run')['poses'] == []
-    with pytest.raises(ValueError, match='地図 broken'):
+    with pytest.raises(ValueError, match='校正用 VO 軌跡 broken'):
         calibration.options(store, 'a/run')
-    with pytest.raises(ValueError, match='地図 broken'):
-        request(store, map_id='broken', pose_frame='base_link')
-    make_map(store, 'correct', 'a/run')
+    with pytest.raises(ValueError, match='校正用 VO 軌跡 broken'):
+        request(store, pose_id='broken', pose_frame='base_link')
+    make_pose(store, 'correct', 'a/run')
     options = calibration.options(store, 'a/run')
-    assert [pose['map_id'] for pose in options['poses']] == ['correct']
+    assert [pose['pose_id'] for pose in options['poses']] == ['correct']
     assert len(options['warnings']) == 1 and 'broken' in options['warnings'][0]
-    assert request(store)['map_id'] == 'correct'
+    assert request(store)['pose_id'] == 'correct'
 
 
 def test_report_refers_to_same_verified_trajectory(store):
-    make_map(store, 'original', 'a/run')
+    make_pose(store, 'original', 'a/run')
     task = task_with_result()
     analyze = task.run.side_effect
 
@@ -263,12 +262,12 @@ def test_report_refers_to_same_verified_trajectory(store):
 
 
 def test_artifact_whitelist_and_path_boundaries(store):
-    make_map(store, 'valid', 'a/run')
+    make_pose(store, 'valid', 'a/run')
     execute(store, task_with_result(), 'calibration', request(store))
     for run, name in [('example', '../summary.json'), ('../../maps', 'summary.json'), ('example', 'metadata.yaml')]:
         with pytest.raises(ValueError):
             calibration.artifact(store, run, name)
-    for args in [dict(bag='../bags/a/run'), dict(map_id='/tmp'), dict(pose_frame=''), dict(wheelbase_m=float('nan'))]:
+    for args in [dict(bag='../bags/a/run'), dict(pose_id='/tmp'), dict(pose_frame=''), dict(wheelbase_m=float('nan'))]:
         with pytest.raises(ValueError):
             request(store, **args)
     output = store.result_root / calibration.RUNS / 'example'

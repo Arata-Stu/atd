@@ -12,7 +12,7 @@ from atd_localization import ndt_replay
 
 def _samples(directory, backend, second_stamp=1_100_000_000, *, attempted=True):
     manifest = {'backend': backend, 'wall_elapsed_s': 1.25, 'published_frames': 2,
-                'received_frames': 2, 'map_upload_bytes': 192 if backend == 'cundt' else 0,
+                'received_frames': 2, 'map_upload_bytes': 192 if backend != 'pcl' else 0,
                 'depth_same_object_frames': 2, 'depth_same_payload_frames': 2,
                 'replay_mode': 'paced_lockstep'}
     (directory / 'manifest.json').write_text(json.dumps(manifest), encoding='utf-8')
@@ -30,15 +30,15 @@ def _samples(directory, backend, second_stamp=1_100_000_000, *, attempted=True):
                          'x': 0 if backend == 'pcl' else .1, 'y': 0, 'z': 0,
                          'qx': 0, 'qy': 0, 'qz': 0, 'qw': 1, 'solve_ms': 14 if backend == 'pcl' else 7,
                          'publish_to_result_ms': 25, 'inlier_fraction': .8, 'geometry_ratio': .03,
-                         'upload_bytes': 32 if backend == 'cundt' else 0,
-                         'download_bytes': 64 if backend == 'cundt' else 0})
+                         'upload_bytes': 32 if backend != 'pcl' else 0,
+                         'download_bytes': 64 if backend != 'pcl' else 0})
         writer.writerow({'frame_index': 1, 'stamp_ns': second_stamp, 'bag_receive_ns': 1_110_000_000,
                          'status': 'not_converged' if backend == 'pcl' else 'degenerate_geometry',
                          'common_gate': 'accepted' if backend == 'pcl' else 'degenerate_geometry',
                          'solve_ms': 18 if backend == 'pcl' else 8,
                          'publish_to_result_ms': 28, 'inlier_fraction': .75,
-                         'upload_bytes': 32 if backend == 'cundt' else 0,
-                         'download_bytes': 64 if backend == 'cundt' else 0})
+                         'upload_bytes': 32 if backend != 'pcl' else 0,
+                         'download_bytes': 64 if backend != 'pcl' else 0})
 
 
 def _run_args(tmp_path):
@@ -52,8 +52,15 @@ def _run_args(tmp_path):
              '--output', str(output), '--reference-tum', str(reference)], output)
 
 
-def test_compare_runs_same_settings_count_rates_and_preserve_old_output(tmp_path, monkeypatch):
+@pytest.mark.parametrize(('backend_args', 'gpu_name', 'gpu_executable'), [
+    ([], 'cundt', 'ndt_bag_replay_cundt'),
+    (['--backend', 'pcl-cuda'], 'cuda', 'ndt_bag_replay_cuda'),
+])
+def test_compare_runs_same_settings_count_rates_and_preserve_old_output(
+    tmp_path, monkeypatch, backend_args, gpu_name, gpu_executable,
+):
     argv, output = _run_args(tmp_path)
+    argv.extend(backend_args)
     source = tmp_path / 'odom_poses.tum'
     source.write_text('1796803407.123456789 0 0 0.1 0 0 0 1\n'
                       '1796803407.143456789 0.2 0 0.2 0 0 0 1\n')
@@ -70,7 +77,7 @@ def test_compare_runs_same_settings_count_rates_and_preserve_old_output(tmp_path
         parameters = {key: json.loads(value) for key, value in
                       (item.split(':=', 1) for item in command[6::2])}
         backend = parameters.pop('backend')
-        assert command[3] == ('ndt_bag_replay' if backend == 'pcl' else 'ndt_bag_replay_cundt')
+        assert command[3] == ('ndt_bag_replay' if backend == 'pcl' else gpu_executable)
         directory = Path(parameters.pop('output_dir'))
         assert not list(directory.iterdir())
         calls.append((backend, parameters))
@@ -82,7 +89,7 @@ def test_compare_runs_same_settings_count_rates_and_preserve_old_output(tmp_path
     monkeypatch.delenv('DISPLAY', raising=False)
     monkeypatch.delenv('WAYLAND_DISPLAY', raising=False)
     assert ndt_replay.main(argv) == 0
-    assert [name for name, _ in calls] == ['pcl', 'cundt']
+    assert [name for name, _ in calls] == ['pcl', gpu_name]
     assert calls[0][1] == calls[1][1]
     assert calls[0][1]['initial_z'] == .05
     assert calls[0][1]['map_path'] == argv[1]
@@ -104,17 +111,17 @@ def test_compare_runs_same_settings_count_rates_and_preserve_old_output(tmp_path
     assert report['backends']['pcl']['common_gate_counts'] == {'accepted': 2}
     assert report['backends']['pcl']['latency_ms']['solve_ms']['p95'] == pytest.approx(17.8)
     assert report['backends']['pcl']['quality']['geometry_ratio']['p50'] == pytest.approx(.03)
-    assert report['backends']['cundt']['scan_upload_bytes'] == 64
-    assert report['backends']['cundt']['download_bytes'] == 128
+    assert report['backends'][gpu_name]['scan_upload_bytes'] == 64
+    assert report['backends'][gpu_name]['download_bytes'] == 128
     assert report['comparison']['both_accepted'] == 1
     assert report['comparison']['both_rejected_on_common_frames'] == 1
     assert report['comparison']['common_gate_pass_on_common_frames'] == {
-        'both': 1, 'pcl_only': 1, 'cundt_only': 0, 'neither': 0,
+        'both': 1, 'pcl_only': 1, f'{gpu_name}_only': 0, 'neither': 0,
     }
-    assert report['comparison']['latency_ms_on_common_frames']['solve_ms']['cundt_minus_pcl']['p50'] == -8.5
+    assert report['comparison']['latency_ms_on_common_frames']['solve_ms'][f'{gpu_name}_minus_pcl']['p50'] == -8.5
     assert report['comparison']['pose_difference']['xy_m']['rmse'] == pytest.approx(.1)
     assert report['comparison']['reference_on_both_accepted']['pcl']['xy_m']['rmse'] == 0.
-    assert report['comparison']['reference_on_both_accepted']['cundt']['xy_m']['rmse'] == pytest.approx(.1)
+    assert report['comparison']['reference_on_both_accepted'][gpu_name]['xy_m']['rmse'] == pytest.approx(.1)
     assert ndt_replay.main(argv) == 2
     assert len(calls) == 2
 
@@ -124,6 +131,24 @@ def test_prior_cannot_also_be_its_own_reference(tmp_path):
     reference = argv[argv.index('--reference-tum') + 1]
     assert ndt_replay.main([*argv, '--odom-tum', reference]) == 2
     assert not output.exists()
+
+
+def test_cuda_only_runs_without_vendor_library(tmp_path, monkeypatch):
+    argv, output = _run_args(tmp_path)
+
+    def replay(command, *, env, stdout, stderr):
+        assert command[3] == 'ndt_bag_replay_cuda'
+        assert 'backend:="cuda"' in command
+        assert all(not item.startswith('cundt_library:=') for item in command)
+        _samples(output / 'cuda', 'cuda')
+        return subprocess.CompletedProcess(command, 0)
+
+    monkeypatch.setattr(ndt_replay.subprocess, 'run', replay)
+    monkeypatch.setenv('ATD_CUNDT_LIBRARY', str(tmp_path / 'unused.so'))
+    assert ndt_replay.main([*argv, '--backend', 'cuda', '--visualization', 'off']) == 0
+    report = json.loads((output / 'summary.json').read_text())
+    assert set(report['backends']) == {'cuda'}
+    assert report['comparison'] is None
 
 
 def test_unavailable_gpu_is_reported_without_falling_back(tmp_path, monkeypatch, capsys):

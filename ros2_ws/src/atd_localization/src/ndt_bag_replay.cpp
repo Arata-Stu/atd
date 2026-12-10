@@ -98,7 +98,7 @@ struct Config
     odom_gap = node.declare_parameter("max_odom_gap_s", .15);
     const auto finite = [](double value) {return std::isfinite(value);};
     if (bag.empty() || map.empty() || output.empty() || !fs::is_directory(output) || !fs::is_empty(output) ||
-      (backend != "pcl" && backend != "cundt") ||
+      (backend != "pcl" && backend != "cuda" && backend != "cundt") ||
       !finite(x) || !finite(y) || !finite(z) || !finite(yaw) ||
       !(rate >= .01 && rate <= 100.) || !(start >= 0. && start <= 86400.) ||
       !(duration >= 0. && duration <= 86400.) || !(resolution > 0. && finite(resolution)) ||
@@ -319,6 +319,10 @@ public:
     }
     result.match = matcher_.align(projected.cloud, guess);
     const auto & match = *result.match;
+    if (match.insufficient_support) {
+      result.status = result.common_gate = "insufficient_ndt_support";
+      return result;
+    }
     if (!rigid_pose(match.pose)) {
       result.common_gate = "invalid_match_pose";
       result.status = match.output_unwritten ? "match_pose_unwritten" : result.common_gate;

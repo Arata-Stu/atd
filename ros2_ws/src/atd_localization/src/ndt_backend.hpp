@@ -20,6 +20,7 @@ struct Match
   bool converged{};
   bool convergence_available{};
   bool output_unwritten{};
+  bool insufficient_support{};
   double download_ms{};
   std::size_t download_bytes{};
 };

@@ -177,7 +177,7 @@ CSV の1行は VSLAM の画像時刻。区間最初の共通観測で位置・�
 
 実車 CSV の `steering_command_rad` は同じ地図・追跡区間・画像時刻の `/control/status` が報告した計算舵角 [rad]。対応する計算がない行は空欄となる。Gazebo は模擬車両の実速度を同じ EKF に入力し、Web の結果画面で GT と操舵指令を比較できる。[Gazebo の比較手順](../../../docs/gazebo_circuits.md#地図補正と車速ジャイロ-ekf-を比較する)
 
-## D455 Depth の bag で PCL NDT と cuNDT を比較する
+## D455 Depth の bag で CPU と GPU の NDT を比較する
 
 地図作成時とは別の走行で、Depth、同じ光学フレームの CameraInfo、`base_link` までの `/tf_static`、`/localization/rpm_imu/odom` を記録する。Jetson で次の構成を起動し、校正済みの RPM＋ジャイロ EKF が動き、オドメトリの配信が始まってから記録を開始する。Depth のプロファイルは D455 の実機に合わせる。既存 bag にこの4トピックがあればそのまま使える。
 
@@ -189,6 +189,25 @@ atd bringup manual enable_depth:=true joy_drive:=false \
 `libpcl-dev` が入っていない既存 ATD イメージは `atd dev --build` で再ビルドする。CPU 版の初回は ATD コンテナ内で `atd build --packages-up-to atd_localization` を実行する。依存先がビルド済みで、NDT の変更を反映するだけなら `atd build --packages-select atd_localization` を使う。同じ変更を TUI でビルド済みなら、そのまま再生できる。
 
 ATD のビルドは `--symlink-install` と `Release` が既定。一部の Python・設定ファイルの編集をリンク経由で反映できる。NDT の C++ ソースを更新した場合はコンパイルが必要。
+
+### ATD CUDA NDT をビルドする
+
+CUDA Toolkit（`nvcc` を含む）が入った ATD コンテナでビルドする。Arata の RTX 4060 は `sm_89`、Jetson Orin は `sm_87`。GPU に合わせて `CMAKE_CUDA_ARCHITECTURES` を指定できる。過去に cuPCL を指定したビルドキャッシュでも、下の例は ATD の CUDA 実装を単独で追加する。
+
+```bash
+atd build --packages-select atd_localization --cmake-args \
+  -DATD_ENABLE_CUDA_NDT=ON -DCMAKE_CUDA_ARCHITECTURES=89 \
+  -DATD_CUNDT_LIBRARY= -DATD_CUNDT_INCLUDE_DIR=
+
+ctest --test-dir "${ISAAC_ROS_WS:-/workspaces/isaac_ros-dev}/build/atd_localization" \
+  -R '^ndt_cuda_(map|matcher)_test$' --output-on-failure
+```
+
+GPU テストは既知の6自由度変換を合成点群から復元し、対応がない入力を棄却することを確認する。実 bag は `--backend pcl-cuda` で PCL と比較し、`--backend cuda` で ATD CUDA NDT だけを実行できる。
+
+ATD CUDA NDT は地図を起動時にボクセル化する。6点以上あり広がりを持つセルの平均・共分散を CPU で求め、正則化した逆共分散を含むハッシュ表を GPU に一度転送する。各スキャンは GPU に一度送り、点ごとに現在のセルと6面隣接セル（DIRECT7）を探索する。点からガウス分布への距離と正規方程式を GPU で集計し、評価ごとに116バイトを CPU に戻す。CPU で6自由度の減衰付き Gauss–Newton 更新を求める。PCL とは目的関数と最適化が異なるため、同じ入力・共通の採否判定・独立参照軌跡で比較する。
+
+### NVIDIA cuNDT をビルドする
 
 cuNDT 版もビルドする場合は、依存先を準備したうえで同一配布の `cudaNDT.h` と `libcudandt.so` を指定する。Jetson Orin で試す候補は `sm_87` を含む NVIDIA の `jp6.x` 配布版。ATD の JetPack 7.2 での実行は未確認。Notebook では対象の CPU・GPU に合う配布物を選ぶ。[NVIDIA の Jetson 向け配布](https://github.com/NVIDIA-AI-IOT/cuPCL/tree/3d6f740a95e7b80a4d37fa50edc60866a74bbebe/cuNDT/lib) [JetPack 7 対応の状況](https://github.com/NVIDIA-AI-IOT/cuPCL/issues/66)
 
@@ -207,10 +226,13 @@ mkdir -p "$atd_cundt_dir" &&
     -DATD_CUNDT_LIBRARY="$atd_cundt_dir/libcudandt.so"
 ```
 
+### Bag replay
+
 Notebook または Jetson の ATD 環境で、`atd` → `replay` →「NDT 比較」を選ぶ。`atd replay` で再生メニューを直接開ける。直接指定する場合、`BAG` は `metadata.yaml` のあるディレクトリ、`PCD` は生成済みの `dense_pointcloud/pointcloud_map.pcd`。`--initial-pose` には指定区間の最初の有効な Depth に対応する `map` 座標の後輪軸中心 X、Y [m] とヨー角 [rad] を指定する。地図の高さに合わせて必要なら `--initial-z` を指定する。
 
 ```bash
 atd replay ndt BAG PCD --initial-pose X Y YAW --start 0 --duration 20
+atd replay ndt BAG PCD --initial-pose X Y YAW --duration 20 --backend pcl-cuda --visualization off
 ```
 
 既定の `--visualization on` では、PCD 地図（灰）、オドメトリ初期値で置いた Depth 点群（橙）、NDT 照合後に採用した点群（青緑）または棄却した候補点群（赤）を `map` 座標の `PointCloud2` として配信する。画面出力と `rviz2` が使える ATD コンテナでは、同じ ROS domain で専用の RViz が開く。初期姿勢の付近を中心に表示し、Displays でレイヤーを個別に切り替え、Views の `Overhead` で俯瞰表示にできる。画面出力のない環境では、可視化が有効な間は同じホスト内の ROS domain に点群を配信する。
@@ -223,13 +245,14 @@ atd replay ndt --visualization off
 
 既定は `--backend both`。CPU 版だけの事前確認には `--backend pcl` を指定する。cuNDT が利用できなければ失敗理由を保存し、`both` は比較未完了で終了する。両方式を別プロセスで順に起動し、同じ記録時刻の Depth に対して、同じ CameraInfo、点群生成、地図、オドメトリ初期値を使う。初期姿勢と記録済みオドメトリから毎フレームの初期値を作る。オドメトリの区間をまたぐ補間と各方式の照合結果のフィードバックは行わない。`--help` で点群距離・間引き・NDT 解像度・採用条件を確認できる。
 
-共通判定では変換の妥当性、オドメトリ予測からの姿勢差、地図上の点との重なり率、および対応面の法線から求めた平面内の幾何拘束を検査する。両方式に同じ判定を適用した結果は `common_gate` に残す。最終採否では PCL 自身の収束フラグも確認する。cuNDT の公開 API で取得できない収束フラグは欠測として残す。閾値の初期値はコースに合わせて検証する。
+共通判定では変換の妥当性、オドメトリ予測からの姿勢差、地図上の点との重なり率、および対応面の法線から求めた平面内の幾何拘束を検査する。各方式に同じ判定を適用した結果は `common_gate` に残す。最終採否では PCL と ATD CUDA NDT の収束フラグも確認する。ATD CUDA NDT が初期値で有効な評価を作れない場合は `insufficient_ndt_support` で棄却する。cuNDT の公開 API で取得できない収束フラグは欠測として残す。閾値の初期値はコースに合わせて検証する。
 
 結果は `/data/results/runs/ndt_replay/<run>/` の `summary.json`、各方式の `samples.csv`・`manifest.json` とログに保存する。`--reference-tum` には、Depth と同じ時刻、同じ `map` 座標、同じ後輪軸中心で表した独立参照軌跡を指定できる。参照付きの場合は XY・ヨー角誤差を集計し、両方式が採用した共通フレームでも比較する。参照なしの場合はバックエンド間の差と地図への残差を確認できる。
 
 - 既定の等速再生では記録受信時刻に合わせて進み、一つのフレームの判定を完了してから次を渡す。処理が追いつかない場合の遅れは `replay_age_ms` に現れる。計算負荷で決まる処理能力も調べる場合は、同じ区間を `--rate 100` で再生する。
 - `publish_to_result_ms` は、型付き Depth の発行直前から判定完了までの経過。bag の CDR 復元時間、投影、照合、共通採否判定も個別に記録する。点群の配信は判定後に行い、可視化を有効にした等速再生の実効 Hz には描画・配信負荷の影響がありうる。カメラ露光時刻からの実機遅延は別途測る。
 - Depth 発行側と購読側を同一プロセスに置き、intra-process 購読者数、メッセージと画素バッファのアドレス一致数を記録する。現段階では Depth の CDR 復元と XYZ への変換はホストで行う。cuNDT では静的地図を初回に転送し、各フレームの間引き済み点群・初期姿勢を送って変換行列を読み戻す。バイト数はアダプターが実行した明示的な転送分を表す。
+- ATD CUDA NDT の `solve_ms` は GPU 評価、評価結果の読み戻し、CPU の姿勢更新を含む。CUDA イベントで計測した `download_ms` はその内数。ホストからの点群転送は `upload_ms` に記録し、姿勢はカーネル引数で渡す。
 
 ### オドメトリを収録していない bag を再利用する
 

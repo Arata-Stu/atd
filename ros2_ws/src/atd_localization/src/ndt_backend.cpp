@@ -1,5 +1,9 @@
 #include "ndt_backend.hpp"
 
+#ifdef ATD_HAVE_CUDA_NDT
+#include "ndt_cuda_backend.hpp"
+#endif
+
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -251,7 +255,16 @@ std::unique_ptr<Matcher> make_matcher(const std::string & name, const Cloud::Con
   }
   const auto cell = static_cast<float>(resolution);
   if (name == "pcl") {return std::make_unique<PclMatcher>(map, cell, max_iterations, max_scan_points);}
-  if (name != "cundt") {throw std::invalid_argument("NDT バックエンドは pcl または cundt を指定してください");}
+  if (name == "cuda") {
+#ifdef ATD_HAVE_CUDA_NDT
+    return make_cuda_matcher(map, resolution, max_iterations, max_scan_points);
+#else
+    throw std::runtime_error("CUDA NDT が無効です。-DATD_ENABLE_CUDA_NDT=ON でビルドしてください");
+#endif
+  }
+  if (name != "cundt") {
+    throw std::invalid_argument("NDT バックエンドは pcl、cuda、cundt のいずれかを指定してください");
+  }
 
 #ifdef ATD_HAVE_CUNDT
   if (!cun_dt_library.empty()) {

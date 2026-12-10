@@ -1,4 +1,4 @@
-"""D455 bag の PCL NDT / NVIDIA cuNDT を独立プロセスで再生し、結果を比較する。"""
+"""D455 bag に対して NDT バックエンドを個別に実行し、結果を比較する。"""
 from __future__ import annotations
 
 import argparse
@@ -22,7 +22,12 @@ from uuid import uuid4
 from .replay_viewer import start_rviz
 
 
-BACKENDS = ('pcl', 'cundt')
+BACKENDS = {
+    'pcl': 'ndt_bag_replay',
+    'cundt': 'ndt_bag_replay_cundt',
+    'cuda': 'ndt_bag_replay_cuda',
+}
+COMPARISONS = {'both': ('pcl', 'cundt'), 'pcl-cuda': ('pcl', 'cuda')}
 RUNS = Path('/data/results/runs/ndt_replay')
 TOPICS = {
     'depth_topic': '/camera/camera/depth/image_rect_raw',
@@ -235,56 +240,57 @@ def summarize(frames, manifest, reference=None, max_reference_gap_ns=200_000_000
     }
 
 
-def compare(pcl, cundt, reference=None, max_reference_gap_ns=200_000_000):
-    common = sorted(pcl.keys() & cundt.keys())
-    paired = [key for key in common if pcl[key].pose is not None and cundt[key].pose is not None]
-    pcl_only_accepted = sum(pcl[key].pose is not None and cundt[key].pose is None for key in common)
-    cundt_only_accepted = sum(pcl[key].pose is None and cundt[key].pose is not None for key in common)
-    shared_gate_decisions = Counter((pcl[key].common_gate == 'accepted', cundt[key].common_gate == 'accepted')
+def compare(pcl, gpu, reference=None, max_reference_gap_ns=200_000_000, *, gpu_backend='cundt'):
+    common = sorted(pcl.keys() & gpu.keys())
+    paired = [key for key in common if pcl[key].pose is not None and gpu[key].pose is not None]
+    pcl_only_accepted = sum(pcl[key].pose is not None and gpu[key].pose is None for key in common)
+    gpu_only_accepted = sum(pcl[key].pose is None and gpu[key].pose is not None for key in common)
+    shared_gate_decisions = Counter((pcl[key].common_gate == 'accepted', gpu[key].common_gate == 'accepted')
                                     for key in common)
     latencies = {}
     for metric in TIMINGS:
-        pairs = [(pcl[key].timings[metric], cundt[key].timings[metric]) for key in common
-                 if metric in pcl[key].timings and metric in cundt[key].timings]
+        pairs = [(pcl[key].timings[metric], gpu[key].timings[metric]) for key in common
+                 if metric in pcl[key].timings and metric in gpu[key].timings]
         latencies[metric] = {
             'pcl': _stats(cpu for cpu, _ in pairs),
-            'cundt': _stats(gpu for _, gpu in pairs),
-            'cundt_minus_pcl': _stats(gpu - cpu for cpu, gpu in pairs),
+            gpu_backend: _stats(device for _, device in pairs),
+            f'{gpu_backend}_minus_pcl': _stats(device - cpu for cpu, device in pairs),
         }
     result = {
-        'input_frames_match': bool(common) and pcl.keys() == cundt.keys(),
+        'input_frames_match': bool(common) and pcl.keys() == gpu.keys(),
         'common_frames': len(common),
         'pcl_only_frames': len(pcl) - len(common),
-        'cundt_only_frames': len(cundt) - len(common),
+        f'{gpu_backend}_only_frames': len(gpu) - len(common),
         'both_accepted': len(paired),
         'pcl_only_accepted_on_common_frames': pcl_only_accepted,
-        'cundt_only_accepted_on_common_frames': cundt_only_accepted,
-        'both_rejected_on_common_frames': len(common) - len(paired) - pcl_only_accepted - cundt_only_accepted,
+        f'{gpu_backend}_only_accepted_on_common_frames': gpu_only_accepted,
+        'both_rejected_on_common_frames': len(common) - len(paired) - pcl_only_accepted - gpu_only_accepted,
         'common_gate_pass_on_common_frames': {
             'both': shared_gate_decisions[True, True], 'pcl_only': shared_gate_decisions[True, False],
-            'cundt_only': shared_gate_decisions[False, True], 'neither': shared_gate_decisions[False, False],
+            f'{gpu_backend}_only': shared_gate_decisions[False, True], 'neither': shared_gate_decisions[False, False],
         },
         'latency_ms_on_common_frames': latencies,
-        'pose_difference': _errors([_difference(pcl[key].pose, cundt[key].pose) for key in paired]),
+        'pose_difference': _errors([_difference(pcl[key].pose, gpu[key].pose) for key in paired]),
     }
     if reference is not None:
         result['reference_on_both_accepted'] = {
             name: _reference_errors((frames[key] for key in paired), reference, max_reference_gap_ns)
-            for name, frames in (('pcl', pcl), ('cundt', cundt))
+            for name, frames in (('pcl', pcl), (gpu_backend, gpu))
         }
     return result
 
 
 def _parser():
     parser = argparse.ArgumentParser(
-        prog='atd replay ndt', description='保存済み PCD に D455 Depth の点群を照合し PCL / cuNDT を比較します。')
+        prog='atd replay ndt', description='保存済み PCD に D455 Depth の点群を照合し NDT の結果を比較します。')
     parser.add_argument('bag', nargs='?', type=Path, metavar='BAG', help='コンテナ内の rosbag ディレクトリ')
     parser.add_argument('pcd', nargs='?', type=Path, metavar='PCD', help='コンテナ内の map 座標の XYZ PCD')
     parser.add_argument('--initial-pose', nargs=3, type=float, metavar=('X', 'Y', 'YAW'),
                         help='最初の有効 Depth に対応する map → base_link の x [m]、y [m]、yaw [rad]')
     parser.add_argument('--initial-z', type=float, default=0., help='初期姿勢の z [m]（既定 0）')
-    parser.add_argument('--backend', choices=(*BACKENDS, 'both'),
-                        help='既定は both。pcl と cundt を順に実行')
+    parser.add_argument('--backend', choices=(*BACKENDS, *COMPARISONS),
+                        help='cuda は ATD の CUDA NDT。pcl-cuda は PCL と ATD CUDA NDT の比較。'
+                             'both（既定）は PCL と NVIDIA cuNDT の比較')
     parser.add_argument('--visualization', choices=('on', 'off'), default='on',
                         help='PCD 地図と照合前後の Depth 点群を表示する（既定 on）')
     parser.add_argument('--output', type=Path, help=f'新規結果ディレクトリ（既定 {RUNS}/<run>）')
@@ -321,7 +327,10 @@ def _inputs(args):
         if args.pcd is None:
             args.pcd = Path(choose('PCD', [str(p) for p in Path('/data/results/maps').glob('*/dense_pointcloud/*.pcd')]))
         if args.backend is None:
-            backend = choose('NDT', ['both · CPU と GPU を比較', 'pcl · CPU のみ', 'cundt · GPU のみ'])
+            backend = choose('NDT', [
+                'both · PCL と NVIDIA cuNDT を比較', 'pcl-cuda · PCL と ATD CUDA NDT を比較',
+                'pcl · PCL のみ', 'cuda · ATD CUDA NDT のみ', 'cundt · NVIDIA cuNDT のみ',
+            ])
             args.backend = backend.split()[0]
         if args.initial_pose is None:
             fields = input('開始地点の map 座標 X [m] Y [m] YAW [rad]（空白区切り）: ').split()
@@ -370,8 +379,7 @@ def _command(name, output, settings, library):
     parameters = {**settings, 'output_dir': str(output), 'backend': name}
     if name == 'cundt' and library is not None:
         parameters['cundt_library'] = str(library)
-    executable = 'ndt_bag_replay_cundt' if name == 'cundt' else 'ndt_bag_replay'
-    command = ['ros2', 'run', 'atd_localization', executable, '--ros-args']
+    command = ['ros2', 'run', 'atd_localization', BACKENDS[name], '--ros-args']
     for key, value in parameters.items():
         command.extend(('-p', f'{key}:={json.dumps(value, ensure_ascii=False)}'))
     return command
@@ -482,10 +490,11 @@ def run(args):
         settings_hashes['odom_prior_sha256'] = _digest(prior_path)
     environment = dict(os.environ, ROS_DOMAIN_ID=str(args.domain),
                        ROS_AUTOMATIC_DISCOVERY_RANGE='LOCALHOST', ROS_STATIC_PEERS='')
+    selected = COMPARISONS.get(args.backend, (args.backend,))
     frames, backends = {}, {}
     with ExitStack() as children:
         rviz, visualization = _start_visualization(args, output, environment, children)
-        for name in BACKENDS if args.backend == 'both' else (args.backend,):
+        for name in selected:
             wait_for_subscribers = rviz is not None and rviz.poll() is None
             backend_settings = dict(settings, visualization_wait_for_subscribers=wait_for_subscribers)
             report, results = _run_backend(
@@ -493,7 +502,10 @@ def run(args):
             backends[name] = report
             if results is not None:
                 frames[name] = results
-        comparison = compare(*(frames[name] for name in BACKENDS), reference, max_gap) if len(frames) == 2 else None
+        comparison = None
+        if len(frames) == 2:
+            cpu, gpu = selected
+            comparison = compare(frames[cpu], frames[gpu], reference, max_gap, gpu_backend=gpu)
         without_attempts = [name for name in frames if not backends[name]['counts']['attempted']]
         complete = len(frames) == len(backends) and not without_attempts and (
             comparison is None or comparison['input_frames_match'])

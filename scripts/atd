@@ -264,9 +264,10 @@ run_from_menu() {
                 prompt='パッケージ内の CMake ジョブ数'
                 if [[ "$mode" = package-workers ]]; then prompt='同時にビルドするパッケージ数'; fi
                 while true; do
-                    printf '%s（正の整数、空 Enter で戻る）> ' "$prompt" >&2
+                    printf '%s（Enter で 1、q で戻る）> ' "$prompt" >&2
                     IFS= read -r jobs || return 0
-                    [[ -n "$jobs" ]] || return 0
+                    [[ "$jobs" != q ]] || return 0
+                    jobs="${jobs:-1}"
                     if [[ "$jobs" =~ ^[1-9][0-9]*$ ]]; then break; fi
                     printf '正の整数を入力してください。\n' >&2
                 done

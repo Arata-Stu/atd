@@ -431,7 +431,11 @@ exit 130
         self.assert_call('build.sh', '--package-workers', '8')
         self.menu(picks=['build', 'all', 'auto', 'quit'])
         self.assert_call('build.sh')
-        self.menu(picks=['build', 'all', 'package-workers', 'quit'], keys=b'\n')
+        for mode in ('package-workers', 'jobs'):
+            with self.subTest(mode=mode):
+                self.menu(picks=['build', 'all', mode, 'quit'], keys=b'\n')
+                self.assert_call('build.sh', f'--{mode}', '1')
+        self.menu(picks=['build', 'all', 'package-workers', 'quit'], keys=b'q\n')
         self.assertFalse(self.calls.exists())
 
     def test_fzf_cancel_and_quit_do_not_dispatch(self):

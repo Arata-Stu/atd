@@ -1,4 +1,5 @@
 #include "ndt_backend.hpp"
+#include "ndt_ekf_correction.hpp"
 #include "ndt_input.hpp"
 #include "ndt_map_io.hpp"
 #include "ndt_quality.hpp"
@@ -75,6 +76,7 @@ struct Config
     visualization = node.declare_parameter("visualization", false, startup_only);
     visualization_wait_for_subscribers = node.declare_parameter(
       "visualization_wait_for_subscribers", false, startup_only);
+    ekf_ndt_feedback = node.declare_parameter("ekf_ndt_feedback", false, startup_only);
     const auto x = node.declare_parameter("initial_x", 0.);
     const auto y = node.declare_parameter("initial_y", 0.);
     const auto z = node.declare_parameter("initial_z", 0.);
@@ -97,6 +99,7 @@ struct Config
     odom_gap = node.declare_parameter("max_odom_gap_s", .15);
     const auto finite = [](double value) {return std::isfinite(value);};
     if (bag.empty() || map.empty() || output.empty() || !fs::is_directory(output) || !fs::is_empty(output) ||
+      (ekf_ndt_feedback && !odom_poses_path.empty()) ||
       (backend != "pcl" && backend != "cuda" && backend != "cundt") ||
       !finite(x) || !finite(y) || !finite(z) || !finite(yaw) ||
       !(rate >= .01 && rate <= 100.) || !(start >= 0. && start <= 86400.) ||
@@ -119,7 +122,7 @@ struct Config
   double rate{}, start{}, duration{}, resolution{}, leaf{}, min_depth{}, max_depth{};
   double inlier_distance{}, min_inliers{}, min_geometry{}, max_translation{}, max_yaw{}, odom_gap{};
   int max_points{}, iterations{}, min_points{};
-  bool visualization{}, visualization_wait_for_subscribers{};
+  bool visualization{}, visualization_wait_for_subscribers{}, ekf_ndt_feedback{};
   Eigen::Isometry3f initial_pose;
 };
 
@@ -257,8 +260,18 @@ struct FrameResult
   double inlier_fraction{missing}, rmse{missing}, geometry{missing}, correction{missing}, yaw{missing};
   double projection_ms{missing}, quality_ms{missing};
   double prior_x{missing}, prior_y{missing};
+  double fused_x{missing}, fused_y{missing}, fused_yaw{missing};
+  int64_t last_correction_stamp_ns{};
   std::optional<Match> match;
 };
+
+void record_fused_pose(FrameResult & result, const Eigen::Matrix4f & pose, int64_t correction_stamp)
+{
+  result.fused_x = pose(0, 3);
+  result.fused_y = pose(1, 3);
+  result.fused_yaw = planar_yaw(pose);
+  result.last_correction_stamp_ns = correction_stamp;
+}
 
 struct VisualizationFrame
 {
@@ -281,11 +294,19 @@ public:
       return result;
     }
     last_stamp_ = stamp;
+    std::optional<OdomPose> odom;
+    if (config_.ekf_ndt_feedback) {
+      odom = recorded_.odom_at(stamp, config_.odom_gap);
+      if (prior_ && odom && odom->frame == prior_->first) {
+        const Eigen::Matrix4f predicted = prior_->second * odom->odom_from_base;
+        if (rigid_pose(predicted)) {record_fused_pose(result, predicted, last_correction_stamp_);}
+      }
+    }
     if (!camera) {result.status = "missing_camera_info"; return result;}
     auto [at, inserted] = transforms_.try_emplace(image.header.frame_id);
     if (inserted) {at->second = recorded_.optical_to_base(image.header.frame_id);}
     if (!at->second) {result.status = "missing_static_tf"; return result;}
-    const auto odom = recorded_.odom_at(stamp, config_.odom_gap);
+    if (!config_.ekf_ndt_feedback) {odom = recorded_.odom_at(stamp, config_.odom_gap);}
     if (!odom) {result.status = "missing_odom"; return result;}
     if (prior_ && odom->frame != prior_->first) {result.status = "odom_epoch_changed"; return result;}
 
@@ -314,6 +335,7 @@ public:
     if (!rigid_pose(guess)) {result.status = "invalid_prior"; return result;}
     result.prior_x = guess(0, 3);
     result.prior_y = guess(1, 3);
+    if (config_.ekf_ndt_feedback) {record_fused_pose(result, guess, last_correction_stamp_);}
 
     if (view) {
       view->scan = projected.cloud;
@@ -347,6 +369,18 @@ public:
     } else {result.common_gate = "accepted";}
     result.status = result.common_gate == "accepted" && match.convergence_available && !match.converged ?
       "not_converged" : result.common_gate;
+    if (config_.ekf_ndt_feedback && result.status == "accepted") {
+      const auto & local = odom->odom_from_base;
+      const auto correction = planar_map_from_odom(match.pose, local, prior_->second(2, 3));
+      const Eigen::Matrix4f corrected = correction * local;
+      if (!rigid_pose(corrected)) {
+        result.status = "invalid_ekf_ndt_correction";
+        return result;
+      }
+      prior_->second = correction;
+      last_correction_stamp_ = stamp;
+      record_fused_pose(result, corrected, last_correction_stamp_);
+    }
     return result;
   }
 
@@ -361,6 +395,7 @@ private:
   std::optional<std::pair<std::string, Eigen::Matrix4f>> prior_;
   std::optional<int64_t> last_stamp_;
   int64_t anchor_stamp_{};
+  int64_t last_correction_stamp_{};
 };
 
 std::unique_ptr<CloudMessage> visualization_cloud(const Stamp & stamp,
@@ -637,6 +672,11 @@ void write_frame(std::ostream & out, size_t index, int64_t stamp, int64_t receiv
   out << ',' << result.common_gate;
   field(result.prior_x);
   field(result.prior_y);
+  field(result.fused_x);
+  field(result.fused_y);
+  field(result.fused_yaw);
+  out << ',';
+  if (result.last_correction_stamp_ns) {out << result.last_correction_stamp_ns;}
   out << '\n';
 }
 
@@ -680,7 +720,8 @@ void run(const std::shared_ptr<rclcpp::Node> & node)
   csv << "frame_index,stamp_ns,bag_receive_ns,status,valid_pixels,points,inlier_fraction,inlier_rmse_m,correction_m,"
     "correction_yaw_rad,converged,convergence_available,deserialize_ms,dispatch_ms,projection_ms,upload_ms,solve_ms,"
     "quality_ms,publish_to_result_ms,replay_age_ms,replay_elapsed_ms,upload_bytes,x,y,z,qx,qy,qz,qw,"
-    "download_ms,download_bytes,geometry_ratio,common_gate,prior_x,prior_y\n";
+    "download_ms,download_bytes,geometry_ratio,common_gate,prior_x,prior_y,"
+    "fused_x,fused_y,fused_yaw_rad,last_ndt_correction_stamp_ns\n";
   std::optional<int64_t> first_receive;
   Clock::time_point replay_start, last_result;
   size_t frames = 0, matched = 0, accepted = 0;
@@ -743,7 +784,8 @@ void run(const std::shared_ptr<rclcpp::Node> & node)
     {"processed", matched}, {"accepted", accepted},
     {"odom_source", config.odom_poses_path.empty() ? "recorded_same_epoch_interpolation" : "external_trajectory_interpolation"},
     {"initial_anchor_stamp_ns", runner.anchor_stamp() ? Json(runner.anchor_stamp()) : Json(nullptr)},
-    {"prior_mode", "fixed_initial_map_pose_and_open_loop_odom"}, {"depth_transport", "typed_intra_process"},
+    {"prior_mode", config.ekf_ndt_feedback ? "accepted_ndt_updates_map_from_ekf_odom" :
+      "fixed_initial_map_pose_and_open_loop_odom"}, {"depth_transport", "typed_intra_process"},
     {"input_payload_storage", "host"}, {"point_projection", "cpu"}, {"bag_decode", "cdr_to_typed_image"},
     {"reported_transfers", "adapter_explicit_only"}, {"visualization_enabled", config.visualization},
     {"visualization_publish_total_ms", config.visualization ? Json(visualization_ms) : Json(nullptr)}});

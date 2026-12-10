@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import argparse
-from bisect import bisect_left
+from bisect import bisect_left, bisect_right
 from collections import Counter
 from contextlib import ExitStack
 import csv
@@ -72,6 +72,8 @@ class Frame:
     upload_bytes: int
     download_bytes: int
     prior_xy: tuple[float, float] | None = None
+    fused_pose: tuple[float, float, float] | None = None
+    correction_stamp: int | None = None
 
 
 def _finite(value):
@@ -116,11 +118,19 @@ def read_samples(path):
                 prior_xy = None
                 if row.get('prior_x') or row.get('prior_y'):
                     prior_xy = _finite(row['prior_x']), _finite(row['prior_y'])
+                fused_columns = ('fused_x', 'fused_y', 'fused_yaw_rad')
+                fused_pose = None
+                if any(row.get(name) for name in fused_columns):
+                    fused_pose = tuple(_finite(row[name]) for name in fused_columns)
+                stamp_text = row.get('last_ndt_correction_stamp_ns')
+                correction_stamp = int(stamp_text) if stamp_text else None
+                if correction_stamp is not None and (fused_pose is None or not 0 < correction_stamp <= stamp):
+                    raise ValueError('NDT 補正の時刻または補正済み姿勢が不正です')
             except (TypeError, ValueError) as error:
                 raise ValueError(f'{path.name}:{reader.line_num}: {error}') from error
             frame_indices.add(frame_index)
             frames[identity] = Frame(identity, status, row['common_gate'] or 'not_evaluated', pose, timings, quality,
-                                     upload_bytes, download_bytes, prior_xy)
+                                     upload_bytes, download_bytes, prior_xy, fused_pose, correction_stamp)
     return frames
 
 
@@ -213,6 +223,103 @@ def _reference_errors(frames, reference, max_gap):
     return _errors(errors)
 
 
+def read_vslam_intervals(path, intervals):
+    rows = []
+    with path.open(encoding='utf-8', newline='') as stream:
+        for row in csv.DictReader(stream):
+            point = (_finite(row['x_m']), _finite(row['y_m']),
+                     _yaw(tuple(_finite(row[key]) for key in ('qx', 'qy', 'qz', 'qw'))))
+            rows.append((int(row['stamp_ns']), int(row['epoch']), point))
+    starts, tracks = [], []
+    offset = 0
+    for interval in intervals:
+        count = interval['samples']
+        samples = rows[offset:offset + count]
+        if count < 1 or len(samples) != count:
+            raise ValueError('VSLAM の追跡区間と軌跡の件数が一致しません')
+        stamps, epochs, poses = zip(*samples)
+        if (stamps[0] != interval['first_stamp_ns'] or stamps[-1] != interval['last_stamp_ns'] or
+            any(epoch != interval['epoch'] for epoch in epochs) or
+            any(a >= b for a, b in zip(stamps, stamps[1:])) or
+            (tracks and stamps[0] < tracks[-1][0][-1])):
+            raise ValueError('VSLAM の追跡区間と軌跡の時刻・追跡世代が一致しません')
+        starts.append(stamps[0])
+        tracks.append((stamps, poses))
+        offset += count
+    if not tracks or offset != len(rows):
+        raise ValueError('VSLAM の有効な追跡区間と軌跡が必要です')
+    return starts, tracks
+
+
+def load_vslam_run(path, pcd, bag_digest):
+    from .assets import map_metadata
+
+    path = path.resolve()
+    report_path = path / 'report.json'
+    report = json.loads(report_path.read_text(encoding='utf-8'))
+    if (report.get('schema') != 'atd.localization.validation.v1' or report.get('backend') != 'cuvslam' or
+        report.get('map_correction_source') != 'cuvslam' or report.get('frame') != 'map' or
+        report.get('body_frame') != 'base_link' or report.get('trajectory') != 'trajectory.csv'):
+        raise ValueError('cuVSLAM の保存地図検証結果を --vslam-run に指定してください')
+    if report.get('metadata_sha256') != bag_digest:
+        raise ValueError('cuVSLAM と NDT replay の bag metadata SHA-256 が一致しません')
+    map_folder = pcd.parent.parent
+    if pcd.parent.name != 'dense_pointcloud' or map_folder.name != report.get('map_id'):
+        raise ValueError('cuVSLAM と同じ保存地図から生成された dense_pointcloud の PCD が必要です')
+    metadata = map_metadata(map_folder.parent.parent, map_folder.name)
+    pcd_info = json.loads((pcd.parent / 'metadata.json').read_text(encoding='utf-8'))
+    if metadata['map_sha256'] != report.get('map_sha256') or pcd_info.get('frame') != 'map':
+        raise ValueError('cuVSLAM の地図ハッシュまたは PCD の座標系が一致しません')
+    trajectory = path / 'trajectory.csv'
+    provenance = dict(path=str(path), map_id=map_folder.name, vslam_map_sha256=metadata['map_sha256'],
+                      report_sha256=_digest(report_path), trajectory_sha256=_digest(trajectory))
+    return provenance, read_vslam_intervals(trajectory, report['tracking_intervals'])
+
+
+def compare_vslam(directory, frames, vslam, reference, max_gap_ns):
+    starts, tracks = vslam
+    counts = Counter()
+    differences = []
+    since_correction = {'ndt_update': [], 'ekf_propagated': [], 'before_first_ndt': []}
+    reference_errors = {'cuvslam': [], 'ekf_ndt': []}
+    table = directory / 'vslam_vs_ekf_ndt.csv'
+    with table.open('x', encoding='utf-8', newline='') as stream:
+        writer = csv.writer(stream)
+        writer.writerow(('stamp_ns', 'ndt_status', 'cuvslam_x_m', 'cuvslam_y_m', 'cuvslam_yaw_rad',
+                         'ekf_ndt_x_m', 'ekf_ndt_y_m', 'ekf_ndt_yaw_rad', 'last_ndt_correction_stamp_ns',
+                         'xy_difference_m', 'yaw_difference_deg'))
+        for frame in sorted(frames.values(), key=lambda f: f.identity):
+            stamp = frame.identity[1]
+            if stamp <= 0 or frame.status == 'invalid_depth_stamp':
+                continue
+            counts['depth'] += 1
+            index = bisect_right(starts, stamp) - 1
+            visual = _reference_pose(tracks[index], stamp, max_gap_ns) if index >= 0 else None
+            fused = frame.fused_pose
+            counts['cuvslam_available'] += visual is not None
+            counts['ekf_ndt_available'] += fused is not None
+            error = ('', '')
+            if visual is not None and fused is not None:
+                error = _difference(visual, fused)
+                differences.append(error)
+                if frame.correction_stamp is None:
+                    phase = 'before_first_ndt'
+                else:
+                    phase = 'ndt_update' if frame.correction_stamp == stamp else 'ekf_propagated'
+                since_correction[phase].append(error)
+                truth = _reference_pose(reference, stamp, max_gap_ns) if reference is not None else None
+                if truth is not None:
+                    reference_errors['cuvslam'].append(_difference(visual, truth))
+                    reference_errors['ekf_ndt'].append(_difference(fused, truth))
+            writer.writerow((stamp, frame.status, *(visual or ('', '', '')), *(fused or ('', '', '')),
+                             frame.correction_stamp, *error))
+    return dict(csv=table.name, depth_frames=counts['depth'],
+                cuvslam_available_frames=counts['cuvslam_available'], ekf_ndt_available_frames=counts['ekf_ndt_available'],
+                difference=_errors(differences), difference_by_correction={k: _errors(v) for k, v in since_correction.items()},
+                independent_reference_on_common_frames={k: _errors(v) for k, v in reference_errors.items()}
+                if reference is not None else None)
+
+
 def summarize(frames, manifest, reference=None, max_reference_gap_ns=200_000_000):
     elapsed = _finite(manifest['wall_elapsed_s'])
     published, received = (int(manifest[key]) for key in ('published_frames', 'received_frames'))
@@ -292,6 +399,8 @@ def _parser():
     parser.add_argument('pcd', nargs='?', type=Path, metavar='PCD', help='コンテナ内の map 座標の XYZ PCD')
     parser.add_argument('--map-report', type=Path, metavar='RUN',
                         help='保存済み replay の採否マップと格子ごとの集計を生成')
+    parser.add_argument('--vslam-run', type=Path, metavar='RUN',
+                        help='記録済み RPM＋IMU EKF を NDT で補正し、同じ bag の cuVSLAM 検証結果と比較')
     parser.add_argument('--map-cell-size', type=float, default=.5, metavar='METERS',
                         help='採否マップの格子幅 [m]（既定 0.5）')
     parser.add_argument('--initial-pose', nargs=3, type=float, metavar=('X', 'Y', 'YAW'),
@@ -346,7 +455,7 @@ def _inputs(args):
             if len(fields) != 3:
                 raise ValueError('初期姿勢の x、y、ヨー角が必要です')
             args.initial_pose = [_finite(value) for value in fields]
-    args.backend = args.backend or 'both'
+    args.backend = args.backend or ('pcl' if args.vslam_run is not None else 'both')
     args.bag, args.pcd = args.bag.resolve(), args.pcd.resolve()
     if not (args.bag / 'metadata.yaml').is_file():
         raise ValueError(f'rosbag の metadata.yaml がありません: {args.bag}')
@@ -499,6 +608,9 @@ def _run_backend(name, output, settings, library, environment, reference, max_ga
         manifest = json.loads((directory / 'manifest.json').read_text(encoding='utf-8'))
         if not isinstance(manifest, dict) or manifest.get('backend') != name:
             raise ValueError('manifest のバックエンドが実行条件と一致しません')
+        if (settings.get('ekf_ndt_feedback') and
+            manifest.get('prior_mode') != 'accepted_ndt_updates_map_from_ekf_odom'):
+            raise ValueError('EKF＋NDT の補正が有効になっていません。atd_localization を再ビルドしてください')
         frames = read_samples(directory / 'samples.csv')
         report.update(summarize(frames, manifest, reference, max_gap), outcome='completed')
         print(f'[{name}] 採用 {report["counts"]["accepted"]} / {report["counts"]["published"]} '
@@ -517,6 +629,8 @@ def _run_backend(name, output, settings, library, environment, reference, max_ga
 
 def run(args):
     _inputs(args)
+    if args.vslam_run is not None and args.odom_tum is not None:
+        raise ValueError('--vslam-run は bag に記録された EKF odom を使います。--odom-tum は指定できません')
     reference = read_tum(args.reference_tum) if args.reference_tum else None
     odometry = None
     if args.odom_tum is not None:
@@ -531,6 +645,11 @@ def run(args):
     output = (args.output or (RUNS / f'{timestamp}-{uuid4().hex[:8]}')).resolve()
     settings = _common_parameters(args)
     settings_hashes = {'map_sha256': _digest(args.pcd), 'bag_metadata_sha256': _digest(args.bag / 'metadata.yaml')}
+    vslam = None
+    if args.vslam_run is not None:
+        vslam_source, vslam = load_vslam_run(args.vslam_run, args.pcd, settings_hashes['bag_metadata_sha256'])
+        settings_hashes['vslam_source'] = vslam_source
+        settings['ekf_ndt_feedback'] = True
     output.mkdir(parents=True, exist_ok=False)
     if odometry is not None:
         # Both solvers consume the same validated 3D poses with integer ROS timestamps.
@@ -555,6 +674,13 @@ def run(args):
             backends[name] = report
             if results is not None:
                 frames[name] = results
+                if vslam is not None:
+                    evaluation = compare_vslam(output / name, results, vslam, reference, max_gap)
+                    report['vslam_evaluation'] = evaluation
+                    distance = evaluation['difference']
+                    if distance['pairs']:
+                        print(f'[{name}] cuVSLAM と {distance["pairs"]} 件対応 · '
+                              f'XY 差 p95 {distance["xy_m"]["p95"]:.3f} m', flush=True)
         comparison = None
         if len(frames) == 2:
             cpu, gpu = selected
@@ -562,6 +688,11 @@ def run(args):
         without_attempts = [name for name in frames if not backends[name]['counts']['attempted']]
         complete = len(frames) == len(backends) and not without_attempts and (
             comparison is None or comparison['input_frames_match'])
+        if vslam is not None:
+            for name in frames:
+                if not backends[name]['vslam_evaluation']['difference']['pairs']:
+                    complete = False
+                    print(f'[{name}] cuVSLAM と EKF＋NDT の時刻が対応しませんでした。', file=sys.stderr)
         if rviz is not None and (rviz_exit := rviz.poll()) is not None:
             visualization['rviz_exit_code'] = rviz_exit
             if rviz_exit:

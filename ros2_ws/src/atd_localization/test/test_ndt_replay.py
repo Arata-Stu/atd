@@ -76,6 +76,88 @@ def test_localization_map_uses_the_prior_for_acceptance_and_rejection(tmp_path):
     assert json.loads(row['status_counts']) == {'accepted': 1, 'not_converged': 1}
 
 
+def test_vslam_evaluation_does_not_interpolate_across_tracking_loss(tmp_path):
+    start, right, recovered = 1_000_000_000, 1_100_000_000, 1_200_000_000
+    trajectory = tmp_path / 'trajectory.csv'
+    trajectory.write_text('stamp_ns,epoch,x_m,y_m,qx,qy,qz,qw\n'
+                          f'{start},1,0,0,0,0,0,1\n{right},1,1,0,0,0,0,1\n'
+                          f'{recovered},2,2,0,0,0,0,1\n')
+    visual = ndt_replay.read_vslam_intervals(trajectory, [
+        dict(epoch=1, samples=2, first_stamp_ns=start, last_stamp_ns=right),
+        dict(epoch=2, samples=1, first_stamp_ns=recovered, last_stamp_ns=recovered),
+    ])
+    stamps = (start, 1_050_000_000, 1_150_000_000, recovered)
+    frames = {}
+    for i, stamp in enumerate(stamps):
+        identity = i, stamp, stamp
+        frames[identity] = ndt_replay.Frame(
+            identity, 'accepted' if i == 0 else 'degenerate_geometry', '', None, {}, {}, 0, 0,
+            fused_pose=(0., 0., 0.) if i < 3 else None, correction_stamp=start if i < 3 else None)
+    reference = ([start, recovered], [(0., 0., 0.), (0., 0., 0.)])
+    result = ndt_replay.compare_vslam(tmp_path, frames, visual, reference, 200_000_000)
+    assert result['cuvslam_available_frames'] == 3
+    assert result['ekf_ndt_available_frames'] == 3
+    assert result['difference']['pairs'] == 2
+    assert result['difference']['xy_m']['max'] == .5
+    assert result['difference_by_correction']['ndt_update']['pairs'] == 1
+    assert result['difference_by_correction']['ekf_propagated']['pairs'] == 1
+    assert result['independent_reference_on_common_frames']['cuvslam']['pairs'] == 2
+    assert result['independent_reference_on_common_frames']['ekf_ndt']['xy_m']['max'] == 0.
+    with (tmp_path / result['csv']).open() as stream:
+        rows = list(csv.DictReader(stream))
+    assert rows[2]['cuvslam_x_m'] == ''
+    assert rows[3]['ekf_ndt_x_m'] == ''
+
+
+def test_replay_enables_ekf_feedback_when_comparing_vslam(tmp_path, monkeypatch):
+    from atd_localization import assets
+
+    argv, output = _run_args(tmp_path)
+    folder = tmp_path / 'maps' / 'course_a' / 'dense_pointcloud'
+    folder.mkdir(parents=True)
+    pcd = folder / 'pointcloud_map.pcd'
+    pcd.write_text('PCD fixture')
+    (folder / 'metadata.json').write_text('{"frame":"map"}')
+    bag = Path(argv[0])
+    argv[1] = str(pcd)
+    visual_run = tmp_path / 'vslam'
+    visual_run.mkdir()
+    report = dict(schema='atd.localization.validation.v1', backend='cuvslam', map_correction_source='cuvslam',
+                  frame='map', body_frame='base_link', trajectory='trajectory.csv', map_id='course_a',
+                  map_sha256='a' * 64, metadata_sha256=ndt_replay._digest(bag / 'metadata.yaml'),
+                  tracking_intervals=[dict(epoch=1, samples=2, first_stamp_ns=1_000_000_000,
+                                           last_stamp_ns=1_100_000_000)])
+    (visual_run / 'report.json').write_text(json.dumps(report))
+    (visual_run / 'trajectory.csv').write_text('stamp_ns,epoch,x_m,y_m,qx,qy,qz,qw\n'
+                                               '1000000000,1,0,0,0,0,0,1\n1100000000,1,1,0,0,0,0,1\n')
+    monkeypatch.setattr(assets, 'map_metadata', lambda *_: {'map_sha256': 'a' * 64})
+
+    def replay(command, **kwargs):
+        assert 'ekf_ndt_feedback:=true' in command
+        assert command[3] == 'ndt_bag_replay'
+        directory = output / 'pcl'
+        _samples(directory, 'pcl')
+        manifest = directory / 'manifest.json'
+        payload = json.loads(manifest.read_text())
+        payload['prior_mode'] = 'accepted_ndt_updates_map_from_ekf_odom'
+        manifest.write_text(json.dumps(payload))
+        samples = directory / 'samples.csv'
+        header, first, second = samples.read_text().splitlines()
+        samples.write_text(f'{header},fused_x,fused_y,fused_yaw_rad,last_ndt_correction_stamp_ns\n'
+                           f'{first},0,0,0,1000000000\n{second},.8,0,0,1000000000\n')
+        return subprocess.CompletedProcess(command, 0)
+
+    monkeypatch.setattr(ndt_replay.subprocess, 'run', replay)
+    assert ndt_replay.main([*argv, '--vslam-run', str(visual_run), '--visualization', 'off']) == 0
+    saved = json.loads((output / 'summary.json').read_text())
+    assert saved['vslam_source']['map_id'] == 'course_a'
+    evaluation = saved['backends']['pcl']['vslam_evaluation']
+    assert evaluation['difference']['pairs'] == 2
+    assert evaluation['difference']['xy_m']['max'] == pytest.approx(.2)
+    with pytest.raises(ValueError, match='bag metadata'):
+        ndt_replay.load_vslam_run(visual_run, pcd, 'wrong bag')
+
+
 def test_map_report_reuses_old_odom_prior_without_replaying_the_bag(tmp_path, monkeypatch):
     start = 1_000_000_000
     (tmp_path / 'cuda').mkdir()

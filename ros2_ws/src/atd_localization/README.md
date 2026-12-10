@@ -266,6 +266,21 @@ atd replay ndt --map-report RUN
 
 位置は `samples.csv` の `prior_x,prior_y` に保存した照合前オドメトリの後輪軸中心を使う。未照合や位置が得られない行は地図上の棄却率に含めず、件数を図に表示する。更新前の `--odom-tum` を使った結果は、その run に保存された `odom_prior.json` と開始姿勢から位置を復元する。照合前の位置を記録していない旧 bag オドメトリ結果には再生が必要。距離と採用率は各 replay の走行軌跡・設定に基づき、地図全体の絶対位置精度を表すものではない。
 
+### cuVSLAM と EKF odom＋NDT を比較する
+
+地図作成とは別の走行を記録する。比較用の bag には左右 IR と CameraInfo、Depth と CameraInfo、`/tf_static`、`/localization/rpm_imu/odom` が必要。既存の `experiment_full.yaml` を録画設定に使う場合は Depth と RGB を有効にし、記録開始前に校正済み RPM＋ジャイロ EKF の配信を確認する。
+
+まず `atd replay --validate-map MAP_ID --bag BAG_ID` で cuVSLAM の保存地図検証を実行する。`BAG_ID` は記録ルートからの相対パス。表示された検証結果のディレクトリを `VSLAM_RUN` に指定して、同じ bag と保存地図の dense PCD で NDT replay を実行する。
+
+```bash
+atd replay ndt "$BAG" "$PCD" --vslam-run "$VSLAM_RUN" \
+  --initial-pose "$X" "$Y" "$YAW" --backend cuda --max-iterations 60 --visualization off
+```
+
+`--vslam-run` は同じ bag の metadata ハッシュ、保存地図、`map` と `base_link` を検査する。NDT replay の初期位置は通常どおり指定し、計測中の cuVSLAM 姿勢は照合の初期値・補正には使わない。NDT を採用した時点で `map → odom` の XY・ヨーを更新し、以降の照合初期値にも使う。棄却や画像入力欠測の間は直近の補正を保ち、連続した EKF odom が取得できる範囲で姿勢を進める。RPM＋IMU EKF の状態と共分散は変更せず、replay 内で地図座標への変換を更新する。通常の PCL／CUDA の同条件ベンチマークでは既定の固定初期変換を使う。
+
+各バックエンドの `vslam_vs_ekf_ndt.csv` に Depth の観測時刻ごとの両姿勢、採否、最後の NDT 補正時刻、XY・ヨー角差を残す。cuVSLAM は同じ追跡区間内でのみ時刻補間する。`summary.json` では対応数、位置・ヨー角差の分布、NDT 補正時と EKF odom で進んだ時の差を確認できる。独立した `--reference-tum` がある場合は、両方式がそろう同じ時刻でそれぞれの誤差も集計する。
+
 ### オドメトリを収録していない bag を再利用する
 
 Depth・CameraInfo・`/tf_static` の入った既存 bag は、同じ bag から作った連続軌跡を `--odom-tum` で指定すると再生できる。軌跡は Depth と同じ ROS 時刻で、後輪軸中心 `base_link` の `odom` 座標の姿勢を表す TUM 形式を使う。地図生成や校正用 VO で同じ bag の `nvidia/poses/odom_poses.tum` が保存済みなら、生成元の `mapping.json` で bag と `source.odom_poses.frame` を確認して再利用する。CPU と GPU は同じ軌跡を補間する。TUM は各フレームの照合初期値で、絶対精度評価には別の独立した `--reference-tum` を用意する。

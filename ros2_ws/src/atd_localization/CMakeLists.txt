@@ -27,6 +27,13 @@ target_compile_features(observation_node PRIVATE cxx_std_17)
 target_link_libraries(observation_node nlohmann_json::nlohmann_json)
 
 find_package(PCL REQUIRED COMPONENTS common io filters registration kdtree search features)
+add_executable(ndt_map_xy src/ndt_map_xy.cpp)
+target_compile_features(ndt_map_xy PRIVATE cxx_std_17)
+target_include_directories(ndt_map_xy SYSTEM PRIVATE ${PCL_INCLUDE_DIRS})
+target_compile_options(ndt_map_xy PRIVATE ${PCL_DEFINITIONS})
+target_link_libraries(ndt_map_xy PRIVATE Eigen3::Eigen ${PCL_LIBRARIES})
+install(TARGETS ndt_map_xy DESTINATION lib/${PROJECT_NAME})
+
 macro(add_ndt_replay target)
   ament_auto_add_executable(${target} src/ndt_bag_replay.cpp src/ndt_backend.cpp)
   target_compile_features(${target} PRIVATE cxx_std_17)

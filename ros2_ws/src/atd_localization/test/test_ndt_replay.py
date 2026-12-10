@@ -1,4 +1,5 @@
 import csv
+from dataclasses import replace
 import json
 import math
 from pathlib import Path
@@ -7,7 +8,7 @@ import subprocess
 import pytest
 import yaml
 
-from atd_localization import ndt_replay
+from atd_localization import ndt_map_report, ndt_replay
 
 
 def _samples(directory, backend, second_stamp=1_100_000_000, *, attempted=True):
@@ -50,6 +51,63 @@ def _run_args(tmp_path):
     reference.write_text('1.000000000 0 0 0 0 0 0 1\n1.100000000 0 0 0 0 0 0 1\n', encoding='utf-8')
     return ([str(bag), str(pcd), '--initial-pose', '0', '0', '-0.2', '--initial-z', '.05',
              '--output', str(output), '--reference-tum', str(reference)], output)
+
+
+def test_localization_map_uses_the_prior_for_acceptance_and_rejection(tmp_path):
+    _samples(tmp_path, 'pcl')
+    path = tmp_path / 'samples.csv'
+    header, first, second = path.read_text().splitlines()
+    path.write_text(f'{header},prior_x,prior_y\n{first},.2,.2\n{second},.3,.4\n')
+    frames = ndt_replay.read_samples(path)
+    accepted, rejected = frames.values()
+    assert rejected.prior_xy == (.3, .4)
+    frames[accepted.identity] = replace(accepted, pose=(20., 3., 0.))
+    cells, unassigned = ndt_map_report.collect_cells(frames, .5)
+    assert not unassigned
+    assert list(cells) == [(0, 0)]
+    assert cells[0, 0].fraction == .5
+    svg, table = ndt_map_report.write_map_report(tmp_path, [(0., 0.), (2., 1.)],
+                                                {'pcl': (cells, unassigned)}, .5)
+    assert '採用 1/2' in svg.read_text()
+    with table.open() as stream:
+        row, = csv.DictReader(stream)
+    assert row['accepted_fraction'] == '0.5'
+    assert row['geometry_missing'] == '1'
+    assert json.loads(row['status_counts']) == {'accepted': 1, 'not_converged': 1}
+
+
+def test_map_report_reuses_old_odom_prior_without_replaying_the_bag(tmp_path, monkeypatch):
+    start = 1_000_000_000
+    (tmp_path / 'cuda').mkdir()
+    _samples(tmp_path / 'cuda', 'cuda')
+    pcd = tmp_path / 'map.pcd'
+    pcd.write_bytes(b'PCD fixture')
+    prior = tmp_path / 'odom_prior.json'
+    q = math.sqrt(.5)
+    prior.write_text(json.dumps([[start, 5, 0, 0, 0, q, 0, q],
+                                 [start + 200_000_000, 5, 0, 2, 0, q, 0, q]]))
+    (tmp_path / 'summary.json').write_text(json.dumps({
+        'schema': 'atd-ndt-replay-v1',
+        'map_sha256': ndt_replay._digest(pcd),
+        'odom_prior_sha256': ndt_replay._digest(prior),
+        'settings': {'map_path': str(pcd), 'max_odom_gap_s': .25, 'initial_x': 2.25,
+                     'initial_y': .25, 'initial_yaw': 0.},
+        'backends': {'cuda': {'outcome': 'completed', 'manifest': {'initial_anchor_stamp_ns': start}}},
+    }))
+
+    def project(command, **kwargs):
+        assert command == ['ros2', 'run', 'atd_localization', 'ndt_map_xy', str(pcd)]
+        return subprocess.CompletedProcess(command, 0, stdout='0,0\n3,4\n')
+
+    monkeypatch.setattr(ndt_replay.subprocess, 'run', project)
+    assert ndt_replay.main(['--map-report', str(tmp_path)]) == 0
+    with (tmp_path / 'localization_cells.csv').open() as stream:
+        first, second = list(csv.DictReader(stream))
+    # The old anchor is pitched 90 degrees. Odom +Z is map -X.
+    assert (first['min_x_m'], first['accepted']) == ('1.0', '0')
+    assert (second['min_x_m'], second['accepted']) == ('2.0', '1')
+    prior.write_text('[]')
+    assert ndt_replay.main(['--map-report', str(tmp_path)]) == 2
 
 
 @pytest.mark.parametrize(('backend_args', 'gpu_name', 'gpu_executable'), [

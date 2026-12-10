@@ -1,5 +1,6 @@
 #include "ndt_backend.hpp"
 #include "ndt_input.hpp"
+#include "ndt_map_io.hpp"
 #include "ndt_quality.hpp"
 #include "typed_bag_message.hpp"
 
@@ -27,8 +28,6 @@
 #include <Eigen/Geometry>
 #include <nav_msgs/msg/odometry.hpp>
 #include <nlohmann/json.hpp>
-#include <pcl/conversions.h>
-#include <pcl/io/pcd_io.h>
 #include <rcl_interfaces/msg/parameter_descriptor.hpp>
 #include <rclcpp/rclcpp.hpp>
 #include <rosbag2_transport/reader_writer_factory.hpp>
@@ -257,6 +256,7 @@ struct FrameResult
   size_t valid_pixels{}, points{};
   double inlier_fraction{missing}, rmse{missing}, geometry{missing}, correction{missing}, yaw{missing};
   double projection_ms{missing}, quality_ms{missing};
+  double prior_x{missing}, prior_y{missing};
   std::optional<Match> match;
 };
 
@@ -312,6 +312,8 @@ public:
     }
     const Eigen::Matrix4f guess = prior_->second * odom->odom_from_base;
     if (!rigid_pose(guess)) {result.status = "invalid_prior"; return result;}
+    result.prior_x = guess(0, 3);
+    result.prior_y = guess(1, 3);
 
     if (view) {
       view->scan = projected.cloud;
@@ -461,7 +463,7 @@ public:
   {
     const auto * scan = view.scan.get();
     publish_scan(prior_, stamp, scan, scan ? &view.prior : nullptr);
-    const bool has_match = scan && result.match && result.common_gate != "invalid_match_pose";
+    const bool has_match = scan && result.match && rigid_pose(result.match->pose);
     const auto * pose = has_match ? &result.match->pose : nullptr;
     const bool accepted = result.status == "accepted";
     publish_scan(aligned_, stamp, accepted && has_match ? scan : nullptr, pose);
@@ -632,7 +634,10 @@ void write_frame(std::ostream & out, size_t index, int64_t stamp, int64_t receiv
   field(result.match ? result.match->download_ms : missing);
   field(result.match ? static_cast<double>(result.match->download_bytes) : missing);
   field(result.geometry);
-  out << ',' << result.common_gate << '\n';
+  out << ',' << result.common_gate;
+  field(result.prior_x);
+  field(result.prior_y);
+  out << '\n';
 }
 
 void run(const std::shared_ptr<rclcpp::Node> & node)
@@ -648,24 +653,9 @@ void run(const std::shared_ptr<rclcpp::Node> & node)
   const RecordedInputs recorded(*reader, config);
   reader.reset();
 
-  auto map = std::make_shared<PointCloud>();
-  {
-    pcl::PCLPointCloud2 stored;
-    if (pcl::io::loadPCDFile(config.map, stored) < 0) {throw std::invalid_argument("PCD を読み込めません");}
-    for (const auto * axis : {"x", "y", "z"}) {
-      const auto is_coordinate = [axis](const auto & field) {
-        return field.name == axis && field.datatype == pcl::PCLPointField::FLOAT32 && field.count == 1;
-      };
-      if (std::count_if(stored.fields.begin(), stored.fields.end(), is_coordinate) != 1) {
-        throw std::invalid_argument("PCD 地図に float32 の XYZ フィールドが必要です");
-      }
-    }
-    pcl::fromPCLPointCloud2(stored, *map);
-  }
-  if (map->size() < static_cast<size_t>(config.min_points) ||
-    std::any_of(map->begin(), map->end(), [](const auto & point) {return !point.getVector3fMap().allFinite();}))
-  {
-    throw std::invalid_argument("有限な XYZ を持つ PCD 地図と十分な点数が必要です");
+  const auto map = load_xyz_map(config.map);
+  if (map->size() < static_cast<size_t>(config.min_points)) {
+    throw std::invalid_argument("PCD 地図の点数が不足しています");
   }
   auto matcher = make_matcher(config.backend, map, config.resolution, config.iterations, config.max_points, config.library);
   const QualityMap quality(map, config.inlier_distance, config.min_geometry > 0.);
@@ -690,7 +680,7 @@ void run(const std::shared_ptr<rclcpp::Node> & node)
   csv << "frame_index,stamp_ns,bag_receive_ns,status,valid_pixels,points,inlier_fraction,inlier_rmse_m,correction_m,"
     "correction_yaw_rad,converged,convergence_available,deserialize_ms,dispatch_ms,projection_ms,upload_ms,solve_ms,"
     "quality_ms,publish_to_result_ms,replay_age_ms,replay_elapsed_ms,upload_bytes,x,y,z,qx,qy,qz,qw,"
-    "download_ms,download_bytes,geometry_ratio,common_gate\n";
+    "download_ms,download_bytes,geometry_ratio,common_gate,prior_x,prior_y\n";
   std::optional<int64_t> first_receive;
   Clock::time_point replay_start, last_result;
   size_t frames = 0, matched = 0, accepted = 0;

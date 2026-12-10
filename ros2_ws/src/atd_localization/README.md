@@ -254,6 +254,18 @@ atd replay ndt --visualization off
 - Depth 発行側と購読側を同一プロセスに置き、intra-process 購読者数、メッセージと画素バッファのアドレス一致数を記録する。現段階では Depth の CDR 復元と XYZ への変換はホストで行う。cuNDT では静的地図を初回に転送し、各フレームの間引き済み点群・初期姿勢を送って変換行列を読み戻す。バイト数はアダプターが実行した明示的な転送分を表す。
 - ATD CUDA NDT の `solve_ms` は GPU 評価、評価結果の読み戻し、CPU の姿勢更新を含む。CUDA イベントで計測した `download_ms` はその内数。ホストからの点群転送は `upload_ms` に記録し、姿勢はカーネル引数で渡す。
 
+### 地図上で NDT が弱い区間を確認する
+
+保存済みの NDT replay 結果から俯瞰図を作る。既定は 0.5 m 格子で、`--map-cell-size` で変更できる。比較 replay の図では、各バックエンドを同じ縮尺と範囲で並べる。
+
+```bash
+atd replay ndt --map-report RUN
+```
+
+結果ディレクトリの `localization_map.svg` をブラウザで開く。灰色は PCD の XY 投影で、赤から緑は格子内で照合を試みたうちの採用率を示す。格子にカーソルを合わせると採用件数、棄却理由と `geometry_ratio` の中央値を確認できる。同じ情報と有効な幾何指標の欠測数は `localization_cells.csv` にも保存する。塗りのない区間は集計対象の観測がない。
+
+位置は `samples.csv` の `prior_x,prior_y` に保存した照合前オドメトリの後輪軸中心を使う。未照合や位置が得られない行は地図上の棄却率に含めず、件数を図に表示する。更新前の `--odom-tum` を使った結果は、その run に保存された `odom_prior.json` と開始姿勢から位置を復元する。照合前の位置を記録していない旧 bag オドメトリ結果には再生が必要。距離と採用率は各 replay の走行軌跡・設定に基づき、地図全体の絶対位置精度を表すものではない。
+
 ### オドメトリを収録していない bag を再利用する
 
 Depth・CameraInfo・`/tf_static` の入った既存 bag は、同じ bag から作った連続軌跡を `--odom-tum` で指定すると再生できる。軌跡は Depth と同じ ROS 時刻で、後輪軸中心 `base_link` の `odom` 座標の姿勢を表す TUM 形式を使う。地図生成や校正用 VO で同じ bag の `nvidia/poses/odom_poses.tum` が保存済みなら、生成元の `mapping.json` で bag と `source.odom_poses.frame` を確認して再利用する。CPU と GPU は同じ軌跡を補間する。TUM は各フレームの照合初期値で、絶対精度評価には別の独立した `--reference-tum` を用意する。

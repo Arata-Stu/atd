@@ -19,6 +19,7 @@ import subprocess
 import sys
 from uuid import uuid4
 
+from .ndt_map_report import collect_cells, reconstruct_prior_xy, write_map_report
 from .replay_viewer import start_rviz
 
 
@@ -70,6 +71,7 @@ class Frame:
     quality: dict[str, float]
     upload_bytes: int
     download_bytes: int
+    prior_xy: tuple[float, float] | None = None
 
 
 def _finite(value):
@@ -111,11 +113,14 @@ def read_samples(path):
                 if status == 'accepted':
                     x, y, _, *q = (_finite(row[name]) for name in TRAJECTORY)
                     pose = x, y, _yaw(q)
+                prior_xy = None
+                if row.get('prior_x') or row.get('prior_y'):
+                    prior_xy = _finite(row['prior_x']), _finite(row['prior_y'])
             except (TypeError, ValueError) as error:
                 raise ValueError(f'{path.name}:{reader.line_num}: {error}') from error
             frame_indices.add(frame_index)
             frames[identity] = Frame(identity, status, row['common_gate'] or 'not_evaluated', pose, timings, quality,
-                                     upload_bytes, download_bytes)
+                                     upload_bytes, download_bytes, prior_xy)
     return frames
 
 
@@ -285,6 +290,10 @@ def _parser():
         prog='atd replay ndt', description='保存済み PCD に D455 Depth の点群を照合し NDT の結果を比較します。')
     parser.add_argument('bag', nargs='?', type=Path, metavar='BAG', help='コンテナ内の rosbag ディレクトリ')
     parser.add_argument('pcd', nargs='?', type=Path, metavar='PCD', help='コンテナ内の map 座標の XYZ PCD')
+    parser.add_argument('--map-report', type=Path, metavar='RUN',
+                        help='保存済み replay の採否マップと格子ごとの集計を生成')
+    parser.add_argument('--map-cell-size', type=float, default=.5, metavar='METERS',
+                        help='採否マップの格子幅 [m]（既定 0.5）')
     parser.add_argument('--initial-pose', nargs=3, type=float, metavar=('X', 'Y', 'YAW'),
                         help='最初の有効 Depth に対応する map → base_link の x [m]、y [m]、yaw [rad]')
     parser.add_argument('--initial-z', type=float, default=0., help='初期姿勢の z [m]（既定 0）')
@@ -388,6 +397,50 @@ def _command(name, output, settings, library):
 def _digest(path):
     with path.open('rb') as stream:
         return hashlib.file_digest(stream, 'sha256').hexdigest()
+
+
+def map_report(directory, cell_size):
+    if not math.isfinite(cell_size) or cell_size < .001:
+        raise ValueError('--map-cell-size に 0.001 m 以上の有限値を指定してください')
+    directory = directory.resolve()
+    report = json.loads((directory / 'summary.json').read_text(encoding='utf-8'))
+    if report.get('schema') != 'atd-ndt-replay-v1':
+        raise ValueError('NDT replay の結果ディレクトリを指定してください')
+    settings = report['settings']
+    panels = {}
+    prior = None
+    for name, backend in report['backends'].items():
+        if name not in BACKENDS or backend.get('outcome') != 'completed':
+            continue
+        frames = read_samples(directory / name / 'samples.csv')
+        recover = None
+        attempts_without_xy = any(f.prior_xy is None and 'solve_ms' in f.timings for f in frames.values())
+        anchor = backend['manifest'].get('initial_anchor_stamp_ns')
+        if attempts_without_xy and anchor and report.get('odom_prior_sha256'):
+            if prior is None:
+                path = directory / 'odom_prior.json'
+                payload = path.read_bytes()
+                if hashlib.sha256(payload).hexdigest() != report['odom_prior_sha256']:
+                    raise ValueError('保存済みオドメトリと summary の SHA-256 が一致しません')
+                rows = json.loads(payload)
+                prior = [row[0] for row in rows], [row[1:] for row in rows]
+            recover = reconstruct_prior_xy(*prior, anchor, settings)
+        panels[name] = collect_cells(frames, cell_size, recover)
+    if not any(cells for cells, _ in panels.values()):
+        raise ValueError('照合前の位置がありません。更新後に再生するか、--odom-tum を使った結果を指定してください')
+    pcd = Path(settings['map_path'])
+    if _digest(pcd) != report['map_sha256']:
+        raise ValueError('PCD と summary の SHA-256 が一致しません')
+    projection = subprocess.run(['ros2', 'run', 'atd_localization', 'ndt_map_xy', str(pcd)],
+                                stdout=subprocess.PIPE, text=True)
+    if projection.returncode:
+        raise ValueError('地図の XY 投影に失敗しました。atd_localization のビルドを確認してください')
+    points = [tuple(_finite(value) for value in row.split(',')) for row in projection.stdout.splitlines()]
+    if any(len(point) != 2 for point in points):
+        raise ValueError('地図の XY 投影の列数が不正です')
+    for path in write_map_report(directory, points, panels, cell_size):
+        print(f'採否マップ {path}')
+    return 0
 
 
 def _start_visualization(args, output, environment, children):
@@ -541,8 +594,12 @@ def run(args):
 def main(argv=None):
     args = _parser().parse_args(argv)
     try:
+        if args.map_report is not None:
+            if args.bag or args.pcd:
+                raise ValueError('--map-report には保存済み結果ディレクトリだけを指定してください')
+            return map_report(args.map_report, args.map_cell_size)
         return run(args)
-    except (OSError, ValueError, EOFError) as error:
+    except (OSError, ValueError, EOFError, KeyError, TypeError) as error:
         print(f'atd replay ndt: {error}', file=sys.stderr)
         return 2
     except KeyboardInterrupt:

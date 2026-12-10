@@ -338,6 +338,19 @@ exit 130
                 result = self.invoke('replay', '--dry-run', *conflicting)
                 self.assertEqual(result.returncode, 2, result.stderr)
 
+    def test_ndt_replay_launcher_preserves_arguments_on_notebook_and_jetson(self):
+        shutil.copy2(PROJECT / 'scripts/replay_ndt.sh', self.scripts / 'replay_ndt.sh')
+        options = ['/data/record/rosbags/my session', '/data/results/maps/track cloud.pcd',
+                   '--initial-pose', '0.3', '-0.1', '1.5', '--backend', 'both']
+        command = ['ros2', 'run', 'atd_localization', 'replay_ndt', *options]
+        for host in ('pc', 'jetson'):
+            with self.subTest(host=host):
+                output = self.invoke('replay-ndt', '--dry-run', *options, MENU_TEST_HOST=host)
+                self.assertEqual(output.returncode, 0, output.stderr)
+                args = shlex.split(output.stdout.split('command: ', 1)[1])
+                self.assertIn(f'atd_{host}_dev', args)
+                self.assertEqual(args[args.index('/usr/local/bin/atd-shell') + 1:], command)
+
     def test_jetson_docker_delegates_selected_band_to_host(self):
         self.menu(picks=['hotspot', '5', 'quit'], MENU_TEST_HOST='jetson', MENU_TEST_CONTAINER='1')
         arguments = self.ssh_args.read_bytes().decode().split('\0')[:-1]

@@ -176,3 +176,47 @@ CSV の1行は VSLAM の画像時刻。区間最初の共通観測で位置・�
 この比較で分かるのは推定同士の差で、地図照合の正誤や実車の絶対位置誤差には別の基準が必要。
 
 実車 CSV の `steering_command_rad` は同じ地図・追跡区間・画像時刻の `/control/status` が報告した計算舵角 [rad]。対応する計算がない行は空欄となる。Gazebo は模擬車両の実速度を同じ EKF に入力し、Web の結果画面で GT と操舵指令を比較できる。[Gazebo の比較手順](../../../docs/gazebo_circuits.md#地図補正と車速ジャイロ-ekf-を比較する)
+
+## D455 Depth の bag で PCL NDT と cuNDT を比較する
+
+地図作成時とは別の走行で、Depth、同じ光学フレームの CameraInfo、`base_link` までの `/tf_static`、`/localization/rpm_imu/odom` を記録する。Jetson で次の構成を起動し、校正済みの RPM＋ジャイロ EKF が動き、オドメトリの配信が始まってから記録を開始する。Depth のプロファイルは D455 の実機に合わせる。既存 bag にこの4トピックがあればそのまま使える。
+
+```bash
+atd bringup manual enable_depth:=true joy_drive:=false \
+  recording_config:=/workspaces/atd/ros2_ws/src/atd_recording/config/ndt_replay.yaml
+```
+
+`libpcl-dev` が入っていない既存 ATD イメージは `atd dev --build` で再ビルドする。CPU 版は ATD コンテナ内で `atd build --packages-up-to atd_localization --cmake-args -DCMAKE_BUILD_TYPE=Release` でビルドする。
+
+cuNDT 版もビルドする場合は、同一配布の `cudaNDT.h` と `libcudandt.so` を指定する。Jetson Orin で試す候補は `sm_87` を含む NVIDIA の `jp6.x` 配布版。ATD の JetPack 7.2 での実行は未確認。Notebook では対象の CPU・GPU に合う配布物を選ぶ。[NVIDIA の Jetson 向け配布](https://github.com/NVIDIA-AI-IOT/cuPCL/tree/3d6f740a95e7b80a4d37fa50edc60866a74bbebe/cuNDT/lib) [JetPack 7 対応の状況](https://github.com/NVIDIA-AI-IOT/cuPCL/issues/66)
+
+```bash
+atd_cundt_dir=/workspaces/atd/.cache/cupcl/jp6.x-3d6f740
+atd_cundt_url=https://raw.githubusercontent.com/NVIDIA-AI-IOT/cuPCL/3d6f740a95e7b80a4d37fa50edc60866a74bbebe/cuNDT/lib
+mkdir -p "$atd_cundt_dir" &&
+  curl -fLsS "$atd_cundt_url/cudaNDT.h" -o "$atd_cundt_dir/cudaNDT.h" &&
+  curl -fLsS "$atd_cundt_url/libcudandt.so" -o "$atd_cundt_dir/libcudandt.so" &&
+  printf '%s  %s\n' \
+    303c49886a12a98e3680c89dbbd3a44512e1b17c564747483be5e6a39ff13488 "$atd_cundt_dir/cudaNDT.h" \
+    d34859911e7d2d6bd6dad335c314f0b11d7062377cdc03f8428c022bf7305a49 "$atd_cundt_dir/libcudandt.so" |
+  sha256sum --check &&
+  atd build --packages-up-to atd_localization --cmake-args -DCMAKE_BUILD_TYPE=Release \
+    -DATD_CUNDT_INCLUDE_DIR="$atd_cundt_dir" \
+    -DATD_CUNDT_LIBRARY="$atd_cundt_dir/libcudandt.so"
+```
+
+Notebook または Jetson の ATD 環境で実行する。`BAG` は `metadata.yaml` のあるディレクトリ、`PCD` は生成済みの `dense_pointcloud/pointcloud_map.pcd`。`--initial-pose` には指定区間の最初の有効な Depth に対応する `map` 座標の後輪軸中心 X、Y [m] とヨー角 [rad] を指定する。地図の高さに合わせて必要なら `--initial-z` を指定する。引数なしの対話端末では bag、PCD、初期姿勢を選べる。
+
+```bash
+atd replay-ndt BAG PCD --initial-pose X Y YAW --start 0 --duration 20
+```
+
+既定は `--backend both`。CPU 版だけの事前確認には `--backend pcl` を指定する。cuNDT が利用できなければ失敗理由を保存し、`both` は比較未完了で終了する。両方式を別プロセスで順に起動し、同じ記録時刻の Depth に対して、同じ CameraInfo、点群生成、地図、オドメトリ初期値を使う。初期姿勢と記録済みオドメトリから毎フレームの初期値を作る。オドメトリの区間をまたぐ補間と各方式の照合結果のフィードバックは行わない。`--help` で点群距離・間引き・NDT 解像度・採用条件を確認できる。
+
+共通判定では変換の妥当性、オドメトリ予測からの姿勢差、地図上の点との重なり率、および対応面の法線から求めた平面内の幾何拘束を検査する。両方式に同じ判定を適用した結果は `common_gate` に残す。最終採否では PCL 自身の収束フラグも確認する。cuNDT の公開 API で取得できない収束フラグは欠測として残す。閾値の初期値はコースに合わせて検証する。
+
+結果は `/data/results/runs/ndt_replay/<run>/` の `summary.json`、各方式の `samples.csv`・`manifest.json` とログに保存する。`--reference-tum` には、Depth と同じ時刻、同じ `map` 座標、同じ後輪軸中心で表した独立参照軌跡を指定できる。参照付きの場合は XY・ヨー角誤差を集計し、両方式が採用した共通フレームでも比較する。参照なしの場合はバックエンド間の差と地図への残差を確認できる。
+
+- 既定の等速再生では記録受信時刻に合わせて進み、一つのフレームの判定を完了してから次を渡す。処理が追いつかない場合の遅れは `replay_age_ms` に現れる。計算負荷で決まる処理能力も調べる場合は、同じ区間を `--rate 100` で再生する。
+- `publish_to_result_ms` は、型付き Depth の発行直前から判定完了までの経過。bag の CDR 復元時間、投影、照合、共通採否判定も個別に記録する。カメラ露光時刻からの実機遅延は別途測る。
+- Depth 発行側と購読側を同一プロセスに置き、intra-process 購読者数、メッセージと画素バッファのアドレス一致数を記録する。現段階では Depth の CDR 復元と XYZ への変換はホストで行う。cuNDT では静的地図を初回に転送し、各フレームの間引き済み点群・初期姿勢を送って変換行列を読み戻す。バイト数はアダプターが実行した明示的な転送分を表す。

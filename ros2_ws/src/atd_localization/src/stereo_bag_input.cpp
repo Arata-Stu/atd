@@ -8,16 +8,15 @@
 #include <string>
 #include <thread>
 
+#include "typed_bag_message.hpp"
 #include <rclcpp/rclcpp.hpp>
 #include <rclcpp_components/register_node_macro.hpp>
-#include <rmw/rmw.h>
 #include <rosbag2_cpp/clocks/time_controller_clock.hpp>
 #include <rosbag2_interfaces/srv/is_paused.hpp>
 #include <rosbag2_interfaces/srv/pause.hpp>
 #include <rosbag2_interfaces/srv/resume.hpp>
 #include <rosbag2_transport/reader_writer_factory.hpp>
 #include <rosgraph_msgs/msg/clock.hpp>
-#include <rosidl_typesupport_cpp/message_type_support.hpp>
 #include <sensor_msgs/msg/camera_info.hpp>
 #include <sensor_msgs/msg/image.hpp>
 #include <sensor_msgs/msg/imu.hpp>
@@ -42,19 +41,6 @@ using Pause = rosbag2_interfaces::srv::Pause;
 using Resume = rosbag2_interfaces::srv::Resume;
 using Trigger = std_srvs::srv::Trigger;
 
-template<class T>
-std::unique_ptr<T> read_sample(const BagMessage & sample)
-{
-  // Read directly from the stored CDR buffer. The typed publisher transfers the
-  // allocated message to rclcpp; no serialized image publisher exists.
-  auto message = std::make_unique<T>();
-  if (rmw_deserialize(sample.serialized_data.get(),
-    rosidl_typesupport_cpp::get_message_type_support_handle<T>(), message.get()) != RMW_RET_OK)
-  {
-    throw std::runtime_error("bag メッセージを復元できません: " + sample.topic_name);
-  }
-  return message;
-}
 }  // namespace
 
 class StereoBagInput : public rclcpp::Node

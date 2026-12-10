@@ -1,0 +1,157 @@
+import csv
+import json
+import math
+from pathlib import Path
+import subprocess
+
+import pytest
+
+from atd_localization import ndt_replay
+
+
+def _samples(directory, backend, second_stamp=1_100_000_000, *, attempted=True):
+    manifest = {'backend': backend, 'wall_elapsed_s': 1.25, 'published_frames': 2,
+                'received_frames': 2, 'map_upload_bytes': 192 if backend == 'cundt' else 0,
+                'depth_same_object_frames': 2, 'depth_same_payload_frames': 2,
+                'replay_mode': 'paced_lockstep'}
+    (directory / 'manifest.json').write_text(json.dumps(manifest), encoding='utf-8')
+    columns = (*ndt_replay.FRAME_FIELDS, *ndt_replay.TIMINGS, *ndt_replay.QUALITY, 'download_bytes')
+    with (directory / 'samples.csv').open('w', newline='', encoding='utf-8') as stream:
+        writer = csv.DictWriter(stream, fieldnames=columns)
+        writer.writeheader()
+        if not attempted:
+            for frame_index, stamp in enumerate((1_000_000_000, second_stamp)):
+                writer.writerow({'frame_index': frame_index, 'stamp_ns': stamp,
+                                 'bag_receive_ns': stamp + 10_000_000, 'status': 'missing_odom'})
+            return
+        writer.writerow({'frame_index': 0, 'stamp_ns': 1_000_000_000, 'bag_receive_ns': 1_010_000_000,
+                         'status': 'accepted', 'common_gate': 'accepted',
+                         'x': 0 if backend == 'pcl' else .1, 'y': 0, 'z': 0,
+                         'qx': 0, 'qy': 0, 'qz': 0, 'qw': 1, 'solve_ms': 14 if backend == 'pcl' else 7,
+                         'publish_to_result_ms': 25, 'inlier_fraction': .8, 'geometry_ratio': .03,
+                         'upload_bytes': 32 if backend == 'cundt' else 0,
+                         'download_bytes': 64 if backend == 'cundt' else 0})
+        writer.writerow({'frame_index': 1, 'stamp_ns': second_stamp, 'bag_receive_ns': 1_110_000_000,
+                         'status': 'not_converged' if backend == 'pcl' else 'degenerate_geometry',
+                         'common_gate': 'accepted' if backend == 'pcl' else 'degenerate_geometry',
+                         'solve_ms': 18 if backend == 'pcl' else 8,
+                         'publish_to_result_ms': 28, 'inlier_fraction': .75,
+                         'upload_bytes': 32 if backend == 'cundt' else 0,
+                         'download_bytes': 64 if backend == 'cundt' else 0})
+
+
+def _run_args(tmp_path):
+    bag, pcd, output = (tmp_path / name for name in ('検証 bag', 'track map.pcd', 'new run'))
+    bag.mkdir()
+    (bag / 'metadata.yaml').write_text('bag metadata', encoding='utf-8')
+    pcd.write_text('PCD test fixture', encoding='utf-8')
+    reference = tmp_path / 'reference.tum'
+    reference.write_text('1.000000000 0 0 0 0 0 0 1\n1.100000000 0 0 0 0 0 0 1\n', encoding='utf-8')
+    return ([str(bag), str(pcd), '--initial-pose', '0', '0', '-0.2', '--initial-z', '.05',
+             '--output', str(output), '--reference-tum', str(reference)], output)
+
+
+def test_compare_runs_same_settings_count_rates_and_preserve_old_output(tmp_path, monkeypatch):
+    argv, output = _run_args(tmp_path)
+    calls = []
+
+    def replay(command, *, env, stdout, stderr):
+        assert command[:3] == ['ros2', 'run', 'atd_localization']
+        assert command[4] == '--ros-args'
+        assert env['ROS_DOMAIN_ID'] == '96'
+        assert env['ROS_AUTOMATIC_DISCOVERY_RANGE'] == 'LOCALHOST'
+        assert env['ROS_STATIC_PEERS'] == ''
+        assert stderr == subprocess.STDOUT
+        parameters = {key: json.loads(value) for key, value in
+                      (item.split(':=', 1) for item in command[6::2])}
+        backend = parameters.pop('backend')
+        assert command[3] == ('ndt_bag_replay' if backend == 'pcl' else 'ndt_bag_replay_cundt')
+        directory = Path(parameters.pop('output_dir'))
+        assert not list(directory.iterdir())
+        calls.append((backend, parameters))
+        _samples(directory, backend)
+        return subprocess.CompletedProcess(command, 0)
+
+    monkeypatch.setattr(ndt_replay.subprocess, 'run', replay)
+    monkeypatch.delenv('ATD_CUNDT_LIBRARY', raising=False)
+    assert ndt_replay.main(argv) == 0
+    assert [name for name, _ in calls] == ['pcl', 'cundt']
+    assert calls[0][1] == calls[1][1]
+    assert calls[0][1]['initial_z'] == .05
+    assert calls[0][1]['map_path'] == argv[1]
+    report = json.loads((output / 'summary.json').read_text())
+    assert report['outcome'] == 'completed'
+    assert report['backends']['pcl']['hz']['accepted_wall'] == .8
+    assert report['backends']['pcl']['hz']['depth_stamp'] == 10
+    assert report['backends']['pcl']['status_counts'] == {'accepted': 1, 'not_converged': 1}
+    assert report['backends']['pcl']['common_gate_counts'] == {'accepted': 2}
+    assert report['backends']['pcl']['latency_ms']['solve_ms']['p95'] == pytest.approx(17.8)
+    assert report['backends']['pcl']['quality']['geometry_ratio']['p50'] == pytest.approx(.03)
+    assert report['backends']['cundt']['scan_upload_bytes'] == 64
+    assert report['backends']['cundt']['download_bytes'] == 128
+    assert report['comparison']['both_accepted'] == 1
+    assert report['comparison']['both_rejected_on_common_frames'] == 1
+    assert report['comparison']['common_gate_pass_on_common_frames'] == {
+        'both': 1, 'pcl_only': 1, 'cundt_only': 0, 'neither': 0,
+    }
+    assert report['comparison']['latency_ms_on_common_frames']['solve_ms']['cundt_minus_pcl']['p50'] == -8.5
+    assert report['comparison']['pose_difference']['xy_m']['rmse'] == pytest.approx(.1)
+    assert report['comparison']['reference_on_both_accepted']['pcl']['xy_m']['rmse'] == 0.
+    assert report['comparison']['reference_on_both_accepted']['cundt']['xy_m']['rmse'] == pytest.approx(.1)
+    assert ndt_replay.main(argv) == 2
+    assert len(calls) == 2
+
+
+def test_unavailable_gpu_is_reported_without_falling_back(tmp_path, monkeypatch):
+    argv, output = _run_args(tmp_path)
+
+    def replay(command, *, env, stdout, stderr):
+        name = json.loads(next(item for item in command if item.startswith('backend:=')).split(':=', 1)[1])
+        if name == 'pcl':
+            _samples(output / name, name)
+            return subprocess.CompletedProcess(command, 0)
+        stdout.write('cuNDT unavailable\n')
+        return subprocess.CompletedProcess(command, 3)
+
+    monkeypatch.setattr(ndt_replay.subprocess, 'run', replay)
+    assert ndt_replay.main(argv) == 1
+    report = json.loads((output / 'summary.json').read_text())
+    assert report['outcome'] == 'incomplete'
+    assert report['comparison'] is None
+    assert report['backends']['pcl']['outcome'] == 'completed'
+    assert report['backends']['cundt']['exit_code'] == 3
+    assert (output / 'cundt.log').read_text().strip() == 'cuNDT unavailable'
+
+
+def test_pairing_rejects_a_mismatched_input_stamp_and_checks_heading_wrap(tmp_path):
+    pcl, gpu = tmp_path / 'pcl', tmp_path / 'cundt'
+    pcl.mkdir()
+    gpu.mkdir()
+    _samples(pcl, 'pcl')
+    _samples(gpu, 'cundt', second_stamp=1_100_000_001)
+    comparison = ndt_replay.compare(ndt_replay.read_samples(pcl / 'samples.csv'),
+                                    ndt_replay.read_samples(gpu / 'samples.csv'))
+    assert comparison['input_frames_match'] is False
+    assert comparison['common_frames'] == 1
+    assert comparison['pcl_only_frames'] == 1
+    assert comparison['cundt_only_frames'] == 1
+    assert comparison['latency_ms_on_common_frames']['solve_ms']['cundt_minus_pcl']['count'] == 1
+    track = [1, 3], [(0., 0., math.pi - .1), (0., 0., -math.pi + .1)]
+    assert abs(ndt_replay._reference_pose(track, 2, 2)[2]) == pytest.approx(math.pi)
+    assert ndt_replay._reference_pose(track, 2, 1) is None
+    assert ndt_replay._reference_pose(track, 4, 2) is None
+
+
+def test_replay_without_any_solve_is_incomplete(tmp_path, monkeypatch):
+    argv, output = _run_args(tmp_path)
+
+    def replay(command, *, env, stdout, stderr):
+        _samples(output / 'pcl', 'pcl', attempted=False)
+        return subprocess.CompletedProcess(command, 0)
+
+    monkeypatch.setattr(ndt_replay.subprocess, 'run', replay)
+    assert ndt_replay.main([*argv, '--backend', 'pcl']) == 1
+    report = json.loads((output / 'summary.json').read_text())
+    assert report['outcome'] == 'incomplete'
+    assert report['backends']['pcl']['counts']['attempted'] == 0
+    assert report['backends']['pcl']['status_counts'] == {'missing_odom': 2}

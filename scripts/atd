@@ -33,6 +33,9 @@ if [[ "$location" = ホスト ]]; then
     add_command dev dev.sh '開発コンテナに入る'
 fi
 add_command build build.sh 'ROS パッケージをビルド'
+if [[ "$(uname -s)/$(uname -m)" = Linux/x86_64 || "$host" = jetson ]]; then
+    add_command replay-ndt replay_ndt.sh 'D455 の rosbag で CPU・GPU の NDT を比較'
+fi
 if [[ "$host" = jetson ]]; then
     add_command bringup bringup.sh '車両の起動構成を選ぶ'
     add_command bluetooth bluetooth.sh 'DualSense の接続・状態確認' host-control
@@ -91,6 +94,7 @@ usage() {
     atd gazebo serve
     atd bringup gazebo
     atd replay
+    atd replay-ndt BAG PCD --initial-pose X Y YAW
 各コマンドの使い方は atd COMMAND --help で確認できます。
 EOF
 }

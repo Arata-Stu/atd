@@ -1,0 +1,456 @@
+"""D455 bag の PCL NDT / NVIDIA cuNDT を独立プロセスで再生し、結果を比較する。"""
+from __future__ import annotations
+
+import argparse
+from bisect import bisect_left
+from collections import Counter
+import csv
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from decimal import Decimal, InvalidOperation
+import hashlib
+import json
+import math
+import os
+from pathlib import Path
+from statistics import fmean
+import subprocess
+import sys
+from uuid import uuid4
+
+
+BACKENDS = ('pcl', 'cundt')
+RUNS = Path('/data/results/runs/ndt_replay')
+TOPICS = {
+    'depth_topic': '/camera/camera/depth/image_rect_raw',
+    'camera_info_topic': '/camera/camera/depth/camera_info',
+    'odom_topic': '/localization/rpm_imu/odom',
+}
+TIMINGS = ('deserialize_ms', 'dispatch_ms', 'projection_ms', 'upload_ms', 'solve_ms', 'download_ms',
+           'quality_ms', 'publish_to_result_ms', 'replay_age_ms')
+QUALITY = ('valid_pixels', 'points', 'inlier_fraction', 'inlier_rmse_m', 'correction_m',
+           'correction_yaw_rad', 'geometry_ratio')
+TRAJECTORY = ('x', 'y', 'z', 'qx', 'qy', 'qz', 'qw')
+FRAME_FIELDS = ('frame_index', 'stamp_ns', 'bag_receive_ns', 'status', 'common_gate', 'upload_bytes', *TRAJECTORY)
+NUMBERS = {
+    'rate': (1., '再生倍率'),
+    'start_s': (0., 'bag 内の開始位置 [s]'),
+    'duration_s': (0., '再生区間の長さ [s]。0 は bag の末尾まで'),
+    'resolution': (.25, 'NDT のボクセル幅 [m]'),
+    'leaf': (.05, '入力点群の間引き幅 [m]'),
+    'min_depth': (.25, '照合対象とする最小奥行き [m]'),
+    'max_depth': (4., '照合対象とする最大奥行き [m]'),
+    'max_scan_points': (20000, '間引き後の入力点数上限'),
+    'max_iterations': (30, 'NDT の反復回数上限'),
+    'min_points': (100, '照合に必要な最小点数'),
+    'inlier_distance': (.15, '共通品質判定の対応距離 [m]'),
+    'min_inlier_fraction': (.35, '採用するために必要な地図との重なり率'),
+    'max_translation_correction': (.75, '初期姿勢から許容する並進補正 [m]'),
+    'max_yaw_correction': (.5, '初期姿勢から許容するヨー角補正 [rad]'),
+    'max_odom_gap_s': (.15, 'オドメトリ補間に許容する観測間隔 [s]'),
+    'min_geometry_ratio': (.005, '前後左右方向の拘束判定の下限。0 は無効'),
+}
+
+
+@dataclass(frozen=True)
+class Frame:
+    identity: tuple[int, int, int]
+    status: str
+    common_gate: str
+    pose: tuple[float, float, float] | None
+    timings: dict[str, float]
+    quality: dict[str, float]
+    upload_bytes: int
+    download_bytes: int
+
+
+def _finite(value):
+    value = float(value)
+    if not math.isfinite(value):
+        raise ValueError('有限の数値を指定してください')
+    return value
+
+
+def _yaw(quaternion):
+    norm = math.hypot(*quaternion)
+    if not .99 <= norm <= 1.01:
+        raise ValueError('姿勢の四元数が正規化されていません')
+    x, y, z, w = (value / norm for value in quaternion)
+    return math.atan2(2 * (w*z + x*y), 1 - 2 * (y*y + z*z))
+
+
+def read_samples(path):
+    frames = {}
+    frame_indices = set()
+    with path.open(encoding='utf-8', newline='') as stream:
+        reader = csv.DictReader(stream)
+        if not set(FRAME_FIELDS).issubset(reader.fieldnames or ()):
+            raise ValueError(f'{path.name} に必要な列がありません')
+        for row in reader:
+            try:
+                frame_index, stamp, received = (int(row[name]) for name in FRAME_FIELDS[:3])
+                identity = frame_index, stamp, received
+                status = row['status']
+                if frame_index in frame_indices or frame_index < 0 or not status:
+                    raise ValueError('重複したフレーム番号、または空の状態')
+                timings = {name: _finite(row[name]) for name in TIMINGS if row.get(name)}
+                quality = {name: _finite(row[name]) for name in QUALITY if row.get(name)}
+                upload_bytes = int(row['upload_bytes'] or 0)
+                download_bytes = int(row.get('download_bytes') or 0)
+                if min(upload_bytes, download_bytes) < 0:
+                    raise ValueError('転送バイト数が負です')
+                pose = None
+                if status == 'accepted':
+                    x, y, _, *q = (_finite(row[name]) for name in TRAJECTORY)
+                    pose = x, y, _yaw(q)
+            except (TypeError, ValueError) as error:
+                raise ValueError(f'{path.name}:{reader.line_num}: {error}') from error
+            frame_indices.add(frame_index)
+            frames[identity] = Frame(identity, status, row['common_gate'] or 'not_evaluated', pose, timings, quality,
+                                     upload_bytes, download_bytes)
+    return frames
+
+
+def read_tum(path):
+    stamps, poses = [], []
+    with path.open(encoding='utf-8') as stream:
+        for number, line in enumerate(stream, 1):
+            columns = line.split('#', 1)[0].split()
+            if not columns:
+                continue
+            if len(columns) != 8:
+                raise ValueError(f'{path.name}:{number}: TUM の列は stamp tx ty tz qx qy qz qw です')
+            try:
+                seconds = Decimal(columns[0])
+                if not seconds.is_finite():
+                    raise ValueError('タイムスタンプが非有限です')
+                stamp = round(seconds * 1_000_000_000)
+                if not 0 < stamp < 2**63 or (stamps and stamps[-1] >= stamp):
+                    raise ValueError('タイムスタンプは正で昇順、重複なしが必要です')
+                x, y, _, *q = (_finite(value) for value in columns[1:])
+                pose = x, y, _yaw(q)
+            except (ValueError, InvalidOperation, OverflowError) as error:
+                raise ValueError(f'{path.name}:{number}: {error}') from error
+            stamps.append(stamp)
+            poses.append(pose)
+    if not poses:
+        raise ValueError(f'{path.name} に参照軌跡がありません')
+    return stamps, poses
+
+
+def _wrapped(angle):
+    return math.atan2(math.sin(angle), math.cos(angle))
+
+
+def _reference_pose(reference, stamp, max_gap):
+    stamps, poses = reference
+    index = bisect_left(stamps, stamp)
+    if index < len(stamps) and stamps[index] == stamp:
+        return poses[index]
+    if index == 0 or index == len(stamps):
+        return None
+    lo, hi = stamps[index - 1], stamps[index]
+    if hi - lo > max_gap:
+        return None
+    left, right = poses[index - 1], poses[index]
+    weight = (stamp - lo) / (hi - lo)
+    return (left[0] + weight * (right[0] - left[0]),
+            left[1] + weight * (right[1] - left[1]),
+            _wrapped(left[2] + weight * _wrapped(right[2] - left[2])))
+
+
+def _stats(samples):
+    values = sorted(samples)
+    if not values:
+        return None
+
+    def percentile(fraction):
+        index = (len(values) - 1) * fraction
+        lower, upper = math.floor(index), math.ceil(index)
+        return values[lower] + (index - lower) * (values[upper] - values[lower])
+
+    return {'count': len(values), 'mean': fmean(values), 'p50': percentile(.5),
+            'p95': percentile(.95), 'p99': percentile(.99), 'max': values[-1]}
+
+
+def _difference(a, b):
+    return math.hypot(a[0] - b[0], a[1] - b[1]), math.degrees(abs(_wrapped(a[2] - b[2])))
+
+
+def _errors(errors):
+    count = len(errors)
+    if not count:
+        return {'pairs': 0, 'xy_m': None, 'yaw_deg': None}
+
+    def error_stats(values):
+        return {**_stats(values), 'rmse': math.hypot(*values) / math.sqrt(count)}
+
+    xy, yaw = zip(*errors)
+    return {'pairs': count, 'xy_m': error_stats(xy), 'yaw_deg': error_stats(yaw)}
+
+
+def _reference_errors(frames, reference, max_gap):
+    errors = []
+    for frame in frames:
+        if frame.pose is not None:
+            reference_pose = _reference_pose(reference, frame.identity[1], max_gap)
+            if reference_pose is not None:
+                errors.append(_difference(frame.pose, reference_pose))
+    return _errors(errors)
+
+
+def summarize(frames, manifest, reference=None, max_reference_gap_ns=200_000_000):
+    elapsed = _finite(manifest['wall_elapsed_s'])
+    published, received = (int(manifest[key]) for key in ('published_frames', 'received_frames'))
+    if elapsed <= 0 or not 0 < len(frames) <= received <= published:
+        raise ValueError('manifest の再生経過時間またはフレーム数が不正です')
+    rows = list(frames.values())
+    accepted = sum(frame.pose is not None for frame in rows)
+    attempted = sum('solve_ms' in frame.timings for frame in rows)
+    stamps = sorted({frame.identity[1] for frame in rows if frame.identity[1] > 0})
+    bag_hz = (len(stamps) - 1) * 1e9 / (stamps[-1] - stamps[0]) if len(stamps) > 1 else None
+    return {
+        'manifest': manifest,
+        'counts': {'published': published, 'received': received, 'attempted': attempted,
+                   'accepted': accepted, 'rejected': len(rows) - accepted,
+                   'missing_at_subscriber': published - received, 'without_result_row': received - len(rows)},
+        'status_counts': dict(sorted(Counter(frame.status for frame in rows).items())),
+        'common_gate_counts': dict(sorted(Counter(frame.common_gate for frame in rows).items())),
+        'accepted_fraction': accepted / published,
+        'hz': {'depth_stamp': bag_hz, 'published_wall': published / elapsed, 'received_wall': received / elapsed,
+               'attempted_wall': attempted / elapsed, 'accepted_wall': accepted / elapsed},
+        'latency_ms': {name: _stats(frame.timings[name] for frame in rows if name in frame.timings)
+                       for name in TIMINGS},
+        'quality': {name: _stats(frame.quality[name] for frame in rows if name in frame.quality)
+                    for name in QUALITY},
+        'accepted_publish_to_result_ms': _stats(frame.timings['publish_to_result_ms'] for frame in rows
+                                                if frame.pose is not None and 'publish_to_result_ms' in frame.timings),
+        'scan_upload_bytes': sum(frame.upload_bytes for frame in rows),
+        'download_bytes': sum(frame.download_bytes for frame in rows),
+        'reference': _reference_errors(rows, reference, max_reference_gap_ns) if reference is not None else None,
+    }
+
+
+def compare(pcl, cundt, reference=None, max_reference_gap_ns=200_000_000):
+    common = sorted(pcl.keys() & cundt.keys())
+    paired = [key for key in common if pcl[key].pose is not None and cundt[key].pose is not None]
+    pcl_only_accepted = sum(pcl[key].pose is not None and cundt[key].pose is None for key in common)
+    cundt_only_accepted = sum(pcl[key].pose is None and cundt[key].pose is not None for key in common)
+    shared_gate_decisions = Counter((pcl[key].common_gate == 'accepted', cundt[key].common_gate == 'accepted')
+                                    for key in common)
+    latencies = {}
+    for metric in TIMINGS:
+        pairs = [(pcl[key].timings[metric], cundt[key].timings[metric]) for key in common
+                 if metric in pcl[key].timings and metric in cundt[key].timings]
+        latencies[metric] = {
+            'pcl': _stats(cpu for cpu, _ in pairs),
+            'cundt': _stats(gpu for _, gpu in pairs),
+            'cundt_minus_pcl': _stats(gpu - cpu for cpu, gpu in pairs),
+        }
+    result = {
+        'input_frames_match': bool(common) and pcl.keys() == cundt.keys(),
+        'common_frames': len(common),
+        'pcl_only_frames': len(pcl) - len(common),
+        'cundt_only_frames': len(cundt) - len(common),
+        'both_accepted': len(paired),
+        'pcl_only_accepted_on_common_frames': pcl_only_accepted,
+        'cundt_only_accepted_on_common_frames': cundt_only_accepted,
+        'both_rejected_on_common_frames': len(common) - len(paired) - pcl_only_accepted - cundt_only_accepted,
+        'common_gate_pass_on_common_frames': {
+            'both': shared_gate_decisions[True, True], 'pcl_only': shared_gate_decisions[True, False],
+            'cundt_only': shared_gate_decisions[False, True], 'neither': shared_gate_decisions[False, False],
+        },
+        'latency_ms_on_common_frames': latencies,
+        'pose_difference': _errors([_difference(pcl[key].pose, cundt[key].pose) for key in paired]),
+    }
+    if reference is not None:
+        result['reference_on_both_accepted'] = {
+            name: _reference_errors((frames[key] for key in paired), reference, max_reference_gap_ns)
+            for name, frames in (('pcl', pcl), ('cundt', cundt))
+        }
+    return result
+
+
+def _parser():
+    parser = argparse.ArgumentParser(
+        prog='atd replay-ndt', description='保存済み PCD に D455 Depth の点群を照合し PCL / cuNDT を比較します。')
+    parser.add_argument('bag', nargs='?', type=Path, metavar='BAG', help='コンテナ内の rosbag ディレクトリ')
+    parser.add_argument('pcd', nargs='?', type=Path, metavar='PCD', help='コンテナ内の map 座標の XYZ PCD')
+    parser.add_argument('--initial-pose', nargs=3, type=float, metavar=('X', 'Y', 'YAW'),
+                        help='最初の有効 Depth に対応する map → base_link の x [m]、y [m]、yaw [rad]')
+    parser.add_argument('--initial-z', type=float, default=0., help='初期姿勢の z [m]（既定 0）')
+    parser.add_argument('--backend', choices=(*BACKENDS, 'both'),
+                        help='既定は both。pcl と cundt を順に実行')
+    parser.add_argument('--output', type=Path, help=f'新規結果ディレクトリ（既定 {RUNS}/<run>）')
+    parser.add_argument('--cundt-library', type=Path,
+                        help='ビルド時と同じ cuNDT 共有ライブラリであることを確認するパス。'
+                             'ATD_CUNDT_LIBRARY でも指定可')
+    parser.add_argument('--reference-tum', type=Path,
+                        help='Depth と同じ ROS 時刻・map → base_link の独立参照軌跡')
+    parser.add_argument('--reference-max-gap', type=float, default=.2, metavar='SECONDS',
+                        help='参照軌跡の補間に許容する最大間隔 [s]（既定 0.2）')
+    parser.add_argument('--domain', type=int, default=96, help='ROS domain（既定 96、ローカル探索のみ）')
+    for key, default in TOPICS.items():
+        parser.add_argument('--' + key.replace('_', '-'), default=default, help=f'既定 {default}')
+    for key, (default, help_text) in NUMBERS.items():
+        flag = key.removesuffix('_s') if key in ('start_s', 'duration_s') else key
+        parser.add_argument('--' + flag.replace('_', '-'), dest=key, type=type(default), default=default,
+                            help=f'{help_text}（既定 {default:g}）')
+    return parser
+
+
+def _inputs(args):
+    if args.bag is None or args.pcd is None or args.initial_pose is None:
+        if not sys.stdin.isatty():
+            raise ValueError('非対話端末では BAG、PCD、--initial-pose X Y YAW を指定してください')
+        from .replay import choose
+
+        if args.bag is None:
+            args.bag = Path(choose('rosbag', [str(p.parent) for p in Path('/data/record/rosbags').rglob('metadata.yaml')]))
+        if args.pcd is None:
+            args.pcd = Path(choose('PCD', [str(p) for p in Path('/data/results/maps').glob('*/dense_pointcloud/*.pcd')]))
+        if args.backend is None:
+            backend = choose('NDT', ['both · CPU と GPU を比較', 'pcl · CPU のみ', 'cundt · GPU のみ'])
+            args.backend = backend.split()[0]
+        if args.initial_pose is None:
+            fields = input('開始地点の map 座標 X [m] Y [m] YAW [rad]（空白区切り）: ').split()
+            if len(fields) != 3:
+                raise ValueError('初期姿勢の x、y、ヨー角が必要です')
+            args.initial_pose = [_finite(value) for value in fields]
+    args.backend = args.backend or 'both'
+    args.bag, args.pcd = args.bag.resolve(), args.pcd.resolve()
+    if not (args.bag / 'metadata.yaml').is_file():
+        raise ValueError(f'rosbag の metadata.yaml がありません: {args.bag}')
+    if args.pcd.suffix.lower() != '.pcd' or not args.pcd.is_file():
+        raise ValueError(f'照合用 PCD がありません: {args.pcd}')
+    if not 0 <= args.domain <= 232:
+        raise ValueError('--domain は 0〜232 の整数で指定してください')
+    initial = [*args.initial_pose, args.initial_z]
+    if not all(math.isfinite(value) for value in initial):
+        raise ValueError('初期姿勢には有限の数値を指定してください')
+    for key in NUMBERS:
+        value = getattr(args, key)
+        if not math.isfinite(value) or value < 0 or (
+            value == 0 and key not in ('start_s', 'duration_s', 'min_geometry_ratio')
+        ):
+            raise ValueError(f'{key} が範囲外です')
+    if (args.min_depth >= args.max_depth or args.min_points > args.max_scan_points or
+        not 0 < args.min_inlier_fraction <= 1 or not 0 <= args.min_geometry_ratio <= 1):
+        raise ValueError('Depth の範囲、入力点数、重なり率、または拘束判定の設定が矛盾しています')
+    if not math.isfinite(args.reference_max_gap) or args.reference_max_gap <= 0:
+        raise ValueError('--reference-max-gap は正の有限値で指定してください')
+    for key in TOPICS:
+        if not getattr(args, key).startswith('/'):
+            raise ValueError(f'{key} には絶対トピック名を指定してください')
+    if args.cundt_library is None and (library := os.environ.get('ATD_CUNDT_LIBRARY')):
+        args.cundt_library = Path(library)
+    if args.cundt_library is not None:
+        args.cundt_library = args.cundt_library.resolve()
+
+
+def _common_parameters(args):
+    x, y, yaw = args.initial_pose
+    return {'bag_path': str(args.bag), 'map_path': str(args.pcd), 'initial_x': x, 'initial_y': y,
+            'initial_z': args.initial_z, 'initial_yaw': yaw,
+            **{key: getattr(args, key) for key in (*TOPICS, *NUMBERS)}}
+
+
+def _command(name, output, settings, library):
+    parameters = {**settings, 'output_dir': str(output), 'backend': name}
+    if name == 'cundt' and library is not None:
+        parameters['cundt_library'] = str(library)
+    executable = 'ndt_bag_replay_cundt' if name == 'cundt' else 'ndt_bag_replay'
+    command = ['ros2', 'run', 'atd_localization', executable, '--ros-args']
+    for key, value in parameters.items():
+        command.extend(('-p', f'{key}:={json.dumps(value, ensure_ascii=False)}'))
+    return command
+
+
+def _digest(path):
+    with path.open('rb') as stream:
+        return hashlib.file_digest(stream, 'sha256').hexdigest()
+
+
+def _run_backend(name, output, settings, library, environment, reference, max_gap):
+    directory = output / name
+    directory.mkdir()
+    log = output / (name + '.log')
+    command = _command(name, directory, settings, library)
+    report = {'outcome': 'failed', 'log': log.name, 'command': command}
+    print(f'[{name}] 再生開始 · ログ {log}', flush=True)
+    try:
+        with log.open('x', encoding='utf-8') as stream:
+            try:
+                result = subprocess.run(command, env=environment, stdout=stream, stderr=subprocess.STDOUT)
+            except OSError as error:
+                stream.write(f'{error}\n')
+                raise
+        report['exit_code'] = result.returncode
+        if result.returncode:
+            raise ValueError(f'再生プロセスが終了コード {result.returncode} を返しました')
+        manifest = json.loads((directory / 'manifest.json').read_text(encoding='utf-8'))
+        if not isinstance(manifest, dict) or manifest.get('backend') != name:
+            raise ValueError('manifest のバックエンドが実行条件と一致しません')
+        frames = read_samples(directory / 'samples.csv')
+        report.update(summarize(frames, manifest, reference, max_gap), outcome='completed')
+        print(f'[{name}] 採用 {report["counts"]["accepted"]} / {report["counts"]["published"]} '
+              f'· 実効 {report["hz"]["accepted_wall"]:.2f} Hz', flush=True)
+        return report, frames
+    except (OSError, TypeError, ValueError, KeyError) as error:
+        report['error'] = str(error)
+        print(f'[{name}] {error} · {log}', file=sys.stderr)
+        return report, None
+
+
+def run(args):
+    _inputs(args)
+    reference = read_tum(args.reference_tum) if args.reference_tum else None
+    max_gap = round(Decimal(str(args.reference_max_gap)) * 1_000_000_000)
+    timestamp = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S')
+    output = (args.output or (RUNS / f'{timestamp}-{uuid4().hex[:8]}')).resolve()
+    settings = _common_parameters(args)
+    settings_hashes = {'map_sha256': _digest(args.pcd), 'bag_metadata_sha256': _digest(args.bag / 'metadata.yaml')}
+    output.mkdir(parents=True, exist_ok=False)
+    environment = dict(os.environ, ROS_DOMAIN_ID=str(args.domain),
+                       ROS_AUTOMATIC_DISCOVERY_RANGE='LOCALHOST', ROS_STATIC_PEERS='')
+    frames, backends = {}, {}
+    for name in BACKENDS if args.backend == 'both' else (args.backend,):
+        report, results = _run_backend(name, output, settings, args.cundt_library, environment, reference, max_gap)
+        backends[name] = report
+        if results is not None:
+            frames[name] = results
+    comparison = compare(*(frames[name] for name in BACKENDS), reference, max_gap) if len(frames) == 2 else None
+    without_attempts = [name for name in frames if not backends[name]['counts']['attempted']]
+    complete = len(frames) == len(backends) and not without_attempts and (
+        comparison is None or comparison['input_frames_match'])
+    result = {'schema': 'atd-ndt-replay-v1', 'outcome': 'completed' if complete else 'incomplete',
+              'settings': settings, **settings_hashes, 'domain': args.domain,
+              'reference_tum': str(args.reference_tum.resolve()) if args.reference_tum else None,
+              'reference_max_gap_s': args.reference_max_gap if reference is not None else None,
+              'backends': backends, 'comparison': comparison}
+    summary = output / 'summary.json'
+    with summary.open('x', encoding='utf-8') as stream:
+        json.dump(result, stream, ensure_ascii=False, allow_nan=False, indent=2)
+        stream.write('\n')
+    print(f'比較結果 {summary}')
+    if without_attempts:
+        print(f'照合まで進んだフレームがありません（{", ".join(without_attempts)}）。採否の内訳を確認してください。',
+              file=sys.stderr)
+    if comparison is not None and not comparison['input_frames_match']:
+        print('比較対象の Depth フレームが一致しません。共通フレーム数を確認してください。', file=sys.stderr)
+    return 0 if complete else 1
+
+
+def main(argv=None):
+    args = _parser().parse_args(argv)
+    try:
+        return run(args)
+    except (OSError, ValueError, EOFError) as error:
+        print(f'atd replay-ndt: {error}', file=sys.stderr)
+        return 2
+    except KeyboardInterrupt:
+        return 130
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

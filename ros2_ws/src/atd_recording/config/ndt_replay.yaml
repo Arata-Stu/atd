@@ -1,0 +1,30 @@
+# 手動走行で D455 の点群照合を検証する bag を記録する。
+/atd_recording_node:
+  ros__parameters:
+    profile_name: mapping
+    record_root: /data/record/rosbags
+    topics:
+      - /camera/camera/depth/image_rect_raw
+      - /camera/camera/depth/camera_info
+      - /localization/rpm_imu/odom
+      - /tf_static
+      - /camera/camera/gyro/sample
+      - /vehicle/pico/telemetry
+      - /diagnostics
+      - /system/jetson/diagnostics
+    required_topics:
+      - /camera/camera/depth/image_rect_raw
+      - /camera/camera/depth/camera_info
+      - /localization/rpm_imu/odom
+      - /tf_static
+    required_types:
+      - sensor_msgs/msg/Image
+      - sensor_msgs/msg/CameraInfo
+      - nav_msgs/msg/Odometry
+      - tf2_msgs/msg/TFMessage
+    best_effort_topics:
+      - /camera/camera/depth/image_rect_raw
+      - /camera/camera/depth/camera_info
+      - /camera/camera/gyro/sample
+    transient_local_topics:
+      - /tf_static

@@ -38,6 +38,8 @@ export interface Bag { id: string; name: string; bytes: number }
 export interface Job {
   id: string; title?: string; kind?: string; status: string; message?: string;
   created_at?: string; started_at?: string; finished_at?: string; progress?: number;
+  started?: number; finished?: number | null; elapsed_seconds?: number;
+  timings?: { label: string; seconds: number }[];
   cancel_requested?: boolean;
   transfer_progress?: { phase: 'preparing' | 'copying' | 'verifying'; transferred_bytes: number;
     total_bytes: number | null; bytes_per_second: number | null };

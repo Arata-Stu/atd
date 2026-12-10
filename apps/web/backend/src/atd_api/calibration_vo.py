@@ -6,12 +6,30 @@ from tempfile import TemporaryDirectory
 import time
 
 from . import offline
-from .store import atomic_json, confined, identifier
+from .store import atomic_json, confined, identifier, read_json
 from .transfers import inventory
 
 
 POSE_RUNS = Path('runs/vehicle_calibration_vo')
 UNSUPPORTED_SDK = 4
+
+
+def _record_generation_timings(task, output, elapsed):
+    record = getattr(task, 'record_timing', None)
+    if not callable(record):
+        return
+    try:
+        timings = read_json(confined(output, 'timings.json'))
+    except (OSError, ValueError):
+        timings = None
+    if not isinstance(timings, list) or not timings or any(
+            not isinstance(row, dict) or not isinstance(row.get('label'), str) or not row['label'].strip()
+            or type(row.get('seconds')) not in (float, int) or not 0 <= row['seconds'] < float('inf')
+            for row in timings):
+        record('校正用 VO の生成', elapsed)
+        return
+    for row in timings:
+        record(row['label'], row['seconds'])
 
 
 def build(store, task, pose_id, bag, bag_digest):
@@ -36,8 +54,11 @@ def build(store, task, pose_id, bag, bag_digest):
                    '--output', str(nvidia), '--camera-config', str(config), '--base-frame', inputs['base_frame'],
                    '--slam-max-map-size', str(map_size)]
         started = time.monotonic()
-        status = task.run(command, allowed_exit_codes=(0, UNSUPPORTED_SDK),
-                          env=dict(os.environ, ROS_AUTOMATIC_DISCOVERY_RANGE='SYSTEM_DEFAULT', ROS_DOMAIN_ID='93'))
+        try:
+            status = task.run(command, allowed_exit_codes=(0, UNSUPPORTED_SDK),
+                              env=dict(os.environ, ROS_AUTOMATIC_DISCOVERY_RANGE='SYSTEM_DEFAULT', ROS_DOMAIN_ID='93'))
+        finally:
+            _record_generation_timings(task, nvidia, time.monotonic() - started)
         if status == UNSUPPORTED_SDK:
             task.log('導入済みの NVIDIA SDK は校正用 VO の短縮経路に対応していません。公式地図生成を使います')
             return False

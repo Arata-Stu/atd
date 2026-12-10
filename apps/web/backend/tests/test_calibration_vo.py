@@ -18,6 +18,7 @@ def test_calibration_vo_publication(tmp_path, outcome):
     digest = sha256(metadata.read_bytes()).hexdigest()
     pose_bytes = b'1.0 0 0 0 0 0 0 1\n'
     messages = []
+    timings = []
 
     def run(argv, *, allowed_exit_codes, env):
         assert argv[:4] == ['ros2', 'run', 'atd_vehicle_calibration', 'generate_vo']
@@ -36,7 +37,8 @@ def test_calibration_vo_publication(tmp_path, outcome):
             metadata.write_bytes(b'changed')
         return 0
 
-    task = SimpleNamespace(run=run, check=lambda: None, log=messages.append)
+    task = SimpleNamespace(run=run, check=lambda: None, log=messages.append,
+                           record_timing=lambda label, seconds: timings.append((label, seconds)))
     root = store.result_root / calibration_vo.POSE_RUNS
     if outcome in ('missing_pose', 'changed_bag'):
         with pytest.raises(ValueError, match='odom_poses|metadata'):
@@ -45,6 +47,7 @@ def test_calibration_vo_publication(tmp_path, outcome):
         assert calibration_vo.build(store, task, 'first', 'day1/lap', digest) is (outcome == 'success')
     assert not list(store.maps_root.iterdir())
     assert not list(root.glob('.vo-*'))
+    assert len(timings) == 1 and timings[0][0] == '校正用 VO の生成' and timings[0][1] >= 0
     target = root / 'first'
     if outcome != 'success':
         assert not target.exists()

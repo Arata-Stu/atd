@@ -1,3 +1,4 @@
+import json
 import sys
 from types import ModuleType, SimpleNamespace
 
@@ -88,15 +89,21 @@ def sdk(arguments, monkeypatch):
     return module, loaded, calls
 
 
-def test_generate_vo_only_publishes_odometry_and_logs(arguments, sdk, capsys):
+def test_generate_vo_publishes_odometry_logs_and_timings(arguments, sdk, capsys, monkeypatch):
     _, output, _, argv = arguments
     _, _, calls = sdk
+    times = iter([10.0, 10.25, 20.0, 22.5])
+    monkeypatch.setattr(generate_vo, 'time', SimpleNamespace(monotonic=lambda: next(times)))
     assert generate_vo.main(argv) == 0
     assert calls == ['extract', 'track']
     assert (output / 'poses/odom_poses.tum').read_text() == '0 0 0 0 0 0 0 1\n'
     assert sorted(path.relative_to(output).as_posix() for path in output.rglob('*') if path.is_file()) == [
-        'logs/extract_edex.log', 'logs/run_cuvslam_api_launcher.log', 'poses/odom_poses.tum']
-    assert sorted(path.name for path in output.iterdir()) == ['logs', 'poses']
+        'logs/extract_edex.log', 'logs/run_cuvslam_api_launcher.log', 'poses/odom_poses.tum', 'timings.json']
+    assert sorted(path.name for path in output.iterdir()) == ['logs', 'poses', 'timings.json']
+    assert json.loads((output / 'timings.json').read_text(encoding='utf-8')) == [
+        {'label': 'ステレオ画像の抽出', 'seconds': 0.25},
+        {'label': 'cuVSLAM 追跡・軌跡出力', 'seconds': 2.5},
+    ]
     stdout = capsys.readouterr().out
     assert 'EDEX 抽出完了' in stdout
     assert 'cuVSLAM 追跡完了' in stdout

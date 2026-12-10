@@ -205,10 +205,10 @@ mkdir -p "$atd_cundt_dir" &&
     -DATD_CUNDT_LIBRARY="$atd_cundt_dir/libcudandt.so"
 ```
 
-Notebook または Jetson の ATD 環境で実行する。`BAG` は `metadata.yaml` のあるディレクトリ、`PCD` は生成済みの `dense_pointcloud/pointcloud_map.pcd`。`--initial-pose` には指定区間の最初の有効な Depth に対応する `map` 座標の後輪軸中心 X、Y [m] とヨー角 [rad] を指定する。地図の高さに合わせて必要なら `--initial-z` を指定する。引数なしの対話端末では bag、PCD、初期姿勢を選べる。
+Notebook または Jetson の ATD 環境で、`atd` → `replay` →「NDT 比較」を選ぶ。`atd replay` で再生メニューを直接開ける。直接指定する場合、`BAG` は `metadata.yaml` のあるディレクトリ、`PCD` は生成済みの `dense_pointcloud/pointcloud_map.pcd`。`--initial-pose` には指定区間の最初の有効な Depth に対応する `map` 座標の後輪軸中心 X、Y [m] とヨー角 [rad] を指定する。地図の高さに合わせて必要なら `--initial-z` を指定する。
 
 ```bash
-atd replay-ndt BAG PCD --initial-pose X Y YAW --start 0 --duration 20
+atd replay ndt BAG PCD --initial-pose X Y YAW --start 0 --duration 20
 ```
 
 既定は `--backend both`。CPU 版だけの事前確認には `--backend pcl` を指定する。cuNDT が利用できなければ失敗理由を保存し、`both` は比較未完了で終了する。両方式を別プロセスで順に起動し、同じ記録時刻の Depth に対して、同じ CameraInfo、点群生成、地図、オドメトリ初期値を使う。初期姿勢と記録済みオドメトリから毎フレームの初期値を作る。オドメトリの区間をまたぐ補間と各方式の照合結果のフィードバックは行わない。`--help` で点群距離・間引き・NDT 解像度・採用条件を確認できる。

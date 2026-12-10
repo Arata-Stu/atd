@@ -88,6 +88,7 @@ def main():
         raise ValueError('worker request のパスが一致しません')
     with (jobs.root / (key + '.lease')).open('a') as lease:
         fcntl.flock(lease, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        started_monotonic = time.monotonic()
         task = Task(jobs, key)
         def stop(_signum, _frame):
             raise Cancelled('worker に停止要求が届きました')
@@ -109,6 +110,7 @@ def main():
             traceback.print_exc()
         finally:
             task.state['finished'] = time.time()
+            task.state['elapsed_seconds'] = time.monotonic() - started_monotonic
             task.persist()
 
 

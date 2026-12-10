@@ -3,6 +3,7 @@ from argparse import ArgumentParser
 from functools import partial
 from importlib.util import module_from_spec, spec_from_file_location
 from inspect import signature
+import json
 import math
 from pathlib import Path
 import subprocess
@@ -78,17 +79,26 @@ def generate(bag, output, camera_config, base_frame, slam_max_map_size):
             folder.mkdir()
         started = time.monotonic()
         extract(timeout=math.ceil(duration * 5))
-        print(f'NVIDIA の EDEX 抽出完了（{time.monotonic() - started:.1f} 秒）', flush=True)
+        extraction_seconds = time.monotonic() - started
+        print(f'NVIDIA の EDEX 抽出完了（{extraction_seconds:.1f} 秒）', flush=True)
 
         started = time.monotonic()
         track(timeout=math.ceil(duration * 7), map_config=map_config)
-        print(f'NVIDIA の cuVSLAM 追跡完了（{time.monotonic() - started:.1f} 秒）', flush=True)
+        tracking_seconds = time.monotonic() - started
+        print(f'NVIDIA の cuVSLAM 追跡完了（{tracking_seconds:.1f} 秒）', flush=True)
         odom = poses / ODOM_POSES
         if odom.is_symlink() or not odom.is_file() or not odom.stat().st_size:
             raise ValueError('NVIDIA の出力に非空の odom_poses.tum がありません')
         published = output / 'poses'
         published.mkdir()
         odom.rename(published / ODOM_POSES)
+        timings = [
+            {'label': 'ステレオ画像の抽出', 'seconds': extraction_seconds},
+            {'label': 'cuVSLAM 追跡・軌跡出力', 'seconds': tracking_seconds},
+        ]
+        sidecar = scratch / 'timings.json'
+        sidecar.write_text(json.dumps(timings, ensure_ascii=False, allow_nan=False) + '\n', encoding='utf-8')
+        sidecar.rename(output / sidecar.name)
 
 
 def main(argv=None):

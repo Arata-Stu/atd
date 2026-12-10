@@ -33,6 +33,21 @@ class Cancelled(Exception):
     pass
 
 
+@contextmanager
+def measure_stage(task, label, *, completed=None):
+    """Record elapsed time for an attempted stage and optionally report its completion."""
+    start = time.monotonic()
+    try:
+        yield
+    finally:
+        seconds = time.monotonic() - start
+        record = getattr(task, 'record_timing', None)
+        if callable(record):
+            record(label, seconds)
+    if completed:
+        task.log(completed.format(seconds=seconds))
+
+
 def identity(pid):
     try:
         stat = Path(f'/proc/{int(pid)}/stat').read_text().rsplit(')', 1)[1].split()
@@ -137,7 +152,8 @@ class Jobs:
     def history(self):
         with self.registry():
             states = self._states()
-            items = [dict(id=s['id'], title=s.get('title') or s['id'], status=s['status'], started=s['started'])
+            items = [dict(id=s['id'], title=s.get('title') or s['id'], status=s['status'], started=s['started'],
+                          finished=s.get('finished'), **{k: s[k] for k in ('elapsed_seconds', 'timings') if k in s})
                      for s in states if s['status'] in FINISHED]
         return dict(items=sorted(items, key=lambda item: item['started'], reverse=True),
                     protected=len(states) - len(items))
@@ -270,6 +286,10 @@ class Task:
         print(text, flush=True)
         self.state['message'] = text
         self.persist()
+
+    def record_timing(self, label, seconds):
+        # 次の進捗または終了状態と一緒に書き出し、計測値の追加で元の例外を覆わない。
+        self.state.setdefault('timings', []).append(dict(label=label, seconds=seconds))
 
     def transfer_progress(self, phase, transferred=0, total=None, rate=None, *, message=None):
         self.state['transfer_progress'] = dict(phase=phase, transferred_bytes=transferred,

@@ -8,3 +8,19 @@
 .history-entry strong, .history-entry small { display: block; overflow-wrap: anywhere; }
 .history-entry strong { font-size: 12px; font-weight: 500; }
 .history-entry small { margin-top: 3px; font-size: 10px; color: #57685b; }
+.job-list-meta { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.job-list-duration, .job-stage-timing dd { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.job-list-duration { color: #57685b; font-size: 10px; }
+.job-timing { flex: none; padding: 8px 17px; border-bottom: 1px solid var(--line); background: #fff; color: #57685b; font-size: 11px; }
+.job-timing p { margin: 0; }
+.job-timing strong { margin-left: 5px; color: #2d4434; font-variant-numeric: tabular-nums; }
+.job-timing p + .job-stage-timing { margin-top: 4px; }
+.job-stage-timing summary { cursor: pointer; }
+.job-stage-timing dl { display: grid; max-height: 110px; overflow-y: auto; gap: 6px; margin: 8px 0 0; }
+.job-stage-timing dl > div { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 12px; }
+.job-stage-timing dt { overflow-wrap: anywhere; }
+.job-stage-timing dd { margin: 0; color: #2d4434; }
+.job-history-record { border-bottom: 1px solid var(--line); }
+.job-history-record .history-entry { border: 0; }
+.job-history-record > .job-stage-timing { margin: 0 3px 8px; color: #57685b; font-size: 11px; }
+.job-history-record:has(input) > .job-stage-timing { margin-left: 29px; }

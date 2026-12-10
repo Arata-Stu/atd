@@ -15,7 +15,7 @@ if [[ "${1:-}" = --dry-run ]]; then dry_run=true; shift; fi
 host="$(detect_atd_host)"
 command=(ros2 run atd_localization replay_ndt "$@")
 if ! "$dry_run" && [[ "$(uname -s)/$(uname -m)" != Linux/x86_64 && "$host" != jetson ]]; then
-    printf 'atd replay-ndt: Linux Notebook または Jetson の ATD コンテナで実行してください。\n' >&2
+    printf 'atd replay ndt: Linux Notebook または Jetson の ATD コンテナで実行してください。\n' >&2
     exit 1
 fi
 if atd_in_container; then

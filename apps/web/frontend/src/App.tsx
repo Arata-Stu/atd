@@ -2,9 +2,10 @@ import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { api } from './api';
 import type { Job } from './types';
 import { JobLog } from './JobLog';
+import { JobTiming } from './JobTiming';
 import { TransferProgress } from './TransferProgress';
 import { Icon } from './ui';
-import { ACTIVE, STATUS } from './job_status';
+import { ACTIVE, formatJobDuration, jobDurationSeconds, STATUS } from './job_status';
 import { calibrationHash, receivedBag } from './calibration';
 import { EscTrialWorkspace } from './EscTrialWorkspace';
 import { LocalizationWorkspace } from './LocalizationWorkspace';
@@ -164,7 +165,16 @@ export function App() {
     </main>
     {notice && <div className={'toast ' + (notice.error ? 'error' : '')} role={notice.error ? 'alert' : 'status'}><Icon name={notice.error ? 'info' : 'check'} size={19}/><span>{notice.message}</span><button className="icon-button" aria-label="通知を閉じる" onClick={() => setNotice(null)}><Icon name="close" size={16}/></button></div>}
     <button className={'jobs-trigger ' + (active.length ? 'running' : '')} onClick={() => setDrawer(!drawer)} aria-expanded={drawer}><Icon name="list" size={18}/><span>ジョブ</span><b>{active.length || jobs.length}</b><Icon name={drawer ? 'close' : 'chevron'} size={15}/></button>
-    {drawer && <section className="jobs-drawer" aria-label="ジョブとログ"><header><div><span className="eyebrow">ACTIVITY</span><h3>ジョブとログ</h3></div><div className="button-row"><button className="button small" onClick={() => setManageHistory(true)}>履歴を整理</button><button className="icon-button" aria-label="ジョブを閉じる" onClick={() => setDrawer(false)}><Icon name="close"/></button></div></header><div className="jobs-layout"><div className="jobs-list">{jobs.map(job => <button key={job.id} className={jobId === job.id ? 'selected' : ''} onClick={() => setJobId(job.id)}><span className={'job-state ' + job.status}>{job.cancel_requested && ACTIVE.has(job.status) ? '停止要求中' : STATUS[job.status] || job.status}</span><strong>{job.title || job.kind || job.id}</strong><small>{job.message || job.id}</small></button>)}{!jobs.length && <p className="panel-empty">実行した処理はここに表示されます。</p>}</div><JobLog key={jobId} jobId={jobId} title={selectedJob?.title || '実行ログ'} details={<TransferProgress job={selectedJob}/>}>
+    {drawer && <section className="jobs-drawer" aria-label="ジョブとログ"><header><div><span className="eyebrow">ACTIVITY</span><h3>ジョブとログ</h3></div><div className="button-row"><button className="button small" onClick={() => setManageHistory(true)}>履歴を整理</button><button className="icon-button" aria-label="ジョブを閉じる" onClick={() => setDrawer(false)}><Icon name="close"/></button></div></header><div className="jobs-layout"><div className="jobs-list">{jobs.map(job => {
+      const seconds = jobDurationSeconds(job);
+      return <button key={job.id} className={jobId === job.id ? 'selected' : ''} onClick={() => setJobId(job.id)}>
+        <span className="job-list-meta"><span className={'job-state ' + job.status}>{job.cancel_requested && ACTIVE.has(job.status) ? '停止要求中' : STATUS[job.status] || job.status}</span>
+          {seconds !== null && <span className="job-list-duration" title="所要時間">{formatJobDuration(seconds)}</span>}</span>
+        <strong>{job.title || job.kind || job.id}</strong><small>{job.message || job.id}</small>
+      </button>;
+    })}{!jobs.length && <p className="panel-empty">実行した処理はここに表示されます。</p>}</div><JobLog key={jobId} jobId={jobId} title={selectedJob?.title || '実行ログ'} details={<>
+      <JobTiming job={selectedJob}/><TransferProgress job={selectedJob}/>
+    </>}>
         {received && page !== 'calibration' && <button className="button small" onClick={() => navigate('calibration', received)}>この bag を車両校正へ</button>}
         {selectedJob && ACTIVE.has(selectedJob.status) && <button className="button small" disabled={!!selectedJob.cancel_requested} onClick={async () => {
           try { await api(`jobs/${encodeURIComponent(jobId)}/cancel`, {}); await refreshJobs(); notify('停止を要求しました'); }

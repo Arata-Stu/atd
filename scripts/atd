@@ -33,11 +33,9 @@ if [[ "$location" = ホスト ]]; then
     add_command dev dev.sh '開発コンテナに入る'
 fi
 add_command build build.sh 'ROS パッケージをビルド'
-if [[ "$(uname -s)/$(uname -m)" = Linux/x86_64 || "$host" = jetson ]]; then
-    add_command replay-ndt replay_ndt.sh 'D455 の rosbag で CPU・GPU の NDT を比較'
-fi
 if [[ "$host" = jetson ]]; then
     add_command bringup bringup.sh '車両の起動構成を選ぶ'
+    add_command replay replay.sh 'D455 の rosbag で CPU・GPU の NDT を比較'
     add_command bluetooth bluetooth.sh 'DualSense の接続・状態確認' host-control
     add_command hotspot hotspot.sh 'Wi-Fi アクセスポイントの起動・帯域切替・停止' host-control
     add_command display jetson_display_mode.sh 'GUI / CUI 起動モードを設定' host-control
@@ -46,7 +44,7 @@ elif [[ "$location" = ホスト || "$(uname -m)" = x86_64 ]]; then
     add_command web webui.sh 'Notebook の Web UI を起動・準備'
     if [[ "$(uname -s)/$(uname -m)" = Linux/x86_64 ]]; then
         add_command bringup bringup.sh 'Gazebo の時計とステレオ画像で Visual Odometry を起動'
-        add_command replay replay.sh 'ステレオ rosbag を RViz で再生・保存地図で自己位置を検証'
+        add_command replay replay.sh 'rosbag を再生してステレオ追跡・地図照合・NDT を検証'
         if [[ "$location" = ホスト ]]; then
             add_command gazebo gazebo.sh 'サーキットの周回・rosbag 記録・ステレオ動画・受信計測'
         fi
@@ -94,7 +92,7 @@ usage() {
     atd gazebo serve
     atd bringup gazebo
     atd replay
-    atd replay-ndt BAG PCD --initial-pose X Y YAW
+    atd replay ndt BAG PCD --initial-pose X Y YAW
 各コマンドの使い方は atd COMMAND --help で確認できます。
 EOF
 }
@@ -238,9 +236,12 @@ run_from_menu() {
         gazebo) gazebo_from_menu "$title" "$@"; return ;;
         replay)
             title="$title / 再生方式"
-            options=(vo 'VO（左右画像・RViz）' vio 'VIO（左右画像＋統合 IMU・RViz）'
-                     saved-map '保存地図で自己位置を検証（ステレオ・等速・RViz 表示可）'
-                     rgbd 'RGB-D（左右 IR＋Depth・RViz）') ;;
+            if [[ "$host" = pc ]]; then
+                options=(vo 'VO（左右画像・RViz）' vio 'VIO（左右画像＋統合 IMU・RViz）'
+                         saved-map '保存地図で自己位置を検証（ステレオ・等速・RViz 表示可）'
+                         rgbd 'RGB-D（左右 IR＋Depth・RViz）')
+            fi
+            options+=(ndt 'NDT 比較（D455 Depth・PCD・PCL / cuNDT）') ;;
         display)
             options=(status '現在の設定を表示' cui '次回起動を CUI に設定' gui '次回起動を GUI に設定') ;;
         performance)
@@ -282,6 +283,7 @@ run_from_menu() {
                 rviz-ekf-end) options+=(--rviz --ekf-dropout 0) ;;
             esac
             "$@" "${options[@]}" ;;
+        replay/ndt) "$@" ndt ;;
         replay/*) "$@" --tracking "$action" ;;
         hotspot/2.4|hotspot/5) "$@" on --band "$action" ;;
         performance/check) "$@" --check ;;
@@ -296,6 +298,11 @@ if (($#)); then
         --list)
             for i in "${!commands[@]}"; do printf '%s\t%s\n' "${commands[i]}" "${labels[i]}"; done
             exit 0 ;;
+        replay-ndt)
+            if resolve_command replay; then
+                shift
+                exec "${runner[@]}" ndt "$@"
+            fi ;;
     esac
     if resolve_command "$1"; then
         if [[ ( "$1" = gazebo || "$1" = replay ) && $# = 1 && -t 0 && -t 1 ]]; then

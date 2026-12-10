@@ -11,6 +11,7 @@ import sys
 import tempfile
 import time
 
+from .jobs import measure_stage
 from .store import atomic_json, confined, identifier, read_json
 from .transfers import inventory
 
@@ -74,44 +75,41 @@ def map_build(store, task, payload, *, validate_source=None):
             '--override', 'cuvslam.cfg_planar=true',
             '--override', f'cuvslam.cfg_slam_max_map_size={OFFLINE_SLAM_MAX_MAP_SIZE}',
             '--steps_to_run', 'edex', 'compute_poses']
-        nvidia_started = time.monotonic()
-        task.run(command, env=dict(os.environ, ROS_AUTOMATIC_DISCOVERY_RANGE='SYSTEM_DEFAULT', ROS_DOMAIN_ID='93'))
-        nvidia_elapsed = time.monotonic() - nvidia_started
-        task.log(f'NVIDIA の edex・compute_poses 完了（{nvidia_elapsed:.1f} 秒）。成果物を検査しています')
-        validation_started = time.monotonic()
-        candidates = sorted({p.resolve() for p in nvidia.rglob('cuvslam_map') if p.is_dir()})
-        if len(candidates) != 1 or not candidates[0].is_relative_to(nvidia):
-            raise ValueError('公式出力内の cuvslam_map 実体を一意に確認できません')
-        if not any(p.stat().st_size for p in candidates[0].glob('*.mdb')):
-            raise ValueError('非空の cuVSLAM .mdb 地図がありません')
-        # NVIDIA の run 内部の名称を維持し、ATD が保持する map_dir を nvidia/ に揃える。
-        run = candidates[0].parent
-        if run != nvidia:
-            holder = stage / '.nvidia-run'
-            shutil.move(str(run), holder)
-            shutil.rmtree(nvidia)
-            os.rename(holder, nvidia)
-        pose_path = ODOM_POSES.relative_to('nvidia').as_posix()
-        files = inventory(nvidia, task.check, digest_paths={pose_path})
-        task.check()
-        document = blank(key)
-        document['source'] = dict(kind='nvidia_offline', bag=payload['bag'], frame='map', pointcloud_status='pending',
-                                 metadata_sha256=hashlib.sha256((bag / 'metadata.yaml').read_bytes()).hexdigest(), inputs=payload,
-                                 mapping_options=dict(ground_constraint=True, slam_max_map_size=OFFLINE_SLAM_MAX_MAP_SIZE))
-        # 標準 workflow の連続 VO は、指定した rig 基準の姿勢を ROS 軸で保存する。
-        poses = files.get(pose_path)
-        if poses and poses['size'] > 0:
-            document['source']['odom_poses'] = dict(
-                path=ODOM_POSES.as_posix(), sha256=poses['sha256'], frame=payload['base_frame'])
-        if validate_source:
-            validate_source(document['source'])
-        atomic_json(stage / 'hdmap/map.json', document)
-        atomic_json(stage / 'mapping.json', dict(command=command, source=document['source'], completed=time.time()))
-        target = confined(store.maps_root, key, exists=False)
-        if target.exists():
-            raise ValueError('同名の地図が作成されています')
-        validation_elapsed = time.monotonic() - validation_started
-        task.log(f'ATD の成果物検査完了（{validation_elapsed:.1f} 秒）')
+        with measure_stage(task, 'NVIDIA の地図生成',
+                           completed='NVIDIA の edex・compute_poses 完了（{seconds:.1f} 秒）。成果物を検査しています'):
+            task.run(command, env=dict(os.environ, ROS_AUTOMATIC_DISCOVERY_RANGE='SYSTEM_DEFAULT', ROS_DOMAIN_ID='93'))
+        with measure_stage(task, '地図生成の成果物検査', completed='ATD の成果物検査完了（{seconds:.1f} 秒）'):
+            candidates = sorted({p.resolve() for p in nvidia.rglob('cuvslam_map') if p.is_dir()})
+            if len(candidates) != 1 or not candidates[0].is_relative_to(nvidia):
+                raise ValueError('公式出力内の cuvslam_map 実体を一意に確認できません')
+            if not any(p.stat().st_size for p in candidates[0].glob('*.mdb')):
+                raise ValueError('非空の cuVSLAM .mdb 地図がありません')
+            # NVIDIA の run 内部の名称を維持し、ATD が保持する map_dir を nvidia/ に揃える。
+            run = candidates[0].parent
+            if run != nvidia:
+                holder = stage / '.nvidia-run'
+                shutil.move(str(run), holder)
+                shutil.rmtree(nvidia)
+                os.rename(holder, nvidia)
+            pose_path = ODOM_POSES.relative_to('nvidia').as_posix()
+            files = inventory(nvidia, task.check, digest_paths={pose_path})
+            task.check()
+            document = blank(key)
+            document['source'] = dict(kind='nvidia_offline', bag=payload['bag'], frame='map', pointcloud_status='pending',
+                                     metadata_sha256=hashlib.sha256((bag / 'metadata.yaml').read_bytes()).hexdigest(), inputs=payload,
+                                     mapping_options=dict(ground_constraint=True, slam_max_map_size=OFFLINE_SLAM_MAX_MAP_SIZE))
+            # 標準 workflow の連続 VO は、指定した rig 基準の姿勢を ROS 軸で保存する。
+            poses = files.get(pose_path)
+            if poses and poses['size'] > 0:
+                document['source']['odom_poses'] = dict(
+                    path=ODOM_POSES.as_posix(), sha256=poses['sha256'], frame=payload['base_frame'])
+            if validate_source:
+                validate_source(document['source'])
+            atomic_json(stage / 'hdmap/map.json', document)
+            atomic_json(stage / 'mapping.json', dict(command=command, source=document['source'], completed=time.time()))
+            target = confined(store.maps_root, key, exists=False)
+            if target.exists():
+                raise ValueError('同名の地図が作成されています')
         task.check()
         os.rename(stage, target)
         return dict(map=key, cuvslam_ready=True, pointcloud_ready=False)

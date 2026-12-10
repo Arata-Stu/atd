@@ -1,8 +1,12 @@
 #!/usr/bin/env bash
-# Notebook のステレオ bag を cuVSLAM と RViz で再生する。
+# cuVSLAM の再生と D455 の NDT 比較の入口。
 set -euo pipefail
 
 root="$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
+if [[ "${1:-}" = ndt ]]; then
+    shift
+    exec "$root/scripts/replay_ndt.sh" "$@"
+fi
 source "$root/scripts/lib/detect_host.sh"
 
 domain="${ATD_REPLAY_ROS_DOMAIN_ID:-75}"
@@ -15,9 +19,11 @@ while (($#)); do
         --help|-h)
             cat <<'EOF'
 使い方: atd replay [BAG] [--tracking vo|vio|rgbd] [--headless] [--rate RATE] [--slam-max-map-size N] [--dry-run]
+        atd replay ndt [BAG PCD --initial-pose X Y YAW]
 
 Linux Notebook の Isaac ROS コンテナで cuVSLAM と RViz を起動し、rosbag を再生します。
 対話端末の atd replay では、VO・VIO・RGB-D による RViz 再生、または保存地図での自己位置検証を選べます。
+Linux Notebook と Jetson では「NDT 比較」を選べます。詳しくは atd replay ndt --help を参照してください。
 BAG を省略すると対話端末で記録を選べます。直接指定する場合はコンテナ内の bag パスを使います。
 RViz では cuVSLAM の直近の推定姿勢を橙の矢印で表示します。Gazebo の正解軌跡は青で重ねます。
 画像時刻ごとの誤差は /data/results/runs/replay/ に保存し、Notebook UI の「VSLAM 軌跡誤差」で確認できます。
@@ -76,7 +82,7 @@ else
 fi
 if ((${#args[@]})); then command+=("${args[@]}"); fi
 if ! "$dry_run" && [[ "$(uname -s)/$(uname -m)" != Linux/x86_64 || "$(detect_atd_host)" != pc ]]; then
-    printf 'atd replay: Linux x86_64 の Notebook で実行してください。\n' >&2
+    printf 'atd replay: この再生方式は Linux x86_64 の Notebook 用です。NDT 比較には atd replay ndt を使ってください。\n' >&2
     exit 1
 fi
 

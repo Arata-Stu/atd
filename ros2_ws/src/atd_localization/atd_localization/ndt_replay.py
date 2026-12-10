@@ -273,7 +273,7 @@ def compare(pcl, cundt, reference=None, max_reference_gap_ns=200_000_000):
 
 def _parser():
     parser = argparse.ArgumentParser(
-        prog='atd replay-ndt', description='保存済み PCD に D455 Depth の点群を照合し PCL / cuNDT を比較します。')
+        prog='atd replay ndt', description='保存済み PCD に D455 Depth の点群を照合し PCL / cuNDT を比較します。')
     parser.add_argument('bag', nargs='?', type=Path, metavar='BAG', help='コンテナ内の rosbag ディレクトリ')
     parser.add_argument('pcd', nargs='?', type=Path, metavar='PCD', help='コンテナ内の map 座標の XYZ PCD')
     parser.add_argument('--initial-pose', nargs=3, type=float, metavar=('X', 'Y', 'YAW'),
@@ -446,7 +446,7 @@ def main(argv=None):
     try:
         return run(args)
     except (OSError, ValueError, EOFError) as error:
-        print(f'atd replay-ndt: {error}', file=sys.stderr)
+        print(f'atd replay ndt: {error}', file=sys.stderr)
         return 2
     except KeyboardInterrupt:
         return 130

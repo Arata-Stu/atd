@@ -1,10 +1,12 @@
 import { useEffect, useState } from 'react';
 import { api } from './api';
-import { historyBoundary, STATUS } from './job_status';
+import { JobStageTiming } from './JobTiming';
+import { formatJobDuration, historyBoundary, jobDurationSeconds, jobStageTimings, STATUS } from './job_status';
+import type { Job } from './types';
 import { Field, Modal } from './ui';
 import './job_history.css';
 
-type Entry = { id: string; title: string; status: string; started: number };
+type Entry = { id: string; title: string; started: number } & Pick<Job, 'status' | 'finished' | 'elapsed_seconds' | 'timings'>;
 type History = { items: Entry[]; protected: number };
 type Mode = 'selected' | 'range' | 'all';
 const modes: Record<Mode, string> = { selected: '個別選択', range: '日時範囲', all: '全件' };
@@ -69,10 +71,17 @@ export default function JobHistory({ onClose, onDeleted }: {
     {invalidRange && mode === 'range' && <p role="alert">終了日時は開始日時以降を選んでください。</p>}
     {history && <p className="job-history-count">削除対象 <strong>{targets.length} 件</strong>{history.protected > 0 && <span> ／ 実行中・要確認 {history.protected} 件を除外</span>}</p>}
     <div className="history-list">
-      {preview.slice(0, shown).map(job => <label key={job.id} className="history-entry">
-        {mode === 'selected' && <input type="checkbox" checked={selection.has(job.id)} disabled={busy} onChange={() => toggle(job.id)}/>}
-        <span><strong>{job.title}</strong><small>{new Date(job.started * 1000).toLocaleString('ja-JP', {hour12: false})} · {STATUS[job.status] || job.status} · {job.id}</small></span>
-      </label>)}
+      {preview.slice(0, shown).map(job => {
+        const seconds = jobDurationSeconds(job);
+        return <div key={job.id} className="job-history-record">
+          <label className="history-entry">
+            {mode === 'selected' && <input type="checkbox" checked={selection.has(job.id)} disabled={busy} onChange={() => toggle(job.id)}/>}
+            <span><strong>{job.title}</strong><small>{new Date(job.started * 1000).toLocaleString('ja-JP', {hour12: false})} · {STATUS[job.status] || job.status}
+              {seconds !== null && ` · ${formatJobDuration(seconds)}`} · {job.id}</small></span>
+          </label>
+          <JobStageTiming timings={jobStageTimings(job.timings)}/>
+        </div>;
+      })}
       {preview.length > shown && <button className="button small" onClick={() => setShown(shown + pageSize)}>次の {Math.min(pageSize, preview.length - shown)} 件を表示</button>}
       {!history && !error && <p role="status">履歴を読み込んでいます…</p>}
       {history && !items.length && <p>削除できる履歴はありません。</p>}

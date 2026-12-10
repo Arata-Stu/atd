@@ -153,7 +153,8 @@ exit 130
                     self.assertIn('bringup', menu)
                     self.assertEqual('web' in menu, host == 'pc')
                     self.assertEqual('gazebo' in menu, host == 'pc' and not container)
-                    self.assertEqual('replay' in menu, host == 'pc')
+                    self.assertIn('replay', menu)
+                    self.assertNotIn('replay-ndt', menu)
                     jetson_commands = ['bluetooth', 'hotspot', 'display', 'performance']
                     if host == 'jetson':
                         for command in jetson_commands:
@@ -338,18 +339,41 @@ exit 130
                 result = self.invoke('replay', '--dry-run', *conflicting)
                 self.assertEqual(result.returncode, 2, result.stderr)
 
+    def test_ndt_is_nested_in_notebook_and_jetson_replay_menus(self):
+        shutil.copy2(PROJECT / 'scripts/replay.sh', self.scripts / 'replay.sh')
+        shutil.copy2(PROJECT / 'scripts/replay_ndt.sh', self.scripts / 'replay_ndt.sh')
+        shell = self.root / 'docker/scripts/atd-shell.sh'
+        shell.parent.mkdir(parents=True)
+        shell.write_text('#!/bin/bash\nprintf "%s\\0" "$@" > "$MENU_TEST_CALLS"\n')
+        shell.chmod(0o755)
+        command = ['ros2', 'run', 'atd_localization', 'replay_ndt']
+
+        self.menu('replay', keys=b'5\n', MENU_TEST_CONTAINER='1')
+        self.assert_call(*command)
+        self.menu('replay', keys=b'1\n', MENU_TEST_HOST='jetson', MENU_TEST_CONTAINER='1')
+        self.assert_call(*command)
+        for host in ('pc', 'jetson'):
+            with self.subTest(host=host):
+                self.menu(picks=['replay', 'back', 'replay', 'ndt', 'quit'],
+                          MENU_TEST_HOST=host, MENU_TEST_CONTAINER='1')
+                self.assert_call(*command)
+        self.menu('replay', picks=['vo'], MENU_TEST_HOST='jetson', MENU_TEST_CONTAINER='1')
+        self.assertFalse(self.calls.exists())
+
     def test_ndt_replay_launcher_preserves_arguments_on_notebook_and_jetson(self):
+        shutil.copy2(PROJECT / 'scripts/replay.sh', self.scripts / 'replay.sh')
         shutil.copy2(PROJECT / 'scripts/replay_ndt.sh', self.scripts / 'replay_ndt.sh')
         options = ['/data/record/rosbags/my session', '/data/results/maps/track cloud.pcd',
                    '--initial-pose', '0.3', '-0.1', '1.5', '--backend', 'both']
         command = ['ros2', 'run', 'atd_localization', 'replay_ndt', *options]
         for host in ('pc', 'jetson'):
-            with self.subTest(host=host):
-                output = self.invoke('replay-ndt', '--dry-run', *options, MENU_TEST_HOST=host)
-                self.assertEqual(output.returncode, 0, output.stderr)
-                args = shlex.split(output.stdout.split('command: ', 1)[1])
-                self.assertIn(f'atd_{host}_dev', args)
-                self.assertEqual(args[args.index('/usr/local/bin/atd-shell') + 1:], command)
+            for entry in (('replay', 'ndt'), ('replay-ndt',)):
+                with self.subTest(host=host, entry=entry):
+                    output = self.invoke(*entry, '--dry-run', *options, MENU_TEST_HOST=host, ATD_REPLAY_DDS='invalid')
+                    self.assertEqual(output.returncode, 0, output.stderr)
+                    args = shlex.split(output.stdout.split('command: ', 1)[1])
+                    self.assertIn(f'atd_{host}_dev', args)
+                    self.assertEqual(args[args.index('/usr/local/bin/atd-shell') + 1:], command)
 
     def test_jetson_docker_delegates_selected_band_to_host(self):
         self.menu(picks=['hotspot', '5', 'quit'], MENU_TEST_HOST='jetson', MENU_TEST_CONTAINER='1')

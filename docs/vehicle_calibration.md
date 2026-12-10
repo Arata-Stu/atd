@@ -64,7 +64,7 @@ Notebook の Docker 内で初回・自作 package 更新時に `atd-build --pack
 
 「ジョブ」で進捗・ログを確認できる。解析中にページを閉じても、Notebook の Docker が稼働していれば処理は継続する。校正用に生成した連続 VO とログは `/data/results/runs/vehicle_calibration_vo/<pose_id>/nvidia/`、解析結果は `/data/results/runs/vehicle_calibration/<run_id>/` に保存する。解析条件を変えてやり直すときは同じ bag の軌跡を再利用できる。
 
-「ジョブとログ」で、軌跡の新規生成と校正レポート作成の実時間を確認できる。画像抽出と cuVSLAM の内訳を調べるときは、保存した `nvidia/logs/` の `extract_edex.log` と `run_cuvslam_api_launcher.log` を確認する。互換経路で動く公式 `create_map_offline.py` の `Estimated Completion` は、NVIDIA の公開実装では bag の記録時間の20倍で見積もる。[NVIDIA の見積もり処理](https://github.com/NVIDIA-ISAAC-ROS/isaac_ros_mapping_and_localization/blob/main/isaac_mapping_ros/scripts/create_map_offline.py#L270-L277)
+「ジョブとログ」で総所要時間を、対象ジョブの「工程別の所要時間」で画像抽出・cuVSLAM 追跡と軌跡出力・校正レポート作成の実時間を確認できる。個別の出力は `nvidia/logs/` の `extract_edex.log` と `run_cuvslam_api_launcher.log` に保存する。互換経路で動く公式 `create_map_offline.py` の `Estimated Completion` は、NVIDIA の公開実装では bag の記録時間の20倍で見積もる。[NVIDIA の見積もり処理](https://github.com/NVIDIA-ISAAC-ROS/isaac_ros_mapping_and_localization/blob/main/isaac_mapping_ros/scripts/create_map_offline.py#L270-L277)
 
 校正で軌跡を自動生成する場合は、ATD の `generate_vo` が導入済み NVIDIA SDK の画像抽出と cuVSLAM を直接実行する。通常の地図作成と同じ rectified stereo、SLAM の平面拘束 `cfg_planar=true`、OpenCV 座標の互換処理を使う。校正が読む `odom_poses.tum` を保存した時点で解析に進むため、地図用の姿勢最適化・キーフレーム画像の保存・比較図の生成を省ける。「地図とライン」で生成した保存済み軌跡も、同じ bag のものなら再利用できる。SDK が新経路の呼び出しに対応していない場合は、ジョブログに理由を表示し、従来の公式地図生成を使う。[NVIDIA の画像抽出と cuVSLAM](https://github.com/NVIDIA-ISAAC-ROS/isaac_ros_mapping_and_localization/blob/2afc993d7546b818d2d2b2a5a67ea95d7a4b715f/isaac_mapping_ros/scripts/create_map_offline.py#L407-L523)
 

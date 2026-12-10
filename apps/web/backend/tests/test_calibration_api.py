@@ -50,6 +50,10 @@ if args[:3] == ['run', 'atd_vehicle_calibration', 'generate_vo']:
     poses = Path(arg('--output')) / 'poses'
     poses.mkdir()
     (poses / 'odom_poses.tum').write_text('1 0 0 0 0 0 0 1\\n')
+    (poses.parent / 'timings.json').write_text(json.dumps([
+        {'label': 'ステレオ画像の抽出', 'seconds': 0.02},
+        {'label': 'cuVSLAM 追跡・軌跡出力', 'seconds': 0.03},
+    ]))
     sys.exit(0)
 if args[:3] == ['run', 'isaac_mapping_ros', 'create_map_offline.py']:
     root = Path(next(flag.split('=', 1)[1] for flag in args if flag.startswith('--base_output_folder='))) / 'run'
@@ -93,6 +97,17 @@ sys.exit(2)
     with TestClient(create_app(record, results)) as reopened:
         state = reopened.get('/api/jobs/' + job_id).json()
         assert state['status'] == 'succeeded', reopened.get(f'/api/jobs/{job_id}/log').text
+        assert state['finished'] >= state['started'] and state['elapsed_seconds'] > 0
+        entry = next(row for row in reopened.get('/api/jobs/history').json()['items'] if row['id'] == job_id)
+        assert entry['elapsed_seconds'] == state['elapsed_seconds']
+        assert entry['timings'] == state['timings']
+        if source_kind == 'archive':
+            extraction_index = next(index for index, row in enumerate(state['timings'])
+                                    if row['label'] == 'ステレオ画像の抽出')
+            assert state['timings'][extraction_index:extraction_index + 2] == [
+                {'label': 'ステレオ画像の抽出', 'seconds': 0.02},
+                {'label': 'cuVSLAM 追跡・軌跡出力', 'seconds': 0.03},
+            ]
         assert state['result']['outcome'] == 'no_eligible_samples'
         assert state['result']['pose_reused'] == (not new_pose)
         field = 'pose_id' if source_kind == 'archive' else 'map_id'

@@ -4,9 +4,9 @@ import os
 from pathlib import Path
 import shutil
 import tempfile
-import time
 
 from .capture import _copy_tree, digest
+from .jobs import measure_stage
 from .store import atomic_json, confined, read_json
 
 
@@ -158,39 +158,39 @@ def reconstruction_output(store, task, request, directory, label):
 def run_reconstruction(task, source, run):
     task.check()
     task.log('既存の画像・姿勢を保護する作業コピーを作成しています')
-    started = time.monotonic()
-    rectified = Path(FRAMES).parent
-    (run / rectified).parent.mkdir(parents=True)
-    _copy_tree(confined(source, rectified), run / rectified, task.check)
-    # NVIDIA の occupancy は最適化済みキーフレーム姿勢から統合範囲を調整する。
-    poses = confined(source, 'poses', exists=False)
-    if poses.exists():
-        _copy_tree(poses, run / 'poses', task.check)
-    for meta in (run / rectified).rglob('frames_meta.json'):
-        task.check()
-        atomic_json(meta, relocate(read_json(meta), run))
-    task.log(f'作業コピーの準備に {time.monotonic() - started:.2f} 秒かかりました')
-    started = time.monotonic()
-    task.run(['ros2', 'run', 'isaac_mapping_ros', 'create_map_offline.py', f'--map_dir={run}',
-              '--depth_model=foundationstereo', '--fs_model_res=low_res', '--print_mode=all',
-              '--override', 'nvblox.fit_to_z0=false', '--steps_to_run', 'depth', 'occupancy'],
-             env=dict(os.environ, ROS_AUTOMATIC_DISCOVERY_RANGE='SYSTEM_DEFAULT', ROS_DOMAIN_ID=str(DOMAIN)))
-    task.log(f'FoundationStereo 深度推定と Nvblox 統合に {time.monotonic() - started:.2f} 秒かかりました')
+    with measure_stage(task, '画像・姿勢の作業コピー', completed='作業コピーの準備に {seconds:.2f} 秒かかりました'):
+        rectified = Path(FRAMES).parent
+        (run / rectified).parent.mkdir(parents=True)
+        _copy_tree(confined(source, rectified), run / rectified, task.check)
+        # NVIDIA の occupancy は最適化済みキーフレーム姿勢から統合範囲を調整する。
+        poses = confined(source, 'poses', exists=False)
+        if poses.exists():
+            _copy_tree(poses, run / 'poses', task.check)
+        for meta in (run / rectified).rglob('frames_meta.json'):
+            task.check()
+            atomic_json(meta, relocate(read_json(meta), run))
+    with measure_stage(task, 'FoundationStereo 深度推定・Nvblox 統合',
+                       completed='FoundationStereo 深度推定と Nvblox 統合に {seconds:.2f} 秒かかりました'):
+        task.run(['ros2', 'run', 'isaac_mapping_ros', 'create_map_offline.py', f'--map_dir={run}',
+                  '--depth_model=foundationstereo', '--fs_model_res=low_res', '--print_mode=all',
+                  '--override', 'nvblox.fit_to_z0=false', '--steps_to_run', 'depth', 'occupancy'],
+                 env=dict(os.environ, ROS_AUTOMATIC_DISCOVERY_RANGE='SYSTEM_DEFAULT', ROS_DOMAIN_ID=str(DOMAIN)))
 
 
 def generate(store, task, request):
     payload(store, request['id'], request['revision'])
     with reconstruction_output(store, task, request, DIRECTORY, 'Occupancy Grid') as (source, run, ready, frames_digest):
         run_reconstruction(task, source, run)
-        helper = Path(__file__).resolve().parents[3] / 'processing/atd_processing/occupancy_metadata.py'
-        task.run(['/usr/bin/python3', str(helper), str(run), str(ready)])
-        shutil.move(confined(run, IMAGE), ready / IMAGE)
-        mesh = confined(run, MAP_MESH, exists=False)
-        if mesh.is_file() and mesh.stat().st_size:
-            task.check()
-            atomic_json(ready / RECONSTRUCTION, dict(frame='map', frames_meta_sha256=frames_digest,
-                                                    mesh_sha256=digest(mesh)))
-            mesh.rename(ready / MAP_MESH)
+        with measure_stage(task, 'Occupancy Grid の座標検査・保存準備'):
+            helper = Path(__file__).resolve().parents[3] / 'processing/atd_processing/occupancy_metadata.py'
+            task.run(['/usr/bin/python3', str(helper), str(run), str(ready)])
+            shutil.move(confined(run, IMAGE), ready / IMAGE)
+            mesh = confined(run, MAP_MESH, exists=False)
+            if mesh.is_file() and mesh.stat().st_size:
+                task.check()
+                atomic_json(ready / RECONSTRUCTION, dict(frame='map', frames_meta_sha256=frames_digest,
+                                                        mesh_sha256=digest(mesh)))
+                mesh.rename(ready / MAP_MESH)
     return dict(map=request['id'], occupancy_ready=True)
 
 
@@ -213,8 +213,9 @@ def generate_dense(store, task, request):
                 raise ValueError('Nvblox の地面合わせ前メッシュがありません。地図作成ログを確認してください')
         task.check()
         task.log('地面合わせ前のメッシュから map 座標の XYZ PCD を作成しています')
-        metadata = export_pointcloud(mesh, ready / PCD)
-        atomic_json(ready / 'metadata.json', dict(
-            metadata, frame='map', units='m', depth_source='foundationstereo', reconstruction='nvblox',
-            source_mesh=MAP_MESH, frames_meta_sha256=frames_digest))
+        with measure_stage(task, 'メッシュから NDT 用点群に変換'):
+            metadata = export_pointcloud(mesh, ready / PCD)
+            atomic_json(ready / 'metadata.json', dict(
+                metadata, frame='map', units='m', depth_source='foundationstereo', reconstruction='nvblox',
+                source_mesh=MAP_MESH, frames_meta_sha256=frames_digest))
     return dict(map=key, point_count=metadata['point_count'])

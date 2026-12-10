@@ -7,13 +7,13 @@ import json
 import math
 from pathlib import Path
 from tempfile import TemporaryDirectory
-import time
 from uuid import uuid4
 
 from atd_processing.geometry import validate_raceline_limits
 from atd_processing.vehicle_limits import derive_candidates
 
 from . import calibration_vo, offline
+from .jobs import measure_stage
 from .store import confined, identifier, read_json
 
 
@@ -324,25 +324,27 @@ def execute(store, task, request):
     check = ['ros2', 'run', 'atd_vehicle_calibration', 'check_bag', '--bag', str(bag_path)]
     if generate:
         check.append('--require-stereo')
-    try:
-        task.run([*analyzer, '--help'])
-        checked = task.run(check, allowed_exit_codes=(0, 3))
-    except (OSError, ValueError) as exc:
-        raise ValueError('Notebook Docker 内で /workspaces/atd/scripts/build.sh --packages-up-to '
-                         'atd_vehicle_calibration を実行し、校正パッケージを準備してください') from exc
-    if checked == 3:
-        raise ValueError('bag の事前検査に失敗しました。記録トピック・型・件数・ファイルの詳細をログで確認してください')
+    with measure_stage(task, '校正パッケージ・bag の事前検査'):
+        try:
+            task.run([*analyzer, '--help'])
+            checked = task.run(check, allowed_exit_codes=(0, 3))
+        except (OSError, ValueError) as exc:
+            raise ValueError('Notebook Docker 内で /workspaces/atd/scripts/build.sh --packages-up-to '
+                             'atd_vehicle_calibration を実行し、校正パッケージを準備してください') from exc
+        if checked == 3:
+            raise ValueError('bag の事前検査に失敗しました。記録トピック・型・件数・ファイルの詳細をログで確認してください')
     _stage(task, 'pose', '公式 cuVSLAM で odom 姿勢を生成しています' if generate else '保存済みの odom 姿勢を照合しています')
     if generate:
         if archive:
             archive = calibration_vo.build(store, task, key, bag, digest)
         if not archive:
             offline.map_build(store, task, dict(id=key, bag=bag))
-    poses, info = _pose(store, key, bag, digest, archive=archive)
-    expected_sha = request.get('pose_sha256')
-    if expected_sha and expected_sha != info['pose_sha256']:
-        raise ValueError('要求後に軌跡または生成記録が変わりました。選び直してください')
-    frame = _resolve_frame(request.get('pose_frame'), info, require_evidence=generate)
+    with measure_stage(task, '連続 VO 軌跡の出典照合'):
+        poses, info = _pose(store, key, bag, digest, archive=archive)
+        expected_sha = request.get('pose_sha256')
+        if expected_sha and expected_sha != info['pose_sha256']:
+            raise ValueError('要求後に軌跡または生成記録が変わりました。選び直してください')
+        frame = _resolve_frame(request.get('pose_frame'), info, require_evidence=generate)
     _stage(task, 'analysis', '推定速度・加速度・操舵応答を計算しています')
     run_id = identifier(task.key)
     output = confined(store.result_root, RUNS / run_id, exists=False)
@@ -357,9 +359,9 @@ def execute(store, task, request):
             cmd.extend(['--wheelbase-m', str(request['wheelbase_m'])])
         if reference:
             cmd.extend(['--reference-summary', str(reference)])
-        started = time.monotonic()
-        code = task.run(cmd, allowed_exit_codes=(0, 2))
-        task.log(f'車両校正の解析・レポート生成完了（{time.monotonic() - started:.1f} 秒）')
+        with measure_stage(task, '車両校正の解析・レポート生成',
+                           completed='車両校正の解析・レポート生成完了（{seconds:.1f} 秒）'):
+            code = task.run(cmd, allowed_exit_codes=(0, 2))
         summary = _report(confined(Path(staging), 'report'))
         source = summary['source']
         eligible = summary['eligible_samples']

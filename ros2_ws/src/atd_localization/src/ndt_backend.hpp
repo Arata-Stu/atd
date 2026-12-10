@@ -19,6 +19,7 @@ struct Match
   std::size_t upload_bytes{};
   bool converged{};
   bool convergence_available{};
+  bool output_unwritten{};
   double download_ms{};
   std::size_t download_bytes{};
 };

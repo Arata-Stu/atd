@@ -320,7 +320,8 @@ public:
     result.match = matcher_.align(projected.cloud, guess);
     const auto & match = *result.match;
     if (!rigid_pose(match.pose)) {
-      result.status = result.common_gate = "invalid_match_pose";
+      result.common_gate = "invalid_match_pose";
+      result.status = match.output_unwritten ? "match_pose_unwritten" : result.common_gate;
       return result;
     }
     const auto quality_start = Clock::now();
@@ -689,6 +690,8 @@ void run(const std::shared_ptr<rclcpp::Node> & node)
   std::optional<int64_t> first_receive;
   Clock::time_point replay_start, last_result;
   size_t frames = 0, matched = 0, accepted = 0;
+  bool logged_invalid_pose = false;
+  bool logged_unwritten_pose = false;
   double visualization_ms = 0.;
   while (rclcpp::ok() && reader->has_next()) {
     const auto item = reader->read_next();
@@ -724,6 +727,17 @@ void run(const std::shared_ptr<rclcpp::Node> & node)
       const auto view_start = Clock::now();
       visualization->publish_frame(stamp > 0 ? input.image().header.stamp : Stamp{}, view, result);
       visualization_ms += milliseconds(Clock::now() - view_start);
+    }
+    if (result.match && result.common_gate == "invalid_match_pose") {
+      const bool unwritten = result.match->output_unwritten;
+      auto & logged = unwritten ? logged_unwritten_pose : logged_invalid_pose;
+      if (!logged) {
+        std::cerr << config.backend << " NDT: " << result.status << " at " << stamp << " ns\n";
+        if (!unwritten) {
+          std::cerr << result.match->pose << '\n';
+        }
+        logged = true;
+      }
     }
   }
   csv.close();

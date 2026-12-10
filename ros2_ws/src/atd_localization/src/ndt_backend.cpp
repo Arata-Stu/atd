@@ -1,8 +1,12 @@
 #include "ndt_backend.hpp"
 
+#include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
+#include <cstring>
 #include <limits>
 #include <stdexcept>
 
@@ -79,7 +83,10 @@ static_assert(sizeof(Point) == 4 * sizeof(float));
 static_assert(offsetof(Point, x) == 0 && offsetof(Point, y) == sizeof(float) &&
   offsetof(Point, z) == 2 * sizeof(float));
 using CudaPose = Eigen::Matrix<float, 4, 4, Eigen::ColMajor>;
-constexpr std::size_t kPoseBytes = 16 * sizeof(float);
+constexpr std::size_t kPoseElements = 16;
+constexpr std::size_t kPoseBytes = kPoseElements * sizeof(float);
+// Distinguish an unwritten buffer from a matrix explicitly filled with zeros or NaNs.
+constexpr std::uint32_t kUnwrittenPose = 0x7fc0d455u;
 
 void check_cuda(CUresult error, const char * operation)
 {
@@ -190,14 +197,14 @@ public:
       "スキャンのアップロード");
     check_cuda(cuMemcpyHtoDAsync(guess_.address, initial.data(), kPoseBytes, stream_.value),
       "初期姿勢のアップロード");
-    check_cuda(cuStreamSynchronize(stream_.value), "スキャンと初期姿勢のアップロード完了");
+    // The library may write the managed output on the host. Finish initialization first.
+    check_cuda(cuMemsetD32Async(pose_.address, kUnwrittenPose, kPoseElements, stream_.value),
+      "姿勢バッファの初期化");
+    check_cuda(cuStreamSynchronize(stream_.value), "照合バッファの準備完了");
     result.upload_ms = elapsed_ms(start);
     result.upload_bytes = scan_bytes + kPoseBytes;
 
-    // Clear the reused output. An unwritten matrix is invalid and cannot be
-    // interpreted as the result of the previous frame.
     start = Clock::now();
-    check_cuda(cuMemsetD8Async(pose_.address, 0, kPoseBytes, stream_.value), "姿勢バッファの初期化");
     solver_->setInputSource(scan_.data());
     solver_->ndt(scan_.data(), static_cast<int>(scan->size()), target_.data(), target_count_,
       guess_.data(), pose_.data(), stream_.value);
@@ -210,6 +217,11 @@ public:
     result.download_ms = elapsed_ms(start);
     result.download_bytes = kPoseBytes;
     result.pose = pose;
+    std::array<std::uint32_t, kPoseElements> output_bits;
+    static_assert(sizeof(output_bits) == kPoseBytes);
+    std::memcpy(output_bits.data(), pose.data(), kPoseBytes);
+    result.output_unwritten = std::all_of(output_bits.begin(), output_bits.end(),
+      [](std::uint32_t part) {return part == kUnwrittenPose;});
     // The public API has a void return and exposes neither convergence status
     // nor iteration count. The same independent quality check is used for both backends.
     return result;

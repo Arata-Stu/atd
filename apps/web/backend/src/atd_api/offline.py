@@ -51,6 +51,12 @@ def blank(key, title=None):
                 left=[], right=[], custom=[], lines={}, source={}, updated=time.time())
 
 
+def stereo_topics(inputs):
+    return dict(stereo_cameras=[dict(name='realsense', left=inputs['left_image'], right=inputs['right_image'],
+        left_camera_info=inputs['left_info'], right_camera_info=inputs['right_info'],
+        left_frame_id=inputs['left_frame'], right_frame_id=inputs['right_frame'])])
+
+
 def map_build(store, task, payload, *, validate_source=None):
     payload = build_payload(store, payload)
     key = payload['id']
@@ -59,9 +65,7 @@ def map_build(store, task, payload, *, validate_source=None):
     try:
         bag = confined(store.record_root, payload['bag'])
         config = stage / 'camera_topics.json'
-        atomic_json(config, dict(stereo_cameras=[dict(name='realsense', left=payload['left_image'], right=payload['right_image'],
-            left_camera_info=payload['left_info'], right_camera_info=payload['right_info'],
-            left_frame_id=payload['left_frame'], right_frame_id=payload['right_frame'])]))
+        atomic_json(config, stereo_topics(payload))
         nvidia = stage / 'nvidia'
         nvidia.mkdir()
         command = ['ros2', 'run', 'isaac_mapping_ros', 'create_map_offline.py', f'--sensor_data_bag={bag}',
@@ -70,7 +74,11 @@ def map_build(store, task, payload, *, validate_source=None):
             '--override', 'cuvslam.cfg_planar=true',
             '--override', f'cuvslam.cfg_slam_max_map_size={OFFLINE_SLAM_MAX_MAP_SIZE}',
             '--steps_to_run', 'edex', 'compute_poses']
+        nvidia_started = time.monotonic()
         task.run(command, env=dict(os.environ, ROS_AUTOMATIC_DISCOVERY_RANGE='SYSTEM_DEFAULT', ROS_DOMAIN_ID='93'))
+        nvidia_elapsed = time.monotonic() - nvidia_started
+        task.log(f'NVIDIA の edex・compute_poses 完了（{nvidia_elapsed:.1f} 秒）。成果物を検査しています')
+        validation_started = time.monotonic()
         candidates = sorted({p.resolve() for p in nvidia.rglob('cuvslam_map') if p.is_dir()})
         if len(candidates) != 1 or not candidates[0].is_relative_to(nvidia):
             raise ValueError('公式出力内の cuvslam_map 実体を一意に確認できません')
@@ -83,14 +91,15 @@ def map_build(store, task, payload, *, validate_source=None):
             shutil.move(str(run), holder)
             shutil.rmtree(nvidia)
             os.rename(holder, nvidia)
-        files = inventory(nvidia, task.check)
+        pose_path = ODOM_POSES.relative_to('nvidia').as_posix()
+        files = inventory(nvidia, task.check, digest_paths={pose_path})
         task.check()
         document = blank(key)
         document['source'] = dict(kind='nvidia_offline', bag=payload['bag'], frame='map', pointcloud_status='pending',
                                  metadata_sha256=hashlib.sha256((bag / 'metadata.yaml').read_bytes()).hexdigest(), inputs=payload,
                                  mapping_options=dict(ground_constraint=True, slam_max_map_size=OFFLINE_SLAM_MAX_MAP_SIZE))
         # 標準 workflow の連続 VO は、指定した rig 基準の姿勢を ROS 軸で保存する。
-        poses = files.get(ODOM_POSES.relative_to('nvidia').as_posix())
+        poses = files.get(pose_path)
         if poses and poses['size'] > 0:
             document['source']['odom_poses'] = dict(
                 path=ODOM_POSES.as_posix(), sha256=poses['sha256'], frame=payload['base_frame'])
@@ -101,6 +110,9 @@ def map_build(store, task, payload, *, validate_source=None):
         target = confined(store.maps_root, key, exists=False)
         if target.exists():
             raise ValueError('同名の地図が作成されています')
+        validation_elapsed = time.monotonic() - validation_started
+        task.log(f'ATD の成果物検査完了（{validation_elapsed:.1f} 秒）')
+        task.check()
         os.rename(stage, target)
         return dict(map=key, cuvslam_ready=True, pointcloud_ready=False)
     except BaseException:

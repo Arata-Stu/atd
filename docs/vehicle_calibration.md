@@ -57,14 +57,16 @@ ros2 bag info '/data/record/rosbags/<bag_id>'
 Notebook の Docker 内で初回・自作 package 更新時に `atd-build --packages-up-to atd_mapping atd_vehicle_calibration` を実行する。通常は同じ Docker 内で `atd-web` を起動し、Notebook の Chrome で [ATD Studio の車両校正](http://127.0.0.1:8766/#calibration)を開く。[Web アプリの準備](../apps/web/README.md)
 
 1. Jetson にある bag は「データ転送」で保存確定後のディレクトリ全体を受信し、「この bag を車両校正へ」を押す。すでに Notebook にあれば「車両校正」で直接選ぶ。同名の走行は親フォルダを含むパスで識別できる。
-2. 「解析を開始」を押す。Notebook が必須 topic・記録件数・データファイルを検査し、標準 D455 のステレオ画像から軌跡を生成して解析する。対応する保存済み軌跡があれば自動で再利用する。候補が複数あるときは生成元の地図を選ぶ。
+2. 「解析を開始」を押す。Notebook が必須 topic・記録件数・データファイルを検査し、標準 D455 のステレオ画像から軌跡を生成して解析する。対応する保存済み軌跡があれば自動で再利用する。候補が複数あるときは軌跡の出典を選ぶ。
 3. 実行完了後、同じ画面で速度・加速度・操舵応答のグラフを開く。等価舵角も求めたい場合は開始前に実測ホイールベースを **mm** で入力する。空欄でも速度・加速度・yaw rate・曲率を解析できる。
 
 標準の新規生成では、カメラの取付変換を渡した車体フレームと、ROS 座標系に変換済みの odometry ファイルの SHA-256 を記録する。再利用時には元 bag のパス・metadata の SHA-256 と軌跡の SHA-256 を照合する。フレームの記録がない旧軌跡は、導入版の設定・ログで確認した TF 名を画面で指定する。[NVIDIA の地図生成処理](https://github.com/NVIDIA-ISAAC-ROS/isaac_ros_mapping_and_localization/blob/v5.0-0/isaac_mapping_ros/scripts/create_map_offline.py)・[cuVSLAM の rig 姿勢出力](https://github.com/nvidia-isaac/cuVSLAM/blob/main/tools/cuvslam_api_launcher/cuvslam_api_launcher.cpp#L540-L553)
 
-「ジョブ」で進捗・ログを確認できる。解析中にページを閉じても、Notebook の Docker が稼働していれば処理は継続する。生成した公式成果物は `/data/results/maps/<map_id>/nvidia/`、解析結果は `/data/results/runs/vehicle_calibration/<run_id>/` に保存する。解析条件を変えてやり直すときは同じ bag の軌跡を再利用できる。
+「ジョブ」で進捗・ログを確認できる。解析中にページを閉じても、Notebook の Docker が稼働していれば処理は継続する。校正用に生成した連続 VO とログは `/data/results/runs/vehicle_calibration_vo/<pose_id>/nvidia/`、解析結果は `/data/results/runs/vehicle_calibration/<run_id>/` に保存する。解析条件を変えてやり直すときは同じ bag の軌跡を再利用できる。
 
-車両校正が軌跡を自動生成する場合は、rectified stereo を入力とし、SLAM の平面拘束 `cfg_planar=true` を指定して `edex`・`compute_poses` を実行する。校正解析はこのジョブが保存した連続 VO を IMU と照合する。「地図とライン」で生成した地図の軌跡も、同じ bag から作成されていれば再利用できる。VGL 準備や点群取得は不要。[地図作成の手順](../apps/web/README.md#map)
+「ジョブとログ」で、軌跡の新規生成と校正レポート作成の実時間を確認できる。画像抽出と cuVSLAM の内訳を調べるときは、保存した `nvidia/logs/` の `extract_edex.log` と `run_cuvslam_api_launcher.log` を確認する。互換経路で動く公式 `create_map_offline.py` の `Estimated Completion` は、NVIDIA の公開実装では bag の記録時間の20倍で見積もる。[NVIDIA の見積もり処理](https://github.com/NVIDIA-ISAAC-ROS/isaac_ros_mapping_and_localization/blob/main/isaac_mapping_ros/scripts/create_map_offline.py#L270-L277)
+
+校正で軌跡を自動生成する場合は、ATD の `generate_vo` が導入済み NVIDIA SDK の画像抽出と cuVSLAM を直接実行する。通常の地図作成と同じ rectified stereo、SLAM の平面拘束 `cfg_planar=true`、OpenCV 座標の互換処理を使う。校正が読む `odom_poses.tum` を保存した時点で解析に進むため、地図用の姿勢最適化・キーフレーム画像の保存・比較図の生成を省ける。「地図とライン」で生成した保存済み軌跡も、同じ bag のものなら再利用できる。SDK が新経路の呼び出しに対応していない場合は、ジョブログに理由を表示し、従来の公式地図生成を使う。[NVIDIA の画像抽出と cuVSLAM](https://github.com/NVIDIA-ISAAC-ROS/isaac_ros_mapping_and_localization/blob/2afc993d7546b818d2d2b2a5a67ea95d7a4b715f/isaac_mapping_ros/scripts/create_map_offline.py#L407-L523)
 
 ## 4. 結果を読む
 

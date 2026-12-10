@@ -98,9 +98,30 @@ def test_dense_map_reuses_mesh_published_by_occupancy_job(tmp_path, monkeypatch)
     store = app.state.store
     folder = store.maps_root / 'track'
     atomic_json(folder / 'hdmap/map.json', dict(blank('track'), source={'kind': 'nvidia_offline'}))
-    frames = folder / 'nvidia' / occupancy.FRAMES
+    nvidia = folder / 'nvidia'
+    frames = nvidia / occupancy.FRAMES
     atomic_json(frames, {'image': '/old/map_frames/rectified/left.png'})
     (frames.parent / 'left.png').write_bytes(b'image')
+    source_meta = frames.read_bytes()
+    pose = nvidia / 'poses/keyframe_pose_optimized.tum'
+    pose.parent.mkdir()
+    pose.write_text('0 0 0 0 0 0 0 1\n')
+    unused = ('edex/stereo.edex', 'map_frames/depth/left.png', 'cuvslam_map/data.mdb', occupancy.MAP_MESH)
+    for name in unused:
+        path = nvidia / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b'previous run')
+    with (nvidia / unused[0]).open('r+b') as stream:
+        stream.truncate(64 * 1024 * 1024)
+    staged = []
+    copy_tree = occupancy._copy_tree
+
+    def stage(source, target, check):
+        staged.append(source.relative_to(nvidia).as_posix())
+        assert staged[-1] in ('map_frames/rectified', 'poses')
+        copy_tree(source, target, check)
+
+    monkeypatch.setattr(occupancy, '_copy_tree', stage)
     engine = tmp_path / 'workspace/isaac_ros_assets/models/foundationstereo/deployable_v2.0/foundationstereo_320x736.engine'
     engine.parent.mkdir(parents=True)
     engine.write_bytes(b'engine')
@@ -119,6 +140,11 @@ def test_dense_map_reuses_mesh_published_by_occupancy_job(tmp_path, monkeypatch)
             assert args[-3:] == ['--steps_to_run', 'depth', 'occupancy']
             assert args[args.index('--override') + 1] == 'nvblox.fit_to_z0=false'
             work = Path(next(arg.split('=', 1)[1] for arg in args if arg.startswith('--map_dir=')))
+            image = work / 'map_frames/rectified/left.png'
+            assert read_json(work / occupancy.FRAMES)['image'] == str(image)
+            assert image.read_bytes() == b'image'
+            assert (work / pose.relative_to(nvidia)).read_bytes() == pose.read_bytes()
+            assert not any((work / name).exists() for name in unused)
             (work / occupancy.MAP_MESH).write_bytes(mesh_data)
             (work / occupancy.IMAGE).write_bytes(image_data)
             (work / occupancy.YAML).write_text(f'image: {occupancy.IMAGE}\norigin: [0, 0, 0]\nresolution: 0.05\n')
@@ -130,6 +156,12 @@ def test_dense_map_reuses_mesh_published_by_occupancy_job(tmp_path, monkeypatch)
     request = {'id': 'track', 'revision': 1}
     assert worker.execute(store, task, 'occupancy', request) == {'map': 'track', 'occupancy_ready': True}
     assert commands == ['ros2', '/usr/bin/python3']
+    assert staged == ['map_frames/rectified', 'poses']
+    assert frames.read_bytes() == source_meta
+    assert (nvidia / unused[0]).stat().st_size == 64 * 1024 * 1024
+    assert all((nvidia / name).read_bytes() == b'previous run' for name in unused[1:])
+    assert any('作業コピーの準備に' in line for line in logs)
+    assert any('FoundationStereo 深度推定と Nvblox 統合に' in line for line in logs)
     overlay = folder / occupancy.DIRECTORY
     mesh = overlay / occupancy.MAP_MESH
     assert mesh.read_bytes() == mesh_data

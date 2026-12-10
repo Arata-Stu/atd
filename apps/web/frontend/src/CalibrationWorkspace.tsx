@@ -3,7 +3,7 @@ import { api, bytes } from './api';
 import { DeleteAnalysisButton } from './DeleteAnalysisButton';
 import { CalibrationCandidates } from './CalibrationCandidates';
 import { AutoCalibrationEditor } from './AutoCalibrationEditor';
-import { bagFromHash, calibrationHash, displayedRun, referenceCandidates, requestedPoseFrame, topExclusions, validPoseFrame, wheelbaseMetres } from './calibration';
+import { bagFromHash, calibrationHash, displayedRun, poseSourceKey, referenceCandidates, requestedPoseFrame, topExclusions, validPoseFrame, wheelbaseMetres } from './calibration';
 import type { CalibrationOptions, CalibrationRun } from './calibration';
 import { ACTIVE, STATUS } from './job_status';
 import type { Bag, Job } from './types';
@@ -29,7 +29,7 @@ function JobProgress({ job, onLog }: { job: Job; onLog: (id: string) => void }) 
         aria-current={index === i && ACTIVE.has(job.status) ? 'step' : undefined}>{stage.title}</li>)}</ol>
       <p role="status"><strong>{job.cancel_requested && ACTIVE.has(job.status) ? '停止要求中' : noSamples ? '診断結果あり・有効試料 0 件' : STATUS[job.status] || job.status}</strong>
         {job.message && !complete && <span className="calibration-job-message">{job.message}</span>}
-        {complete && typeof job.result?.pose_reused === 'boolean' && <span className="calibration-job-message">{job.result.pose_reused ? '既存の VO 軌跡を使用' : 'VO 軌跡を新規生成'} · {String(job.result.map_id ?? '')}</span>}
+        {complete && typeof job.result?.pose_reused === 'boolean' && <span className="calibration-job-message">{job.result.pose_reused ? '既存の VO 軌跡を使用' : 'VO 軌跡を新規生成'} · {String(job.result.pose_id ?? job.result.map_id ?? '')}</span>}
         {complete && typeof job.result?.pose_frame === 'string' && <span className="calibration-job-message">解析に使用した子フレーム · {job.result.pose_frame}</span>}
       </p>
     </div>
@@ -73,7 +73,7 @@ export function CalibrationWorkspace({ jobs, onTransfer, onLog, onOpenMap }: {
   jobs: Job[]; onTransfer: () => void; onLog: (id: string) => void; onOpenMap: (id: string) => void;
 }) {
   const [bags, setBags] = useState<Bag[] | null>(null);
-  const [bag, setBag] = useState(() => bagFromHash(window.location.hash)), [poseFrame, setPoseFrame] = useState(''), [mapId, setMapId] = useState('');
+  const [bag, setBag] = useState(() => bagFromHash(window.location.hash)), [poseFrame, setPoseFrame] = useState(''), [sourceKey, setSourceKey] = useState('');
   const [wheelbase, setWheelbase] = useState(''), [reference, setReference] = useState('');
   const [options, setOptions] = useState<CalibrationOptions | null>(null);
   const [selectedRun, setSelectedRun] = useState(''), [submitted, setSubmitted] = useState<Job | null>(null);
@@ -106,10 +106,10 @@ export function CalibrationWorkspace({ jobs, onTransfer, onLog, onOpenMap }: {
 
   function chooseBag(value: string) {
     window.history.replaceState(null, '', calibrationHash(value));
-    setSelectedRun(''); setOptions(null); setBag(value); setMapId(''); setPoseFrame(''); setReference(''); setStartError('');
+    setSelectedRun(''); setOptions(null); setBag(value); setSourceKey(''); setPoseFrame(''); setReference(''); setStartError('');
   }
   const poses = options?.poses ?? [], runs = options?.runs ?? [];
-  const source = poses.length === 1 ? poses[0] : poses.find(item => item.map_id === mapId);
+  const source = poses.length === 1 ? poses[0] : poses.find(item => poseSourceKey(item) === sourceKey);
   const frame = requestedPoseFrame(poses, source, poseFrame);
   const references = options ? referenceCandidates(options) : [];
   const comparison = references.find(item => item.id === reference);
@@ -125,7 +125,7 @@ export function CalibrationWorkspace({ jobs, onTransfer, onLog, onOpenMap }: {
     setStartError(''); setSubmitting(true);
     try {
       const result = await api<Job>('calibration/runs', {
-        bag, pose_frame: frame, map_id: source?.map_id, wheelbase_m: measured, reference_run: comparison?.id,
+        bag, pose_frame: frame, map_id: source?.map_id, pose_id: source?.pose_id, wheelbase_m: measured, reference_run: comparison?.id,
       });
       setSubmitted(result); setSelectedRun('');
     } catch (e) { setStartError((e as Error).message); }
@@ -160,10 +160,10 @@ export function CalibrationWorkspace({ jobs, onTransfer, onLog, onOpenMap }: {
           </select></Field>
           {bag && options?.warnings?.map(warning => <p className="inline-note" role="status" key={warning}><Icon name="info" size={16}/>{warning}</p>)}
           {bag && options && (poses.length > 1 ?
-            <Field label="再利用する VO 軌跡"><select required value={mapId} onChange={e => { setMapId(e.target.value); setPoseFrame(''); }}>
-              <option value="">生成元の地図を選択してください</option>{poses.map(item => <option key={item.map_id}>{item.map_id}</option>)}
+            <Field label="再利用する VO 軌跡"><select required value={sourceKey} onChange={e => { setSourceKey(e.target.value); setPoseFrame(''); }}>
+              <option value="">軌跡を選択してください</option>{poses.map(item => <option key={poseSourceKey(item)} value={poseSourceKey(item)}>{item.pose_id ? '校正用 VO · ' + item.pose_id : '地図 · ' + item.map_id}</option>)}
             </select></Field> :
-            <p className="calibration-pose-note">{source ? 'この bag の VO 軌跡を再利用します。生成元 ' + source.map_id : 'VO 軌跡を新規生成し、生成時に記録した子フレームで解析します。'}</p>)}
+            <p className="calibration-pose-note">{source ? 'この bag の VO 軌跡を再利用します。' + (source.pose_id ? '校正用 VO · ' + source.pose_id : '地図 · ' + source.map_id) : 'VO 軌跡を新規生成し、生成時に記録した子フレームで解析します。'}</p>)}
           {source?.pose_frame && <p className="calibration-pose-note">軌跡の生成記録とファイルを照合しました。子フレームは <code>{source.pose_frame}</code> です。</p>}
           {source && !source.pose_frame && <>
             <Field label="確認した VO 軌跡の子フレーム" hint="この保存軌跡には子フレームの証跡がありません。使用した cuVSLAM の設定・ログで odom_poses.tum の子フレームを確認してください。">

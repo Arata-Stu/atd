@@ -24,11 +24,11 @@ def store(tmp_path):
     return store
 
 
-def make_map(store, key, bag, digest=None, *, frame='base_link'):
-    folder = store.maps_root / key
+def make_map(store, key, bag, digest=None, *, frame='base_link', archive=False):
+    folder = (store.result_root / calibration.calibration_vo.POSE_RUNS if archive else store.maps_root) / key
     metadata = (store.record_root / bag / 'metadata.yaml').read_bytes()
-    source = dict(kind='nvidia_offline', bag=bag, metadata_sha256=digest or sha256(metadata).hexdigest(),
-                  inputs=dict(base_frame='base_link'))
+    kind = 'nvidia_calibration_vo' if archive else 'nvidia_offline'
+    source = dict(kind=kind, bag=bag, metadata_sha256=digest or sha256(metadata).hexdigest(), inputs=dict(base_frame='base_link'))
     poses = b'0 0 0 0 0 0 0 1\n'
     if frame is not None:
         source['odom_poses'] = dict(path=calibration.POSE_FILE.as_posix(), sha256=sha256(poses).hexdigest(), frame=frame)
@@ -93,12 +93,22 @@ def test_discover_and_revalidate_generation_source(store):
 @pytest.mark.parametrize('eligible, outcome', [(3, 'ok'), (0, 'no_eligible_samples')])
 def test_generate_reuse_and_report(store, monkeypatch, eligible, outcome):
     task = task_with_result(eligible)
-    build = Mock(side_effect=lambda store, task, inputs: make_map(store, inputs['id'], inputs['bag']))
-    monkeypatch.setattr(calibration.offline, 'map_build', build)
+    def generate(store, task, key, bag, digest):
+        make_map(store, key, bag, digest, archive=True)
+        return True
+
+    build = Mock(side_effect=generate)
+    full_build = Mock(side_effect=AssertionError('VO のみの生成で地図は不要'))
+    monkeypatch.setattr(calibration.calibration_vo, 'build', build)
+    monkeypatch.setattr(calibration.offline, 'map_build', full_build)
     job = request(store, wheelbase_m=0.257)
-    assert job['generate'] and 'offline-mapping' in calibration.resources(job)
+    key = job['pose_id']
+    assert job['generate'] and calibration.resources(job) == [
+        'record:a/run', 'pose:' + key, 'map:' + key, 'ros-domain:93', 'offline-mapping']
     result = execute(store, task, 'calibration', job)
     assert result['outcome'] == outcome and result['pose_reused'] is False
+    assert result['pose_id'] == key and 'map_id' not in result
+    assert not any(store.maps_root.iterdir())
     assert result['pose_frame'] == 'base_link'
     assert '--require-stereo' in task.run.call_args_list[1].args[0]
     assert task.run.call_args.args[0][-2:] == ['--wheelbase-m', '0.257']
@@ -109,8 +119,10 @@ def test_generate_reuse_and_report(store, monkeypatch, eligible, outcome):
     assert calibration.artifact(store, 'example', 'response.png').read_bytes() == b'png'
     task = task_with_result()
     task.key = 'second'
-    reused = execute(store, task, 'calibration', request(store))
-    assert reused['pose_reused'] and build.call_count == 1
+    existing = request(store)
+    assert calibration.resources(existing) == ['record:a/run', 'pose:' + key]
+    reused = execute(store, task, 'calibration', existing)
+    assert reused['pose_reused'] and reused['pose_id'] == key and build.call_count == 1
     assert '--require-stereo' not in task.run.call_args_list[1].args[0]
     with pytest.raises(ValueError, match='別の走行'):
         request(store, reference_run='example')
@@ -125,7 +137,7 @@ def test_invalid_or_cancelled_jobs_do_not_publish(store, monkeypatch):
     job = request(store)
     task = task_with_result()
     build = Mock()
-    monkeypatch.setattr(calibration.offline, 'map_build', build)
+    monkeypatch.setattr(calibration.calibration_vo, 'build', build)
     task.run.side_effect = ValueError('package missing')
     with pytest.raises(ValueError, match='scripts/build.sh'):
         execute(store, task, 'calibration', job)
@@ -133,6 +145,13 @@ def test_invalid_or_cancelled_jobs_do_not_publish(store, monkeypatch):
     with pytest.raises(ValueError, match='bag の事前検査'):
         execute(store, task, 'calibration', job)
     build.assert_not_called()
+    task = task_with_result()
+    build.side_effect = ValueError('VO 処理が失敗しました')
+    full_build = Mock()
+    monkeypatch.setattr(calibration.offline, 'map_build', full_build)
+    with pytest.raises(ValueError, match='VO 処理が失敗'):
+        execute(store, task, 'calibration', job)
+    full_build.assert_not_called()
     make_map(store, 'valid', 'a/run')
     job = request(store)
     task = task_with_result()
@@ -159,8 +178,11 @@ def test_frame_association_and_legacy_override(store, monkeypatch):
     assert execute(store, task_with_result(), 'calibration', legacy)['pose_frame'] == 'camera_link'
     # 新しい公式処理が証跡を残さない場合も、既定設定から frame を推測しない。
     job = request(store)
-    monkeypatch.setattr(calibration.offline, 'map_build', lambda store, task, req: make_map(
-        store, req['id'], req['bag'], frame=None))
+    def generate_without_evidence(store, task, key, bag, digest):
+        make_map(store, key, bag, digest, frame=None, archive=True)
+        return True
+
+    monkeypatch.setattr(calibration.calibration_vo, 'build', generate_without_evidence)
     with pytest.raises(ValueError, match='証跡がありません'):
         execute(store, task_with_result(), 'calibration', job)
     make_map(store, 'new', 'b/run')
@@ -170,6 +192,25 @@ def test_frame_association_and_legacy_override(store, monkeypatch):
     make_map(store, 'new', 'b/run', frame=None)
     with pytest.raises(ValueError, match='生成記録が変わり'):
         execute(store, task_with_result(), 'calibration', accepted)
+
+
+def test_map_and_archive_with_same_id_are_distinct_sources(store):
+    make_map(store, 'same', 'a/run')
+    make_map(store, 'same', 'a/run', archive=True)
+    assert calibration.options(store, 'a/run')['poses'] == [
+        {'map_id': 'same', 'base_frame': 'base_link', 'pose_frame': 'base_link',
+         'pose_sha256': sha256(b'0 0 0 0 0 0 0 1\n').hexdigest()},
+        {'pose_id': 'same', 'base_frame': 'base_link', 'pose_frame': 'base_link',
+         'pose_sha256': sha256(b'0 0 0 0 0 0 0 1\n').hexdigest()},
+    ]
+    with pytest.raises(ValueError, match='複数'):
+        request(store)
+    with pytest.raises(ValueError, match='どちらか一方'):
+        request(store, map_id='same', pose_id='same')
+    assert 'pose_id' not in request(store, map_id='same')
+    assert 'map_id' not in request(store, pose_id='same')
+    with pytest.raises(ValueError, match='一致しません'):
+        request(store, bag='b/run', pose_id='same')
 
 
 @pytest.mark.parametrize('damage', ['tum', 'path', 'frame', 'base_frame', 'null'])

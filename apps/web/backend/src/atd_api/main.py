@@ -88,6 +88,7 @@ class CalibrationRun(Strict):
     bag: str
     pose_frame: str | None = Field(default=None, min_length=1)
     map_id: str | None = None
+    pose_id: str | None = None
     wheelbase_m: float | None = Field(default=None, gt=0, allow_inf_nan=False)
     reference_run: str | None = None
 

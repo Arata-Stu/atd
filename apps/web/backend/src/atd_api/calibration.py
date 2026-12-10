@@ -7,12 +7,13 @@ import json
 import math
 from pathlib import Path
 from tempfile import TemporaryDirectory
+import time
 from uuid import uuid4
 
 from atd_processing.geometry import validate_raceline_limits
 from atd_processing.vehicle_limits import derive_candidates
 
-from . import offline
+from . import calibration_vo, offline
 from .store import confined, identifier, read_json
 
 
@@ -37,21 +38,27 @@ def _bag(store, relative):
     return path.relative_to(store.record_root).as_posix(), hashlib.sha256(metadata.read_bytes()).hexdigest()
 
 
-def _pose(store, key, bag, digest):
-    folder = confined(store.result_root, Path('maps') / identifier(key))
+def _pose(store, key, bag, digest, *, archive=False):
+    root = calibration_vo.POSE_RUNS if archive else Path('maps')
+    folder = confined(store.result_root, root / identifier(key))
     manifest = read_json(confined(folder, 'mapping.json'))
     source = manifest.get('source') if isinstance(manifest, dict) else None
-    if (not isinstance(source, dict) or source.get('kind') != 'nvidia_offline'
+    source_kind = 'nvidia_calibration_vo' if archive else 'nvidia_offline'
+    if (not isinstance(source, dict) or source.get('kind') != source_kind
             or source.get('bag') != bag or source.get('metadata_sha256') != digest):
         raise ValueError('姿勢の生成元と選択した bag が一致しません')
     inputs = source.get('inputs')
     base_frame = inputs.get('base_frame') if isinstance(inputs, dict) else None
-    info = dict(map_id=key, base_frame=base_frame, pose_frame=None, pose_sha256=None)
+    info = {'pose_id' if archive else 'map_id': key, 'base_frame': base_frame,
+            'pose_frame': None, 'pose_sha256': None}
+    has_evidence = 'odom_poses' in source
     try:
         path = confined(folder, POSE_FILE)
         if not path.is_file() or not path.stat().st_size:
             raise ValueError('非空の odom_poses.tum が見つかりません')
-        if 'odom_poses' in source:
+        if archive and not has_evidence:
+            raise ValueError('生成した軌跡にフレームの証跡がありません')
+        if has_evidence:
             evidence = source['odom_poses']
             if (not isinstance(evidence, dict) or evidence.get('path') != POSE_FILE.as_posix()
                     or not _valid_frame(evidence.get('frame'))):
@@ -64,25 +71,30 @@ def _pose(store, key, bag, digest):
                 raise ValueError('odom_poses.tum の SHA-256 が一致しません')
             info.update(pose_frame=evidence['frame'], pose_sha256=actual)
     except (OSError, ValueError) as error:
-        if 'odom_poses' in source:
-            raise InvalidPoseEvidence(f'地図 {key} の生成記録を確認してください。{error}') from error
+        if archive or has_evidence:
+            label = '校正用 VO 軌跡' if archive else '地図'
+            raise InvalidPoseEvidence(f'{label} {key} の生成記録を確認してください。{error}') from error
         raise
     return path, info
 
 
 def _candidates(store, bag, digest):
     matches, warnings = [], []
-    for folder in confined(store.result_root, 'maps').iterdir():
-        try:
-            _, item = _pose(store, folder.name, bag, digest)
-            matches.append(item)
-        except InvalidPoseEvidence as error:
-            warnings.append(str(error))
-        except (OSError, ValueError):
+    for root, archive in ((Path('maps'), False), (calibration_vo.POSE_RUNS, True)):
+        directory = confined(store.result_root, root, exists=False)
+        if not directory.is_dir():
             continue
+        for folder in directory.iterdir():
+            try:
+                _, item = _pose(store, folder.name, bag, digest, archive=archive)
+                matches.append(item)
+            except InvalidPoseEvidence as error:
+                warnings.append(str(error))
+            except (OSError, ValueError):
+                continue
     if warnings and not matches:
         raise InvalidPoseEvidence(' '.join(sorted(warnings)))
-    return sorted(matches, key=lambda item: item['map_id']), sorted(warnings)
+    return sorted(matches, key=lambda item: item.get('pose_id') or item['map_id']), sorted(warnings)
 
 
 def _report(folder):
@@ -243,23 +255,28 @@ def payload(store, body):
         raise ValueError('実測ホイールベースは m 単位の正の有限値で指定してください')
     reference = body.get('reference_run')
     _reference(store, reference, digest)
-    if body.get('map_id') is None:
+    map_id, pose_id = body.get('map_id'), body.get('pose_id')
+    if map_id is not None and pose_id is not None:
+        raise ValueError('地図または校正用 VO 軌跡のどちらか一方を指定してください')
+    if map_id is None and pose_id is None:
         matches, _ = _candidates(store, bag, digest)
         if len(matches) > 1:
-            raise ValueError('対応する VO 軌跡が複数あります。生成元の地図を選択してください')
+            raise ValueError('対応する VO 軌跡が複数あります。再利用する軌跡を選択してください')
         info = matches[0] if matches else None
     else:
-        _, info = _pose(store, body['map_id'], bag, digest)
+        _, info = _pose(store, pose_id if pose_id is not None else map_id, bag, digest, archive=pose_id is not None)
     generate = info is None
     if generate:
         if frame is not None and frame != offline.DEFAULT_INPUTS['base_frame']:
             raise ValueError('入力した姿勢フレームが新規生成の設定と一致しません')
-        key = 'calibration-' + uuid4().hex
+        selection = {'pose_id': 'calibration-' + uuid4().hex}
     else:
-        key = info['map_id']
+        field = 'pose_id' if 'pose_id' in info else 'map_id'
+        selection = {field: info[field]}
         frame = _resolve_frame(frame, info, require_evidence=False)
-    return dict(bag=bag, metadata_sha256=digest, pose_frame=frame, map_id=key, generate=generate,
-                pose_sha256=info['pose_sha256'] if info else None, wheelbase_m=wheelbase, reference_run=reference)
+    return dict(bag=bag, metadata_sha256=digest, pose_frame=frame, generate=generate,
+                pose_sha256=info['pose_sha256'] if info else None, wheelbase_m=wheelbase, reference_run=reference,
+                **selection)
 
 
 def _resolve_frame(requested, info, *, require_evidence):
@@ -276,7 +293,13 @@ def _resolve_frame(requested, info, *, require_evidence):
 
 
 def resources(request):
-    keys = ['record:' + request['bag'], 'map:' + request['map_id']]
+    keys = ['record:' + request['bag']]
+    if 'pose_id' in request:
+        keys.append('pose:' + request['pose_id'])
+        if request['generate']:
+            keys.append('map:' + request['pose_id'])
+    else:
+        keys.append('map:' + request['map_id'])
     if request['generate']:
         keys.extend(['ros-domain:93', 'offline-mapping'])
     return keys
@@ -295,7 +318,8 @@ def execute(store, task, request):
         raise ValueError('要求後に bag の metadata が変わりました。選び直してください')
     bag_path = confined(store.record_root, bag)
     reference = _reference(store, request['reference_run'], digest)
-    key, generate = request['map_id'], request['generate']
+    archive = 'pose_id' in request
+    key, generate = request['pose_id' if archive else 'map_id'], request['generate']
     analyzer = ['ros2', 'run', 'atd_vehicle_calibration', 'analyze']
     check = ['ros2', 'run', 'atd_vehicle_calibration', 'check_bag', '--bag', str(bag_path)]
     if generate:
@@ -310,8 +334,11 @@ def execute(store, task, request):
         raise ValueError('bag の事前検査に失敗しました。記録トピック・型・件数・ファイルの詳細をログで確認してください')
     _stage(task, 'pose', '公式 cuVSLAM で odom 姿勢を生成しています' if generate else '保存済みの odom 姿勢を照合しています')
     if generate:
-        offline.map_build(store, task, dict(id=key, bag=bag))
-    poses, info = _pose(store, key, bag, digest)
+        if archive:
+            archive = calibration_vo.build(store, task, key, bag, digest)
+        if not archive:
+            offline.map_build(store, task, dict(id=key, bag=bag))
+    poses, info = _pose(store, key, bag, digest, archive=archive)
     expected_sha = request.get('pose_sha256')
     if expected_sha and expected_sha != info['pose_sha256']:
         raise ValueError('要求後に軌跡または生成記録が変わりました。選び直してください')
@@ -330,7 +357,9 @@ def execute(store, task, request):
             cmd.extend(['--wheelbase-m', str(request['wheelbase_m'])])
         if reference:
             cmd.extend(['--reference-summary', str(reference)])
+        started = time.monotonic()
         code = task.run(cmd, allowed_exit_codes=(0, 2))
+        task.log(f'車両校正の解析・レポート生成完了（{time.monotonic() - started:.1f} 秒）')
         summary = _report(confined(Path(staging), 'report'))
         source = summary['source']
         eligible = summary['eligible_samples']
@@ -341,5 +370,6 @@ def execute(store, task, request):
             raise ValueError('解析結果の入力または終了コードが要求と一致しません')
         task.check()
         report.rename(output)
-    return dict(run_id=run_id, map_id=key, pose_frame=frame, pose_reused=not generate, eligible_samples=eligible,
-                timeseries_samples=summary['timeseries_samples'], outcome='ok' if eligible else 'no_eligible_samples')
+    return dict(run_id=run_id, pose_frame=frame, pose_reused=not generate, eligible_samples=eligible,
+                timeseries_samples=summary['timeseries_samples'], outcome='ok' if eligible else 'no_eligible_samples',
+                **{'pose_id' if archive else 'map_id': key})

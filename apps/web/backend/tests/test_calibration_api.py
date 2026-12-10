@@ -9,8 +9,9 @@ from atd_api.main import create_app
 from atd_api.store import atomic_json
 
 
-@pytest.mark.parametrize('new_pose', [True, False], ids=['generate', 'reuse-legacy'])
-def test_calibration_job_publishes_diagnostics_after_reopening(tmp_path, monkeypatch, new_pose):
+@pytest.mark.parametrize('source_kind', ['archive', 'fallback', 'legacy-map'])
+def test_calibration_job_publishes_diagnostics_after_reopening(tmp_path, monkeypatch, source_kind):
+    new_pose = source_kind != 'legacy-map'
     record, results = tmp_path / 'record', tmp_path / 'results'
     bag = record / 'rosbags/day1/short'
     bag.mkdir(parents=True)
@@ -36,9 +37,20 @@ def test_calibration_job_publishes_diagnostics_after_reopening(tmp_path, monkeyp
 from hashlib import sha256
 from pathlib import Path
 import json
+import os
 import sys
 
 args = sys.argv[1:]
+def arg(name):
+    return args[args.index(name) + 1]
+if args[:3] == ['run', 'atd_vehicle_calibration', 'generate_vo']:
+    assert Path(arg('--camera-config')).is_file() and arg('--base-frame') == 'base_link'
+    if os.environ.get('ATD_TEST_VO_UNSUPPORTED') == '1':
+        sys.exit(4)
+    poses = Path(arg('--output')) / 'poses'
+    poses.mkdir()
+    (poses / 'odom_poses.tum').write_text('1 0 0 0 0 0 0 1\\n')
+    sys.exit(0)
 if args[:3] == ['run', 'isaac_mapping_ros', 'create_map_offline.py']:
     root = Path(next(flag.split('=', 1)[1] for flag in args if flag.startswith('--base_output_folder='))) / 'run'
     (root / 'cuvslam_map').mkdir(parents=True)
@@ -50,8 +62,6 @@ if args[:2] != ['run', 'atd_vehicle_calibration']:
     sys.exit(99)
 if args[2] == 'check_bag' or args == ['run', 'atd_vehicle_calibration', 'analyze', '--help']:
     sys.exit(0)
-def arg(name):
-    return args[args.index(name) + 1]
 output, bag = Path(arg('--output')), Path(arg('--bag'))
 output.mkdir()
 source = dict(bag=str(bag), poses=arg('--poses'), pose_frame=arg('--pose-frame'),
@@ -65,11 +75,13 @@ sys.exit(2)
 ''')
     ros.chmod(0o755)
     monkeypatch.setenv('PATH', str(commands) + os.pathsep + os.environ['PATH'])
+    monkeypatch.setenv('ATD_TEST_VO_UNSUPPORTED', '1' if source_kind == 'fallback' else '0')
     with TestClient(create_app(record, results)) as api:
         options = api.get('/api/calibration/options', params={'bag': 'day1/short'})
         assert options.status_code == 200
         assert [p['map_id'] for p in options.json()['poses']] == ([] if new_pose else ['test-map'])
         request = {'bag': 'day1/short'}
+        assert api.post('/api/calibration/runs', json={**request, 'map_id': 'same', 'pose_id': 'same'}).status_code == 400
         if not new_pose:
             assert api.post('/api/calibration/runs', json=request).status_code == 400
             request['pose_frame'] = 'camera_link'
@@ -83,6 +95,17 @@ sys.exit(2)
         assert state['status'] == 'succeeded', reopened.get(f'/api/jobs/{job_id}/log').text
         assert state['result']['outcome'] == 'no_eligible_samples'
         assert state['result']['pose_reused'] == (not new_pose)
+        field = 'pose_id' if source_kind == 'archive' else 'map_id'
+        key = state['result'][field]
+        pose_sources = reopened.get('/api/calibration/options', params={'bag': 'day1/short'}).json()['poses']
+        assert [item[field] for item in pose_sources] == [key]
+        assert ('map_id' if source_kind == 'archive' else 'pose_id') not in state['result']
+        if source_kind == 'archive':
+            assert (results / 'runs/vehicle_calibration_vo' / key / 'mapping.json').is_file()
+            assert not (results / 'maps' / key).exists()
+        elif source_kind == 'fallback':
+            assert (results / 'maps' / key / 'nvidia/cuvslam_map/test.mdb').is_file()
+            assert not (results / 'runs/vehicle_calibration_vo' / key).exists()
         report = reopened.get('/api/calibration/options').json()['runs'][0]
         assert report['id'] == state['result']['run_id'] and report['bag'] == 'day1/short'
         root = '/api/calibration/runs/' + report['id'] + '/'

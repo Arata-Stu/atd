@@ -121,6 +121,8 @@ Notebook ホストで `atd gazebo bag --course odaiba --speed 3 --laps 2` を実
 5. **Occupancy Grid（任意）**: 右側の「05 Occupancy Grid（任意）」から、保存したステレオ画像と姿勢を使って FoundationStereo 深度推定と Nvblox のグリッド生成を実行する。地面合わせ前の `map` 座標のラスタを使用し、同じ処理で得た地面合わせ前のメッシュも `occupancy/` に保存する。生成後は Canvas 下部の「点群」「Occupancy Grid」を個別に切り替えられる。グリッドは既定で非表示で、手順 04 の編集開始・ライン生成の条件に含まれない。
 6. **NDT 用 3D 点群（任意）**。右側の「06 NDT 用 3D 点群（任意）」から、同じ入力姿勢に対応する保存済みメッシュを再利用する。メッシュがない場合は、古い Occupancy Grid がある地図も含め、FoundationStereo 深度推定と Nvblox 統合から実行する。地面合わせ前のメッシュの頂点を `map` 座標で 5 cm ボクセルに間引き、`/data/results/maps/<id>/dense_pointcloud/pointcloud_map.pcd`（XYZ、メートル）に保存する。画面から PCD をダウンロードできる。点数と入力姿勢の情報は同じ場所の `metadata.json` で確認する。5 cm は間引き幅で、実際の点間隔・コースの網羅性・NDT の精度は別走行で確認する。
 
+Occupancy Grid と NDT 用点群の再構築では、歪み補正済みの保存画像と姿勢を作業ディレクトリに複製する。「ジョブとログ」でコピーと公式再構築それぞれの所要時間を確認できる。
+
 Occupancy Grid の新規作成や、保存済みメッシュのない地図で NDT 用 3D 点群を作る場合は、Notebook の Docker 内で公式の FoundationStereo `low_res` engine を事前に準備する。モデル導入コマンドの `--eula` は NVIDIA の利用条件に同意する場合に指定する。インストーラー未導入のイメージは Notebook の Docker イメージを更新する。[Isaac ROS 5 の導入手順](https://nvidia-isaac-ros.github.io/v/release-5.0/concepts/visual_global_localization/tutorials/tutorial_map_creation.html#build-isaac-mapping-ros)
 
 ```bash

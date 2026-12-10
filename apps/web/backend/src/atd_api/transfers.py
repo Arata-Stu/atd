@@ -26,25 +26,33 @@ def relative(value):
     return data_path(value)
 
 
-def inventory(root, check=lambda: None):
+def inventory(root, check=lambda: None, *, digest_paths=None):
+    """Validate the tree and hash all files or only the selected relative paths."""
     root = Path(root)
     if root.is_symlink() or not root.is_dir():
         raise ValueError('通常のディレクトリを選択してください')
     files = {}
     for current, dirs, names in os.walk(root, followlinks=False):
+        check()
         for name in dirs + names:
+            check()
             path = Path(current) / name
-            if path.is_symlink():
+            mode = path.lstat().st_mode
+            if stat.S_ISLNK(mode):
                 raise ValueError('転送対象に symlink は使えません: ' + str(path))
-            if path.is_file():
-                digest = hashlib.sha256()
-                with path.open('rb') as stream:
-                    for chunk in iter(lambda: stream.read(1024 * 1024), b''):
-                        check()
-                        digest.update(chunk)
-                files[path.relative_to(root).as_posix()] = dict(size=path.stat().st_size, sha256=digest.hexdigest())
-            elif not path.is_dir():
+            if stat.S_ISDIR(mode):
+                continue
+            if not stat.S_ISREG(mode):
                 raise ValueError('特殊ファイルは転送できません')
+            relative_path = path.relative_to(root).as_posix()
+            if digest_paths is not None and relative_path not in digest_paths:
+                continue
+            digest = hashlib.sha256()
+            with path.open('rb') as stream:
+                for chunk in iter(lambda: stream.read(1024 * 1024), b''):
+                    check()
+                    digest.update(chunk)
+            files[relative_path] = dict(size=path.stat().st_size, sha256=digest.hexdigest())
     return files
 
 

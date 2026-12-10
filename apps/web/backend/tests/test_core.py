@@ -251,14 +251,29 @@ def test_first_map_transfer_creates_only_the_leaf_map_directory(tmp_path):
     assert not (tmp_path / stage).exists()
 
 
-def test_symlink_escape_and_tamper(tmp_path):
+@pytest.mark.parametrize('digest_paths', [None, {'poses/odom_poses.tum'}], ids=['all', 'selected'])
+def test_symlink_escape_and_tamper(tmp_path, digest_paths):
     root = tmp_path / 'root'
     root.mkdir()
     (root / 'bad').symlink_to(tmp_path, target_is_directory=True)
     with pytest.raises(ValueError):
         confined(root, 'bad/file', False)
     with pytest.raises(ValueError):
-        inventory(root)
+        inventory(root, digest_paths=digest_paths)
+
+
+def test_selected_inventory_checks_omitted_entries_and_cancellation(tmp_path):
+    import os
+
+    (tmp_path / 'ordinary').write_bytes(b'ignored')
+    def cancel():
+        raise Cancelled('中止')
+
+    with pytest.raises(Cancelled):
+        inventory(tmp_path, cancel, digest_paths={'missing'})
+    os.mkfifo(tmp_path / 'unsupported')
+    with pytest.raises(ValueError, match='特殊ファイル'):
+        inventory(tmp_path, digest_paths={'missing'})
 
 
 def test_cancel_stops_external_child(tmp_path):
@@ -326,11 +341,19 @@ def test_official_mapping_staging_and_artifact_check(tmp_path, monkeypatch, odom
     bag.mkdir()
     (bag / 'metadata.yaml').write_text('record')
     monkeypatch.setattr('atd_api.offline.shutil.which', lambda _name: '/opt/ros/lyrical/bin/ros2')
+    original_open = Path.open
+    def open_path(path, mode='r', *args, **kwargs):
+        if mode == 'rb' and 'nvidia' in path.parts:
+            assert path.parts[-2:] == ('poses', 'odom_poses.tum'), path
+        return original_open(path, mode, *args, **kwargs)
+
+    monkeypatch.setattr(Path, 'open', open_path)
 
     class Work:
         key = 'a' * 32
+        def __init__(self): self.messages = []
         def check(self): pass
-        def log(self, text): pass
+        def log(self, text): self.messages.append(text)
         def run(self, argv, env=None):
             assert argv[:4] == ['ros2', 'run', 'isaac_mapping_ros', 'create_map_offline.py']
             assert [argv[i + 1] for i, arg in enumerate(argv) if arg == '--override'] == [
@@ -350,9 +373,13 @@ def test_official_mapping_staging_and_artifact_check(tmp_path, monkeypatch, odom
                 (run / 'poses/odom_poses.tum').write_bytes(odom)
             (output / 'latest').symlink_to('run1', target_is_directory=True)
 
-    result = map_build(store, Work(), {'id': 'built', 'bag': 'bag', 'base_frame': 'camera_link'})
+    task = Work()
+    result = map_build(store, task, {'id': 'built', 'bag': 'bag', 'base_frame': 'camera_link'})
     assert result['cuvslam_ready'] is True and result['pointcloud_ready'] is False
-    assert (store.maps_root / 'built/nvidia/cuvslam_map/map.mdb').read_bytes() == b'not-empty'
+    with original_open(store.maps_root / 'built/nvidia/cuvslam_map/map.mdb', 'rb') as db:
+        assert db.read() == b'not-empty'
+    assert any('NVIDIA の edex・compute_poses 完了' in text and ' 秒' in text for text in task.messages)
+    assert any('ATD の成果物検査完了' in text and ' 秒' in text for text in task.messages)
     assert store.load_map('built')['source']['pointcloud_status'] == 'pending'
     recipe = json.loads((store.maps_root / 'built/mapping.json').read_text())
     source = recipe['source']

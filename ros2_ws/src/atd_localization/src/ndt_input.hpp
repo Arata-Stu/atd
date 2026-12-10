@@ -160,21 +160,26 @@ class OdomIndex
 public:
   bool add(const nav_msgs::msg::Odometry & message)
   {
-    if (ready_) {throw std::logic_error("OdomIndex は確定済みです");}
-    const auto stamp = input_stamp_ns(message.header.stamp);
+    if (message.child_frame_id != "base_link") {return false;}
     const auto & position = message.pose.pose.position;
     const auto & rotation = message.pose.pose.orientation;
-    const Eigen::Vector3d translation(position.x, position.y, position.z);
-    Eigen::Quaterniond orientation(rotation.w, rotation.x, rotation.y, rotation.z);
+    return add(input_stamp_ns(message.header.stamp), message.header.frame_id,
+      Eigen::Vector3d(position.x, position.y, position.z),
+      Eigen::Quaterniond(rotation.w, rotation.x, rotation.y, rotation.z));
+  }
+
+  bool add(int64_t stamp, const std::string & frame, const Eigen::Vector3d & translation,
+    Eigen::Quaterniond orientation)
+  {
+    if (ready_) {throw std::logic_error("OdomIndex は確定済みです");}
     const auto norm = orientation.norm();
-    if (stamp <= 0 || message.header.frame_id.empty() || message.header.frame_id == "base_link" ||
-      message.child_frame_id != "base_link" || !translation.cast<float>().allFinite() ||
+    if (stamp <= 0 || frame.empty() || frame == "base_link" || !translation.cast<float>().allFinite() ||
       !std::isfinite(norm) || std::abs(norm - 1.) > .01)
     {
       return false;
     }
     orientation.normalize();
-    samples_.push_back({stamp, message.header.frame_id, translation, orientation});
+    samples_.push_back({stamp, frame, translation, orientation});
     return true;
   }
 

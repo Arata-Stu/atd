@@ -86,6 +86,16 @@ void test_odom()
   check(!poses.at(1'000'000'025, 20), "interpolation crossed an odometry reset");
   check(!poses.at(999'999'999, 20) && !poses.at(1'000'000'031, 20), "odometry was extrapolated");
 
+  OdomIndex offline;
+  check(offline.add(1'796'803'407'123'456'789, "offline_odom", Eigen::Vector3d(0., 0., .1),
+    Eigen::Quaterniond::Identity()), "offline TUM pose rejected");
+  check(offline.add(1'796'803'407'143'456'789, "offline_odom", Eigen::Vector3d(.2, 0., .2),
+    Eigen::Quaterniond::Identity()), "offline TUM pose rejected");
+  offline.finish();
+  const auto prior = offline.at(1'796'803'407'133'456'789, 20'000'000);
+  check(prior && std::abs(prior->odom_from_base(2, 3) - .15f) < 1e-6f,
+    "offline prior lost height or nanosecond timing");
+
   OdomIndex conflicting;
   conflicting.add(odom(30, "rpm_2", 10., 0.));
   conflicting.add(odom(30, "rpm_2", 11., 0.));

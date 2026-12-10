@@ -114,7 +114,7 @@ def read_samples(path):
     return frames
 
 
-def read_tum(path):
+def read_tum(path, *, planar=True):
     stamps, poses = [], []
     with path.open(encoding='utf-8') as stream:
         for number, line in enumerate(stream, 1):
@@ -130,14 +130,15 @@ def read_tum(path):
                 stamp = round(seconds * 1_000_000_000)
                 if not 0 < stamp < 2**63 or (stamps and stamps[-1] >= stamp):
                     raise ValueError('タイムスタンプは正で昇順、重複なしが必要です')
-                x, y, _, *q = (_finite(value) for value in columns[1:])
-                pose = x, y, _yaw(q)
+                x, y, z, *q = (_finite(value) for value in columns[1:])
+                yaw = _yaw(q)
+                pose = (x, y, yaw) if planar else (x, y, z, *q)
             except (ValueError, InvalidOperation, OverflowError) as error:
                 raise ValueError(f'{path.name}:{number}: {error}') from error
             stamps.append(stamp)
             poses.append(pose)
     if not poses:
-        raise ValueError(f'{path.name} に参照軌跡がありません')
+        raise ValueError(f'{path.name} に軌跡がありません')
     return stamps, poses
 
 
@@ -292,11 +293,16 @@ def _parser():
                              'ATD_CUNDT_LIBRARY でも指定可')
     parser.add_argument('--reference-tum', type=Path,
                         help='Depth と同じ ROS 時刻・map → base_link の独立参照軌跡')
+    prior = parser.add_mutually_exclusive_group()
+    prior.add_argument('--odom-tum', type=Path,
+                       help='bag 内のオドメトリに代えて使う、同じ bag から作った連続 odom → base_link 軌跡')
+    prior.add_argument('--odom-topic', default=TOPICS['odom_topic'], help=f'既定 {TOPICS["odom_topic"]}')
     parser.add_argument('--reference-max-gap', type=float, default=.2, metavar='SECONDS',
                         help='参照軌跡の補間に許容する最大間隔 [s]（既定 0.2）')
     parser.add_argument('--domain', type=int, default=96, help='ROS domain（既定 96、ローカル探索のみ）')
     for key, default in TOPICS.items():
-        parser.add_argument('--' + key.replace('_', '-'), default=default, help=f'既定 {default}')
+        if key != 'odom_topic':
+            parser.add_argument('--' + key.replace('_', '-'), default=default, help=f'既定 {default}')
     for key, (default, help_text) in NUMBERS.items():
         flag = key.removesuffix('_s') if key in ('start_s', 'duration_s') else key
         parser.add_argument('--' + flag.replace('_', '-'), dest=key, type=type(default), default=default,
@@ -397,6 +403,21 @@ def _start_visualization(args, output, environment, children):
     return rviz, {'enabled': True, 'rviz': 'started', 'log': log.name}
 
 
+def _log_tail(path):
+    try:
+        with path.open('rb') as stream:
+            end = stream.seek(0, os.SEEK_END)
+            offset = max(0, end - 4096)
+            stream.seek(offset)
+            tail = stream.read(4096)
+    except OSError:
+        return []
+    if offset and b'\n' in tail.rstrip(b'\n'):
+        tail = tail.split(b'\n', 1)[1]
+    lines = tail.decode('utf-8', errors='replace').splitlines()
+    return [line for line in lines if line.strip()][-6:]
+
+
 def _run_backend(name, output, settings, library, environment, reference, max_gap):
     directory = output / name
     directory.mkdir()
@@ -424,19 +445,41 @@ def _run_backend(name, output, settings, library, environment, reference, max_ga
         return report, frames
     except (OSError, TypeError, ValueError, KeyError) as error:
         report['error'] = str(error)
-        print(f'[{name}] {error} · {log}', file=sys.stderr)
+        tail = _log_tail(log)
+        if tail:
+            report['log_tail'] = tail
+        details = '\n'.join(f'[{name}] {line}' for line in tail)
+        message = f'[{name}] {error} · {log}'
+        print(f'{message}\n{details}' if details else message, file=sys.stderr, flush=True)
         return report, None
 
 
 def run(args):
     _inputs(args)
     reference = read_tum(args.reference_tum) if args.reference_tum else None
+    odometry = None
+    if args.odom_tum is not None:
+        args.odom_tum = args.odom_tum.resolve()
+        odometry = read_tum(args.odom_tum, planar=False)
+        if len(odometry[0]) < 2:
+            raise ValueError('--odom-tum には連続した2件以上の姿勢が必要です')
+        if args.reference_tum and args.reference_tum.samefile(args.odom_tum):
+            raise ValueError('--odom-tum と --reference-tum には独立した軌跡を指定してください')
     max_gap = round(Decimal(str(args.reference_max_gap)) * 1_000_000_000)
     timestamp = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S')
     output = (args.output or (RUNS / f'{timestamp}-{uuid4().hex[:8]}')).resolve()
     settings = _common_parameters(args)
     settings_hashes = {'map_sha256': _digest(args.pcd), 'bag_metadata_sha256': _digest(args.bag / 'metadata.yaml')}
     output.mkdir(parents=True, exist_ok=False)
+    if odometry is not None:
+        # Both solvers consume the same validated 3D poses with integer ROS timestamps.
+        prior_path = output / 'odom_prior.json'
+        rows = ([stamp, *pose] for stamp, pose in zip(*odometry))
+        with prior_path.open('x', encoding='utf-8') as stream:
+            stream.write('[\n' + ',\n'.join(json.dumps(row, allow_nan=False) for row in rows) + '\n]\n')
+        settings['odom_poses_path'] = str(prior_path)
+        settings_hashes['odom_tum'] = str(args.odom_tum)
+        settings_hashes['odom_prior_sha256'] = _digest(prior_path)
     environment = dict(os.environ, ROS_DOMAIN_ID=str(args.domain),
                        ROS_AUTOMATIC_DISCOVERY_RANGE='LOCALHOST', ROS_STATIC_PEERS='')
     frames, backends = {}, {}

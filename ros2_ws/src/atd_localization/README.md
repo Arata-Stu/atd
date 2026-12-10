@@ -228,3 +228,17 @@ atd replay ndt --visualization off
 - 既定の等速再生では記録受信時刻に合わせて進み、一つのフレームの判定を完了してから次を渡す。処理が追いつかない場合の遅れは `replay_age_ms` に現れる。計算負荷で決まる処理能力も調べる場合は、同じ区間を `--rate 100` で再生する。
 - `publish_to_result_ms` は、型付き Depth の発行直前から判定完了までの経過。bag の CDR 復元時間、投影、照合、共通採否判定も個別に記録する。点群の配信は判定後に行い、可視化を有効にした等速再生の実効 Hz には描画・配信負荷の影響がありうる。カメラ露光時刻からの実機遅延は別途測る。
 - Depth 発行側と購読側を同一プロセスに置き、intra-process 購読者数、メッセージと画素バッファのアドレス一致数を記録する。現段階では Depth の CDR 復元と XYZ への変換はホストで行う。cuNDT では静的地図を初回に転送し、各フレームの間引き済み点群・初期姿勢を送って変換行列を読み戻す。バイト数はアダプターが実行した明示的な転送分を表す。
+
+### オドメトリを収録していない bag を再利用する
+
+Depth・CameraInfo・`/tf_static` の入った既存 bag は、同じ bag から作った連続軌跡を `--odom-tum` で指定すると再生できる。軌跡は Depth と同じ ROS 時刻で、後輪軸中心 `base_link` の `odom` 座標の姿勢を表す TUM 形式を使う。地図生成や校正用 VO で同じ bag の `nvidia/poses/odom_poses.tum` が保存済みなら、生成元の `mapping.json` で bag と `source.odom_poses.frame` を確認して再利用する。CPU と GPU は同じ軌跡を補間する。TUM は各フレームの照合初期値で、絶対精度評価には別の独立した `--reference-tum` を用意する。
+
+保存済みの軌跡がない場合は、Notebook の ROS/CUDA コンテナで既存の `generate_vo` を使う。以下の `bag` は既存 bag の絶対パス、`pcd` は生成済み PCD の絶対パスとする。`camera_config` は既存地図の `camera_topics.json` を使い、今回の bag と左右 IR のトピック・光学フレームが同じことを確認する。
+
+```bash
+atd build --packages-up-to atd_localization atd_vehicle_calibration --cmake-args -DCMAKE_BUILD_TYPE=Release
+vo_output="$(mktemp -d /data/results/runs/ndt-vo.XXXXXXXX)"
+ros2 run atd_vehicle_calibration generate_vo \
+  --bag "$bag" --output "$vo_output" --camera-config "$camera_config" --base-frame base_link &&
+  atd replay ndt "$bag" "$pcd" --backend pcl --odom-tum "$vo_output/poses/odom_poses.tum" --duration 20
+```

@@ -54,6 +54,10 @@ def _run_args(tmp_path):
 
 def test_compare_runs_same_settings_count_rates_and_preserve_old_output(tmp_path, monkeypatch):
     argv, output = _run_args(tmp_path)
+    source = tmp_path / 'odom_poses.tum'
+    source.write_text('1796803407.123456789 0 0 0.1 0 0 0 1\n'
+                      '1796803407.143456789 0.2 0 0.2 0 0 0 1\n')
+    argv.extend(('--odom-tum', str(source)))
     calls = []
 
     def replay(command, *, env, stdout, stderr):
@@ -82,10 +86,17 @@ def test_compare_runs_same_settings_count_rates_and_preserve_old_output(tmp_path
     assert calls[0][1] == calls[1][1]
     assert calls[0][1]['initial_z'] == .05
     assert calls[0][1]['map_path'] == argv[1]
+    prior = Path(calls[0][1]['odom_poses_path'])
+    assert json.loads(prior.read_text()) == [
+        [1796803407123456789, 0, 0, .1, 0, 0, 0, 1],
+        [1796803407143456789, .2, 0, .2, 0, 0, 0, 1],
+    ]
     assert calls[0][1]['visualization'] is True
     assert calls[0][1]['visualization_wait_for_subscribers'] is False
     report = json.loads((output / 'summary.json').read_text())
     assert report['outcome'] == 'completed'
+    assert report['odom_tum'] == str(source)
+    assert report['odom_prior_sha256'] == ndt_replay._digest(prior)
     assert report['visualization']['rviz'] == 'unavailable'
     assert report['backends']['pcl']['hz']['accepted_wall'] == .8
     assert report['backends']['pcl']['hz']['depth_stamp'] == 10
@@ -108,7 +119,14 @@ def test_compare_runs_same_settings_count_rates_and_preserve_old_output(tmp_path
     assert len(calls) == 2
 
 
-def test_unavailable_gpu_is_reported_without_falling_back(tmp_path, monkeypatch):
+def test_prior_cannot_also_be_its_own_reference(tmp_path):
+    argv, output = _run_args(tmp_path)
+    reference = argv[argv.index('--reference-tum') + 1]
+    assert ndt_replay.main([*argv, '--odom-tum', reference]) == 2
+    assert not output.exists()
+
+
+def test_unavailable_gpu_is_reported_without_falling_back(tmp_path, monkeypatch, capsys):
     argv, output = _run_args(tmp_path)
 
     def replay(command, *, env, stdout, stderr):
@@ -118,7 +136,7 @@ def test_unavailable_gpu_is_reported_without_falling_back(tmp_path, monkeypatch)
         if name == 'pcl':
             _samples(output / name, name)
             return subprocess.CompletedProcess(command, 0)
-        stdout.write('cuNDT unavailable\n')
+        stdout.write('old output ' * 600 + '\n' + 'diagnostic\n' * 8 + 'cuNDT unavailable\n')
         return subprocess.CompletedProcess(command, 3)
 
     monkeypatch.setattr(ndt_replay.subprocess, 'run', replay)
@@ -130,7 +148,11 @@ def test_unavailable_gpu_is_reported_without_falling_back(tmp_path, monkeypatch)
     assert report['comparison'] is None
     assert report['backends']['pcl']['outcome'] == 'completed'
     assert report['backends']['cundt']['exit_code'] == 3
-    assert (output / 'cundt.log').read_text().strip() == 'cuNDT unavailable'
+    assert report['backends']['cundt']['log_tail'] == ['diagnostic'] * 5 + ['cuNDT unavailable']
+    stderr = capsys.readouterr().err
+    assert '[cundt] cuNDT unavailable' in stderr
+    assert 'old output' not in stderr
+    assert (output / 'cundt.log').read_text().endswith('cuNDT unavailable\n')
 
 
 def test_pairing_rejects_a_mismatched_input_stamp_and_checks_heading_wrap(tmp_path):

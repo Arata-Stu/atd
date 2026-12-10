@@ -70,6 +70,7 @@ struct Config
     depth = node.declare_parameter<std::string>("depth_topic", "/camera/camera/depth/image_rect_raw");
     info = node.declare_parameter<std::string>("camera_info_topic", "/camera/camera/depth/camera_info");
     odom = node.declare_parameter<std::string>("odom_topic", "/localization/rpm_imu/odom");
+    odom_poses_path = node.declare_parameter<std::string>("odom_poses_path", "");
     rcl_interfaces::msg::ParameterDescriptor startup_only;
     startup_only.read_only = true;
     visualization = node.declare_parameter("visualization", false, startup_only);
@@ -115,7 +116,7 @@ struct Config
     if (!initial_pose.matrix().allFinite()) {throw std::invalid_argument("初期姿勢が範囲外です");}
   }
 
-  std::string bag, map, output, backend, library, depth, info, odom;
+  std::string bag, map, output, backend, library, depth, info, odom, odom_poses_path;
   double rate{}, start{}, duration{}, resolution{}, leaf{}, min_depth{}, max_depth{};
   double inlier_distance{}, min_inliers{}, min_geometry{}, max_translation{}, max_yaw{}, odom_gap{};
   int max_points{}, iterations{}, min_points{};
@@ -132,15 +133,43 @@ std::unique_ptr<rosbag2_cpp::Reader> open_reader(const Config & config)
   return reader;
 }
 
+void read_odom_prior(const std::string & path, OdomIndex & odometry)
+{
+  std::ifstream input(path);
+  if (!input) {throw std::invalid_argument("オドメトリ軌跡を開けません: " + path);}
+  const auto rows = Json::parse(input);
+  if (!rows.is_array() || rows.size() < 2) {
+    throw std::invalid_argument("オドメトリ軌跡に2件以上の姿勢が必要です: " + path);
+  }
+  int64_t previous = 0;
+  for (const auto & row : rows) {
+    if (!row.is_array() || row.size() != 8 || !row[0].is_number_integer()) {
+      throw std::invalid_argument("オドメトリ軌跡の時刻または列数が不正です: " + path);
+    }
+    const auto stamp = row[0].get<int64_t>();
+    const Eigen::Vector3d position(row[1].get<double>(), row[2].get<double>(), row[3].get<double>());
+    const Eigen::Quaterniond orientation(row[7].get<double>(), row[4].get<double>(),
+      row[5].get<double>(), row[6].get<double>());
+    if (stamp <= previous || !odometry.add(stamp, "offline_odom", position, orientation)) {
+      throw std::invalid_argument("オドメトリ軌跡の時刻順序または姿勢が不正です: " + path);
+    }
+    previous = stamp;
+  }
+}
+
 class RecordedInputs
 {
 public:
   RecordedInputs(rosbag2_cpp::Reader & reader, const Config & config)
   {
-    const std::map<std::string, std::string> expected{
+    std::map<std::string, std::string> expected{
       {config.depth, "sensor_msgs/msg/Image"}, {config.info, "sensor_msgs/msg/CameraInfo"},
-      {config.odom, "nav_msgs/msg/Odometry"}, {"/tf_static", "tf2_msgs/msg/TFMessage"}};
-    if (expected.size() != 4) {throw std::invalid_argument("入力 topic が重複しています");}
+      {"/tf_static", "tf2_msgs/msg/TFMessage"}};
+    if (expected.size() != 3 || (config.odom_poses_path.empty() &&
+      !expected.emplace(config.odom, "nav_msgs/msg/Odometry").second))
+    {
+      throw std::invalid_argument("入力 topic が重複しています");
+    }
     const auto topics = reader.get_all_topics_and_types();
     for (const auto & [name, type] : expected) {
       const auto matches = [&](const auto & topic) {return topic.name == name && topic.type == type;};
@@ -150,7 +179,8 @@ public:
     }
 
     rosbag2_storage::StorageFilter filter;
-    filter.topics = {config.info, config.odom, "/tf_static"};
+    filter.topics = {config.info, "/tf_static"};
+    if (config.odom_poses_path.empty()) {filter.topics.push_back(config.odom);}
     reader.set_filter(filter);
     std::map<std::string, Transform> fixed;
     while (rclcpp::ok() && reader.has_next()) {
@@ -163,7 +193,7 @@ public:
           if (slot && *slot != *info) {throw std::invalid_argument("同時刻の CameraInfo が一致しません");}
           slot = std::move(info);
         }
-      } else if (item->topic_name == config.odom) {
+      } else if (config.odom_poses_path.empty() && item->topic_name == config.odom) {
         odom_.add(*read_sample<nav_msgs::msg::Odometry>(*item));
       } else if (item->topic_name == "/tf_static") {
         const auto transforms = read_sample<tf2_msgs::msg::TFMessage>(*item);
@@ -176,6 +206,7 @@ public:
       }
     }
     if (!rclcpp::ok()) {throw std::runtime_error("bag の走査を中断しました");}
+    if (!config.odom_poses_path.empty()) {read_odom_prior(config.odom_poses_path, odom_);}
     odom_.finish();
     for (const auto & [child, tf] : fixed) {
       if (!tf_.setTransform(tf, "ndt_bag_replay", true)) {
@@ -701,7 +732,8 @@ void run(const std::shared_ptr<rclcpp::Node> & node)
   auto manifest = input.counts();
   manifest.update(Json{{"backend", config.backend}, {"wall_elapsed_s", milliseconds(last_result - replay_start) / 1000.},
     {"replay_mode", "paced_lockstep"}, {"map_points", map->size()}, {"map_upload_bytes", matcher->map_upload_bytes()},
-    {"processed", matched}, {"accepted", accepted}, {"odom_source", "recorded_same_epoch_interpolation"},
+    {"processed", matched}, {"accepted", accepted},
+    {"odom_source", config.odom_poses_path.empty() ? "recorded_same_epoch_interpolation" : "external_trajectory_interpolation"},
     {"initial_anchor_stamp_ns", runner.anchor_stamp() ? Json(runner.anchor_stamp()) : Json(nullptr)},
     {"prior_mode", "fixed_initial_map_pose_and_open_loop_odom"}, {"depth_transport", "typed_intra_process"},
     {"input_payload_storage", "host"}, {"point_projection", "cpu"}, {"bag_decode", "cdr_to_typed_image"},

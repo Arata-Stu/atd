@@ -186,9 +186,11 @@ atd bringup manual enable_depth:=true joy_drive:=false \
   recording_config:=/workspaces/atd/ros2_ws/src/atd_recording/config/ndt_replay.yaml
 ```
 
-`libpcl-dev` が入っていない既存 ATD イメージは `atd dev --build` で再ビルドする。CPU 版は ATD コンテナ内で `atd build --packages-up-to atd_localization --cmake-args -DCMAKE_BUILD_TYPE=Release` でビルドする。
+`libpcl-dev` が入っていない既存 ATD イメージは `atd dev --build` で再ビルドする。CPU 版の初回は ATD コンテナ内で `atd build --packages-up-to atd_localization` を実行する。依存先がビルド済みで、NDT の変更を反映するだけなら `atd build --packages-select atd_localization` を使う。同じ変更を TUI でビルド済みなら、そのまま再生できる。
 
-cuNDT 版もビルドする場合は、同一配布の `cudaNDT.h` と `libcudandt.so` を指定する。Jetson Orin で試す候補は `sm_87` を含む NVIDIA の `jp6.x` 配布版。ATD の JetPack 7.2 での実行は未確認。Notebook では対象の CPU・GPU に合う配布物を選ぶ。[NVIDIA の Jetson 向け配布](https://github.com/NVIDIA-AI-IOT/cuPCL/tree/3d6f740a95e7b80a4d37fa50edc60866a74bbebe/cuNDT/lib) [JetPack 7 対応の状況](https://github.com/NVIDIA-AI-IOT/cuPCL/issues/66)
+ATD のビルドは `--symlink-install` と `Release` が既定。一部の Python・設定ファイルの編集をリンク経由で反映できる。NDT の C++ ソースを更新した場合はコンパイルが必要。
+
+cuNDT 版もビルドする場合は、依存先を準備したうえで同一配布の `cudaNDT.h` と `libcudandt.so` を指定する。Jetson Orin で試す候補は `sm_87` を含む NVIDIA の `jp6.x` 配布版。ATD の JetPack 7.2 での実行は未確認。Notebook では対象の CPU・GPU に合う配布物を選ぶ。[NVIDIA の Jetson 向け配布](https://github.com/NVIDIA-AI-IOT/cuPCL/tree/3d6f740a95e7b80a4d37fa50edc60866a74bbebe/cuNDT/lib) [JetPack 7 対応の状況](https://github.com/NVIDIA-AI-IOT/cuPCL/issues/66)
 
 ```bash
 atd_cundt_dir=/workspaces/atd/.cache/cupcl/jp6.x-3d6f740
@@ -200,7 +202,7 @@ mkdir -p "$atd_cundt_dir" &&
     303c49886a12a98e3680c89dbbd3a44512e1b17c564747483be5e6a39ff13488 "$atd_cundt_dir/cudaNDT.h" \
     d34859911e7d2d6bd6dad335c314f0b11d7062377cdc03f8428c022bf7305a49 "$atd_cundt_dir/libcudandt.so" |
   sha256sum --check &&
-  atd build --packages-up-to atd_localization --cmake-args -DCMAKE_BUILD_TYPE=Release \
+  atd build --packages-select atd_localization --cmake-args \
     -DATD_CUNDT_INCLUDE_DIR="$atd_cundt_dir" \
     -DATD_CUNDT_LIBRARY="$atd_cundt_dir/libcudandt.so"
 ```
@@ -233,10 +235,9 @@ atd replay ndt --visualization off
 
 Depth・CameraInfo・`/tf_static` の入った既存 bag は、同じ bag から作った連続軌跡を `--odom-tum` で指定すると再生できる。軌跡は Depth と同じ ROS 時刻で、後輪軸中心 `base_link` の `odom` 座標の姿勢を表す TUM 形式を使う。地図生成や校正用 VO で同じ bag の `nvidia/poses/odom_poses.tum` が保存済みなら、生成元の `mapping.json` で bag と `source.odom_poses.frame` を確認して再利用する。CPU と GPU は同じ軌跡を補間する。TUM は各フレームの照合初期値で、絶対精度評価には別の独立した `--reference-tum` を用意する。
 
-保存済みの軌跡がない場合は、Notebook の ROS/CUDA コンテナで既存の `generate_vo` を使う。以下の `bag` は既存 bag の絶対パス、`pcd` は生成済み PCD の絶対パスとする。`camera_config` は既存地図の `camera_topics.json` を使い、今回の bag と左右 IR のトピック・光学フレームが同じことを確認する。
+保存済みの軌跡がない場合は、Notebook の ROS/CUDA コンテナで既存の `generate_vo` を使う。初回に `atd build --packages-up-to atd_vehicle_calibration` で導入する。以下の `bag` は既存 bag の絶対パス、`pcd` は生成済み PCD の絶対パスとする。`camera_config` は既存地図の `camera_topics.json` を使い、今回の bag と左右 IR のトピック・光学フレームが同じことを確認する。
 
 ```bash
-atd build --packages-up-to atd_localization atd_vehicle_calibration --cmake-args -DCMAKE_BUILD_TYPE=Release
 vo_output="$(mktemp -d /data/results/runs/ndt-vo.XXXXXXXX)"
 ros2 run atd_vehicle_calibration generate_vo \
   --bag "$bag" --output "$vo_output" --camera-config "$camera_config" --base-frame base_link &&

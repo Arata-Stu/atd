@@ -28,7 +28,7 @@ class BuildRuntimeTests(PythonEnvironmentFixture, unittest.TestCase):
         build = self.build()
         self.assertEqual(build['cwd'], str(self.workspace))
         self.assertEqual(build['args'], ['/usr/bin/colcon', 'build', '--base-paths', str(self.workspace / 'src'),
-                                         '--packages-select', 'atd_example',
+                                         '--symlink-install', '--packages-select', 'atd_example',
                                          '--cmake-args', '-DPython3_EXECUTABLE=' + str(self.venv('ros') / 'bin/python'),
                                          '-DCMAKE_BUILD_TYPE=Release'])
         self.assertEqual(build['venv'], str(self.venv('ros')))
@@ -42,18 +42,28 @@ class BuildRuntimeTests(PythonEnvironmentFixture, unittest.TestCase):
         self.assertEqual(sync['env']['UV_PROJECT_ENVIRONMENT'], str(self.venv('ros')))
 
     def test_inline_cmake_args_are_forwarded_with_the_ros_interpreter(self):
-        result = self.invoke('--cmake-args=-DCMAKE_BUILD_TYPE=Release')
+        result = self.invoke('--cmake-args=-DCMAKE_BUILD_TYPE:STRING=RelWithDebInfo')
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.build()['args'], [
-            '/usr/bin/colcon', 'build', '--base-paths', str(self.workspace / 'src'), '--cmake-args',
-            '-DPython3_EXECUTABLE=' + str(self.venv('ros') / 'bin/python'), '-DCMAKE_BUILD_TYPE=Release'])
+            '/usr/bin/colcon', 'build', '--base-paths', str(self.workspace / 'src'),
+            '--symlink-install', '--cmake-args', '-DPython3_EXECUTABLE=' + str(self.venv('ros') / 'bin/python'),
+            '-DCMAKE_BUILD_TYPE:STRING=RelWithDebInfo'])
+
+    def test_atd_build_defaults_and_explicit_symlink_flag(self):
+        for flags in ((), ('--symlink-install',)):
+            with self.subTest(flags=flags):
+                result = self.invoke(*flags)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                arguments = self.build()['args']
+                self.assertEqual(arguments.count('--symlink-install'), 1)
+                self.assertEqual(arguments[arguments.index('--cmake-args') + 2:], ['-DCMAKE_BUILD_TYPE=Release'])
 
     def test_jobs_limits_cmake_build_with_one_package_at_a_time(self):
         result = self.invoke('--packages-select', 'atd_example', '--jobs', '3',
                              env={'MAKEFLAGS': '-j12', 'CMAKE_BUILD_PARALLEL_LEVEL': '12'})
         self.assertEqual(result.returncode, 0, result.stderr)
         build = self.build()
-        self.assertEqual(build['args'][4:8], ['--packages-select', 'atd_example', '--executor', 'sequential'])
+        self.assertEqual(build['args'][5:9], ['--packages-select', 'atd_example', '--executor', 'sequential'])
         self.assertEqual(build['env']['MAKEFLAGS'], '-j3')
         self.assertEqual(build['env']['CMAKE_BUILD_PARALLEL_LEVEL'], '3')
 

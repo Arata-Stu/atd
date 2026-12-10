@@ -9,9 +9,10 @@ usage() {
 例: atd-build
     atd-build --packages-up-to atd_web_bridge
     atd-build --jobs 4 --packages-up-to atd_web_bridge
-    atd-build --packages-select atd_teleop --cmake-args -DCMAKE_BUILD_TYPE=Release
+    atd-build --packages-select atd_teleop --cmake-args -DCMAKE_BUILD_TYPE=Debug
 
 ROS 用 Python・CMake interpreter と workspace の src を使います。
+--symlink-install と CMAKE_BUILD_TYPE=Release が既定です。ビルド型は --cmake-args で上書きできます。
 --jobs N はパッケージを順次処理し、各 CMake ビルドの並列ジョブを N に制限します。
 colcon の --executor / --parallel-workers とは併用できません。
 通常のコンテナユーザーから実行してください。
@@ -26,12 +27,26 @@ source "$task_script_dir/lib/python-environment.sh"
 
 atd_python_context ros
 task_build=("$task_venv/bin/python" /usr/bin/colcon build)
+task_cmake_defaults=("-DPython3_EXECUTABLE=${task_venv}/bin/python")
 # checkout と workspace が同じ場所でも、編集元と src/atd/ を二重探索しない。
 task_has_base_paths=false
+task_has_symlink=false
+task_has_build_type=false
 for task_arg in "$@"; do
-    case "$task_arg" in --base-paths|--base-paths=*) task_has_base_paths=true ;; esac
+    case "$task_arg" in
+        --base-paths|--base-paths=*) task_has_base_paths=true ;;
+        --symlink-install) task_has_symlink=true ;;
+    esac
+    task_cmake_value="${task_arg#--cmake-args=}"
+    task_cmake_value="${task_cmake_value#"${task_cmake_value%%[![:space:]]*}"}"
+    case "$task_cmake_value" in
+        -DCMAKE_BUILD_TYPE=*|-DCMAKE_BUILD_TYPE:*=*|CMAKE_BUILD_TYPE=*|CMAKE_BUILD_TYPE:*=*)
+            task_has_build_type=true ;;
+    esac
 done
 if ! $task_has_base_paths; then task_build+=(--base-paths "${task_workspace}/src"); fi
+if ! $task_has_symlink; then task_build+=(--symlink-install); fi
+if ! $task_has_build_type; then task_cmake_defaults+=(-DCMAKE_BUILD_TYPE=Release); fi
 task_has_cmake=false
 task_jobs=''
 task_has_executor=false
@@ -62,7 +77,7 @@ while (($#)); do
         --cmake-args|--cmake-args=*)
             $task_has_cmake && fail '--cmake-args は一度だけ指定してください'
             task_has_cmake=true
-            task_build+=(--cmake-args "-DPython3_EXECUTABLE=${task_venv}/bin/python")
+            task_build+=(--cmake-args "${task_cmake_defaults[@]}")
             if [[ "$task_arg" != --cmake-args && -n "$task_cmake_value" ]]; then task_build+=("$task_cmake_value"); fi
             ;;
         *) task_build+=("$task_arg") ;;
@@ -72,7 +87,7 @@ if [[ -n "$task_jobs" ]]; then
     ! $task_has_executor || fail '--jobs と --executor / --parallel-workers は併用できません'
     task_build+=(--executor sequential)
 fi
-if ! $task_has_cmake; then task_build+=(--cmake-args "-DPython3_EXECUTABLE=${task_venv}/bin/python"); fi
+if ! $task_has_cmake; then task_build+=(--cmake-args "${task_cmake_defaults[@]}"); fi
 atd_python_describe
 atd_python_sync
 atd_python_activate

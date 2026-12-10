@@ -16,6 +16,7 @@ while (($#)); do
     scripts/build.sh --dry-run --packages-select atd_teleop
 
 PC / Jetson は自動判定します。--host / --dry-run は build 引数より前に指定します。
+--symlink-install と CMAKE_BUILD_TYPE=Release が既定です。ビルド型は --cmake-args で上書きできます。
 --jobs N はパッケージを順次処理し、各 CMake ビルドの並列ジョブを N に制限します。
 起動済み Docker を使用します。先に scripts/dev.sh で起動してください。
 EOF

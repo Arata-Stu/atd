@@ -42,6 +42,7 @@ ROS package の build は独立した [`scripts/build.sh`](../scripts/build.sh) 
 
 ホストの `scripts/tools/python.sh` は `--host notebook|pc|jetson` と `--dry-run` に対応し、コンテナを自動起動しない。コンテナ内では、例えば `atd-python ros check` のように使用する。
 `build.sh` も同じホスト指定・実行予定表示に対応し、コンテナ内の専用コマンド `atd-build` を呼ぶ。コンテナ内からは `atd-build --packages-up-to atd_web_bridge` と直接実行できる。`atd-build` がビルド対象 workspace への移動、`colcon build` の引数、CMake の Python interpreter 指定を扱い、`python.sh` / `atd-python` は呼び出さない。
+TUI・CLI とも `--symlink-install` と `CMAKE_BUILD_TYPE=Release` が既定。ビルド型の明示指定を優先する。既存 workspace の切り替え時は再コンパイルが発生する場合がある。以前の `build`・`install` とリンクの配置が衝突した場合は、ビルドや ROS ノードを終了してから両ディレクトリを別名で退避し、改めてビルドする。
 両コマンドは共通の環境準備処理を利用し、ROS 用 Python の ABI 確認・uv による同期・ROS 環境の有効化・DDS 設定の維持を共有する。従来の `python.sh ros build` / `atd-python ros build` は廃止し、ビルドには `build.sh` / `atd-build` を使用する。
 専用コマンドと共通処理を導入した構成へ更新するときは、利用中の処理を終了し、`./scripts/dev.sh --build` で Docker イメージを更新・コンテナを再作成する。
 通常の `atd-shell` は ROS 2 のシステム環境を保ち、用途別環境を自動では有効化しない。`shell` を終了すれば呼び出し元の環境へ戻る。

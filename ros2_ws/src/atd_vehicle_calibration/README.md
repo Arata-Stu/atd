@@ -27,14 +27,15 @@ ros2 run atd_vehicle_calibration analyze \
 | `--bag` | metadata と MCAP を含む元の bag ディレクトリ |
 | `--poses` | この bag に対応する offline VSLAM の姿勢ファイル |
 | `--pose-frame` | 姿勢ファイルが表す子フレーム。出力版・設定を確認して明示する |
-| `--wheelbase-m` | 実測ホイールベースを m 単位で明示する場合の任意指定 |
+| `--wheelbase-m` | ホイールベース [m]。標準車両の既定値は 0.257 |
+| `--no-wheelbase` | 等価舵角の推定を省略 |
 | `--gravity-world-mps2 GX GY GZ` | VSLAM 親座標で重力方向を確認できた場合だけ指定する重力ベクトル（m/s²） |
 | `--reference-summary` | 別の bag で作った run の `summary.json`。今回の試料を過去の観測応答表と比較する |
 | `--output` | 新しい解析結果ディレクトリ。省略時は `/data/results/runs/vehicle_calibration/<run>/` |
 
 `--pose-frame` はファイル名や UI の設定から推測しない。カメラ姿勢を入力する場合は、bag 内の静的 TF を使って後輪車軸中心へ変換する。すでに `base_link` の姿勢なら取付変換を再適用しない。
 
-ホイールベースを省略しても曲率を求めるが、等価舵角は空欄とする。重力ベクトルを省略しても VO 由来の加速度・IMU specific force・gyro を出力し、IMU の重力補正後の加速度だけを空欄にする。重力方向やホイールベースをゼロ・既定値で補完しない。
+`--no-wheelbase` では曲率を求め、等価舵角は空欄とする。重力ベクトルを省略しても VO 由来の加速度・IMU specific force・gyro を出力し、IMU の重力補正後の加速度だけを空欄にする。
 
 微分・対応付けの初期設定は以下のとおり。これらは解析用のソフトウェア初期値であり、実車で校正した応答時間や走行限界ではない。
 

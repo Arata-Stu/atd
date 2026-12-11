@@ -109,11 +109,12 @@ def test_vslam_evaluation_does_not_interpolate_across_tracking_loss(tmp_path):
     assert rows[3]['ekf_ndt_x_m'] == ''
 
 
-def test_replay_enables_ekf_feedback_when_comparing_vslam(tmp_path, monkeypatch):
+@pytest.mark.parametrize('dense_folder', ['dense_pointcloud', 'dense_pointcloud_ranges/8m'])
+def test_replay_enables_ekf_feedback_when_comparing_vslam(tmp_path, monkeypatch, dense_folder):
     from atd_localization import assets
 
     argv, output = _run_args(tmp_path)
-    folder = tmp_path / 'maps' / 'course_a' / 'dense_pointcloud'
+    folder = tmp_path / 'maps' / 'course_a' / dense_folder
     folder.mkdir(parents=True)
     pcd = folder / 'pointcloud_map.pcd'
     pcd.write_text('PCD fixture')

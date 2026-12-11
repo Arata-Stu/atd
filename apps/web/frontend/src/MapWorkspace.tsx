@@ -27,13 +27,18 @@ export function MapWorkspace({ notify, onDirty, onJob, jobs, onTransfer }: Props
   const [showOdom, setShowOdom] = useState(false);
   const [showOccupancy, setShowOccupancy] = useState(false);
   const [occupancy, setOccupancy] = useState<{id: string; status: OccupancyStatus} | null>(null);
-  const [densePointCloud, setDensePointCloud] = useState<{id: string; status: DensePointCloudStatus} | null>(null);
+  const [densePointCloud, setDensePointCloud] = useState<{id: string; distance: number; status: DensePointCloudStatus} | null>(null);
+  const [integrationDistance, setIntegrationDistance] = useState<{id: string; text: string} | null>(null);
   const [occupancyImage, setOccupancyImage] = useState<{
     id: string; overlay: OccupancyOverlay; raster: OccupancyOverlay & { image: HTMLImageElement };
   } | null>(null);
   const mapAssetId = nvidiaMap(doc) ? doc?.id : undefined;
+  const distanceText = integrationDistance?.id === mapAssetId ? integrationDistance?.text ?? '4' : '4';
+  const parsedDistance = Number(distanceText);
+  const distance = Number.isFinite(parsedDistance) && parsedDistance > 0 ? parsedDistance : null;
   const occupancyStatus = occupancy?.id === mapAssetId ? occupancy?.status ?? null : null;
-  const densePointCloudStatus = densePointCloud?.id === mapAssetId ? densePointCloud?.status ?? null : null;
+  const denseStatusForMap = densePointCloud?.id === mapAssetId ? densePointCloud : null;
+  const densePointCloudStatus = denseStatusForMap?.distance === distance ? denseStatusForMap.status : null;
   const occupancyOverlay = occupancyStatus?.overlay;
   const displayedGrid = showOccupancy && occupancyImage && occupancyImage.id === mapAssetId
     && occupancyImage.overlay === occupancyOverlay ? occupancyImage.raster : undefined;
@@ -107,13 +112,23 @@ export function MapWorkspace({ notify, onDirty, onJob, jobs, onTransfer }: Props
     }).catch(error => {
       if (!controller.signal.aborted) setOccupancy({id: mapAssetId, status: {ready: false, overlay: null, issue: error.message}});
     });
-    void api<DensePointCloudStatus>(`${path}/dense-pointcloud`, undefined, undefined, controller.signal).then(status => {
-      if (!controller.signal.aborted) setDensePointCloud({id: mapAssetId, status});
-    }).catch(error => {
-      if (!controller.signal.aborted) setDensePointCloud({id: mapAssetId, status: {ready: false, cloud: null, issue: error.message}});
-    });
     return () => controller.abort();
   }, [mapAssetId, captureRefresh]);
+  useEffect(() => {
+    if (!mapAssetId || distance === null) return;
+    const controller = new AbortController();
+    const timer = setTimeout(() => {
+      const path = `maps/${encodeURIComponent(mapAssetId)}/dense-pointcloud?integration_distance_m=${encodeURIComponent(distance)}`;
+      void api<DensePointCloudStatus>(path, undefined, undefined, controller.signal).then(status => {
+        if (!controller.signal.aborted) setDensePointCloud({id: mapAssetId, distance, status});
+      }).catch(error => {
+        if (!controller.signal.aborted) setDensePointCloud({
+          id: mapAssetId, distance, status: {ready: false, cloud: null, issue: error.message},
+        });
+      });
+    }, 250);
+    return () => { clearTimeout(timer); controller.abort(); };
+  }, [mapAssetId, distance, captureRefresh]);
   useEffect(() => {
     if (!mapAssetId || !occupancyOverlay || !showOccupancy) return;
     const image = new Image();
@@ -189,17 +204,19 @@ export function MapWorkspace({ notify, onDirty, onJob, jobs, onTransfer }: Props
     setLocalJobs(previous => ({ ...previous, [job.id]: job })); onJob(job.id);
   }
   function generateOccupancy() {
-    if (!doc || !occupancyStatus?.ready) return;
+    if (!doc || !occupancyStatus?.ready || distance === null) return;
     void run(async () => {
       const saved = await save();
-      await queue(`maps/${encodeURIComponent(saved.id)}/occupancy`, { revision: saved.revision }, saved.id);
+      await queue(`maps/${encodeURIComponent(saved.id)}/occupancy`,
+        { revision: saved.revision, integration_distance_m: distance }, saved.id);
       notify('Occupancy Grid の作成を開始しました');
     });
   }
   function generateDensePointCloud() {
-    if (!doc || !densePointCloudStatus?.ready) return;
+    if (!doc || !densePointCloudStatus?.ready || distance === null) return;
     void run(async () => {
-      await queue(`maps/${encodeURIComponent(doc.id)}/dense-pointcloud`, { revision: doc.revision }, doc.id);
+      await queue(`maps/${encodeURIComponent(doc.id)}/dense-pointcloud`,
+        { revision: doc.revision, integration_distance_m: distance }, doc.id);
       notify('NDT 用 3D 点群の作成を開始しました');
     });
   }
@@ -346,6 +363,9 @@ export function MapWorkspace({ notify, onDirty, onJob, jobs, onTransfer }: Props
         pointcloudReady={pointcloudReady} dirty={dirty} busy={locked} stageJob={stageJob} offlineJob={offlineJob}
         occupancy={occupancyStatus} onOccupancy={generateOccupancy}
         densePointCloud={densePointCloudStatus} onDensePointCloud={generateDensePointCloud}
+        integrationDistance={distance} integrationDistanceText={distanceText}
+        availableDistances={denseStatusForMap?.status.available_distances_m ?? []}
+        onIntegrationDistance={text => { if (mapAssetId) setIntegrationDistance({id: mapAssetId, text}); }}
         onBuild={() => setShowBuild(true)} onVgl={() => setVglDialog('prepare')} onCapture={() => setShowCapture(true)}
         onEdit={openEditor} onRefresh={() => setCaptureRefresh(value => value + 1)}/>}
       {doc && <>

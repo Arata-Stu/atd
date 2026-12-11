@@ -13,6 +13,7 @@ export interface CalibrationOptions {
   poses: PoseSource[];
   warnings?: string[];
   runs: CalibrationRun[];
+  default_wheelbase_m: number;
   metadata_sha256?: string | null;
 }
 

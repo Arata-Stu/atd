@@ -59,6 +59,14 @@ class CalibrationRunTests(unittest.TestCase):
                          for kind, vector in [('gyro', [0, 0, 0]), ('accel', [.5, 0, 9.81])]],
                     static_transforms=[], rejected=[], provenance={'source': 'synthetic fixture'})
 
+    def test_default_wheelbase_can_be_overridden_or_omitted(self):
+        args = self.args[:-2]
+        with patch('atd_vehicle_calibration.cli.analyze_run', return_value=0) as run:
+            for flags, wheelbase in (([], .257), (['--wheelbase-m', '.25'], .25), (['--no-wheelbase'], None)):
+                with self.subTest(flags=flags):
+                    self.assertEqual(main(args + flags), 0)
+                    self.assertEqual(run.call_args.args[0].wheelbase_m, wheelbase)
+
     def test_trajectory_to_report_and_independent_run_guard(self):
         with patch('atd_vehicle_calibration.inputs.read_bag', return_value=self.decoded_bag()):
             self.assertEqual(main(self.args), 0)

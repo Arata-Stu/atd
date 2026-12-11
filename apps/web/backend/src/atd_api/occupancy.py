@@ -1,5 +1,6 @@
 """Run the NVIDIA depth and reconstruction stages on a saved map copy."""
 from contextlib import contextmanager
+import math
 import os
 from pathlib import Path
 import shutil
@@ -15,6 +16,8 @@ YAML = 'occupancy_map_before_adjustment.yaml'
 FRAMES = 'map_frames/rectified/frames_meta.json'
 DIRECTORY = 'occupancy'
 DENSE_DIRECTORY = 'dense_pointcloud'
+DENSE_RANGES_DIRECTORY = 'dense_pointcloud_ranges'
+DEFAULT_INTEGRATION_DISTANCE_M = 4.
 PCD = 'pointcloud_map.pcd'
 MAP_MESH = 'mesh_before_adjustment.ply'
 RECONSTRUCTION = 'reconstruction.json'
@@ -45,13 +48,20 @@ def status(store, key):
         return dict(ready=False, overlay=None, issue=str(error))
 
 
-def payload(store, key, revision):
+def integration_distance(value):
+    if type(value) not in (int, float) or not math.isfinite(value) or value <= 0:
+        raise ValueError('Nvblox の統合距離は有限の正数 [m] を指定してください')
+    return float(value)
+
+
+def payload(store, key, revision, distance=DEFAULT_INTEGRATION_DISTANCE_M):
+    distance = integration_distance(distance)
     if store.load_map(key)['revision'] != revision:
         raise ValueError('地図が更新されました。再読み込みしてください')
     available = status(store, key)
     if not available['ready']:
         raise ValueError(available.get('issue') or 'Occupancy Grid は作成済みです')
-    return dict(id=key, revision=revision)
+    return dict(id=key, revision=revision, integration_distance_m=distance)
 
 
 def require_reconstruction_inputs(folder, doc):
@@ -69,8 +79,14 @@ def require_reconstruction_inputs(folder, doc):
         raise ValueError('FoundationStereo を準備してください。' + MODEL_SETUP)
 
 
-def dense_assets(folder):
-    output = confined(folder, DENSE_DIRECTORY, exists=False)
+def dense_directory(distance):
+    if distance == DEFAULT_INTEGRATION_DISTANCE_M:
+        return DENSE_DIRECTORY
+    return f'{DENSE_RANGES_DIRECTORY}/{str(distance).removesuffix(".0")}m'
+
+
+def dense_assets(folder, distance=DEFAULT_INTEGRATION_DISTANCE_M):
+    output = confined(folder, dense_directory(integration_distance(distance)), exists=False)
     if not output.exists():
         return None
     path = confined(output, PCD)
@@ -82,13 +98,14 @@ def dense_assets(folder):
     return metadata, path
 
 
-def reusable_occupancy_mesh(folder, frames_digest=None):
+def reusable_occupancy_mesh(folder, distance, frames_digest=None):
     try:
         mesh = confined(folder, f'{DIRECTORY}/{MAP_MESH}', exists=False)
         if not mesh.is_file() or not mesh.stat().st_size:
             return None
         info = read_json(confined(folder, f'{DIRECTORY}/{RECONSTRUCTION}'))
-        if not isinstance(info, dict) or info.get('frame') != 'map' or not info.get('mesh_sha256'):
+        if (not isinstance(info, dict) or info.get('frame') != 'map' or not info.get('mesh_sha256') or
+                integration_distance(info.get('integration_distance_m')) != distance):
             return None
         if frames_digest is None:
             frames_digest = digest(confined(folder, 'nvidia/' + FRAMES))
@@ -99,28 +116,46 @@ def reusable_occupancy_mesh(folder, frames_digest=None):
     return None
 
 
-def dense_status(store, key):
+def dense_distances(folder):
+    ranges = [DEFAULT_INTEGRATION_DISTANCE_M] if confined(folder, DENSE_DIRECTORY, exists=False).is_dir() else []
+    directory = confined(folder, DENSE_RANGES_DIRECTORY, exists=False)
+    if directory.is_dir():
+        for item in directory.iterdir():
+            try:
+                distance = integration_distance(float(item.name.removesuffix('m')))
+                if item.name == Path(dense_directory(distance)).name and dense_assets(folder, distance):
+                    ranges.append(distance)
+            except (ValueError, OSError):
+                continue
+    return sorted(set(ranges))
+
+
+def dense_status(store, key, distance=DEFAULT_INTEGRATION_DISTANCE_M):
+    distance = integration_distance(distance)
     folder, doc = store.folder(key), store.load_map(key)
+    options = dict(available_distances_m=[])
     try:
-        saved = dense_assets(folder)
+        options = dict(available_distances_m=dense_distances(folder))
+        saved = dense_assets(folder, distance)
         if saved:
-            return dict(ready=False, cloud=saved[0])
+            return dict(ready=False, cloud=saved[0], **options)
         if (doc.get('source', {}).get('kind') == 'nvidia_offline' and doc.get('frame') == 'map'
-                and reusable_occupancy_mesh(folder)):
-            return dict(ready=True, cloud=None, reuse_occupancy_mesh=True)
+                and reusable_occupancy_mesh(folder, distance)):
+            return dict(ready=True, cloud=None, reuse_occupancy_mesh=True, **options)
         require_reconstruction_inputs(folder, doc)
-        return dict(ready=True, cloud=None)
+        return dict(ready=True, cloud=None, **options)
     except (ValueError, OSError) as error:
-        return dict(ready=False, cloud=None, issue=str(error))
+        return dict(ready=False, cloud=None, issue=str(error), **options)
 
 
-def dense_payload(store, key, revision):
+def dense_payload(store, key, revision, distance=DEFAULT_INTEGRATION_DISTANCE_M):
+    distance = integration_distance(distance)
     if store.load_map(key)['revision'] != revision:
         raise ValueError('地図が更新されました。再読み込みしてください')
-    available = dense_status(store, key)
+    available = dense_status(store, key, distance)
     if not available['ready']:
         raise ValueError(available.get('issue') or '3D 点群地図は作成済みです')
-    return dict(id=key, revision=revision)
+    return dict(id=key, revision=revision, integration_distance_m=distance)
 
 
 def relocate(value, run):
@@ -140,7 +175,7 @@ def reconstruction_output(store, task, request, directory, label):
     folder = store.folder(key)
     source = confined(folder, 'nvidia')
     frames_digest = digest(confined(source, FRAMES))
-    with tempfile.TemporaryDirectory(prefix=f'.{directory}-', dir=store.maps_root) as temp:
+    with tempfile.TemporaryDirectory(prefix=f'.{Path(directory).parts[0]}-', dir=store.maps_root) as temp:
         work = Path(temp)
         ready = work / 'publish'
         ready.mkdir()
@@ -152,10 +187,11 @@ def reconstruction_output(store, task, request, directory, label):
             target = confined(folder, directory, exists=False)
             if target.exists():
                 raise ValueError(f'{label} は作成済みです')
+            target.parent.mkdir(parents=True, exist_ok=True)
             ready.rename(target)
 
 
-def run_reconstruction(task, source, run):
+def run_reconstruction(task, source, run, distance):
     task.check()
     task.log('既存の画像・姿勢を保護する作業コピーを作成しています')
     with measure_stage(task, '画像・姿勢の作業コピー', completed='作業コピーの準備に {seconds:.2f} 秒かかりました'):
@@ -171,25 +207,32 @@ def run_reconstruction(task, source, run):
             atomic_json(meta, relocate(read_json(meta), run))
     with measure_stage(task, 'FoundationStereo 深度推定・Nvblox 統合',
                        completed='FoundationStereo 深度推定と Nvblox 統合に {seconds:.2f} 秒かかりました'):
+        task.log(f'Nvblox 統合距離 {distance:g} m')
         task.run(['ros2', 'run', 'isaac_mapping_ros', 'create_map_offline.py', f'--map_dir={run}',
                   '--depth_model=foundationstereo', '--fs_model_res=low_res', '--print_mode=all',
-                  '--override', 'nvblox.fit_to_z0=false', '--steps_to_run', 'depth', 'occupancy'],
+                  '--override', 'nvblox.fit_to_z0=false',
+                  '--override', f'nvblox.projective_integrator_max_integration_distance_m={distance}',
+                  '--steps_to_run', 'depth', 'occupancy'],
                  env=dict(os.environ, ROS_AUTOMATIC_DISCOVERY_RANGE='SYSTEM_DEFAULT', ROS_DOMAIN_ID=str(DOMAIN)))
 
 
 def generate(store, task, request):
-    payload(store, request['id'], request['revision'])
+    parameters = payload(store, request['id'], request['revision'],
+                         request.get('integration_distance_m', DEFAULT_INTEGRATION_DISTANCE_M))
+    distance = parameters['integration_distance_m']
     with reconstruction_output(store, task, request, DIRECTORY, 'Occupancy Grid') as (source, run, ready, frames_digest):
-        run_reconstruction(task, source, run)
+        run_reconstruction(task, source, run, distance)
         with measure_stage(task, 'Occupancy Grid の座標検査・保存準備'):
             helper = Path(__file__).resolve().parents[3] / 'processing/atd_processing/occupancy_metadata.py'
             task.run(['/usr/bin/python3', str(helper), str(run), str(ready)])
+            overlay = ready / 'overlay.json'
+            atomic_json(overlay, dict(read_json(overlay), integration_distance_m=distance))
             shutil.move(confined(run, IMAGE), ready / IMAGE)
             mesh = confined(run, MAP_MESH, exists=False)
             if mesh.is_file() and mesh.stat().st_size:
                 task.check()
                 atomic_json(ready / RECONSTRUCTION, dict(frame='map', frames_meta_sha256=frames_digest,
-                                                        mesh_sha256=digest(mesh)))
+                                                        mesh_sha256=digest(mesh), integration_distance_m=distance))
                 mesh.rename(ready / MAP_MESH)
     return dict(map=request['id'], occupancy_ready=True)
 
@@ -198,16 +241,18 @@ def generate_dense(store, task, request):
     from atd_processing.dense_pointcloud import export_pointcloud
 
     key = request['id']
-    dense_payload(store, key, request['revision'])
-    with reconstruction_output(store, task, request, DENSE_DIRECTORY, '3D 点群地図') as (source, run, ready, frames_digest):
-        saved = reusable_occupancy_mesh(source.parent, frames_digest)
+    parameters = dense_payload(store, key, request['revision'],
+                               request.get('integration_distance_m', DEFAULT_INTEGRATION_DISTANCE_M))
+    distance = parameters['integration_distance_m']
+    with reconstruction_output(store, task, request, dense_directory(distance), '3D 点群地図') as (source, run, ready, frames_digest):
+        saved = reusable_occupancy_mesh(source.parent, distance, frames_digest)
         if saved and digest(saved[0]) == saved[1]:
             mesh = saved[0]
-            task.log('Occupancy Grid 作成時の地面合わせ前メッシュを再利用します')
+            task.log(f'Occupancy Grid 作成時の地面合わせ前メッシュを再利用します（{distance:g} m）')
         else:
             require_reconstruction_inputs(source.parent, store.load_map(key))
-            task.log('再利用できるメッシュがないため、FoundationStereo と Nvblox で3Dメッシュを再構築します')
-            run_reconstruction(task, source, run)
+            task.log(f'統合距離 {distance:g} m で再利用できるメッシュがないため、3Dメッシュを再構築します')
+            run_reconstruction(task, source, run, distance)
             mesh = confined(run, MAP_MESH, exists=False)
             if not mesh.is_file():
                 raise ValueError('Nvblox の地面合わせ前メッシュがありません。地図作成ログを確認してください')
@@ -217,5 +262,5 @@ def generate_dense(store, task, request):
             metadata = export_pointcloud(mesh, ready / PCD)
             atomic_json(ready / 'metadata.json', dict(
                 metadata, frame='map', units='m', depth_source='foundationstereo', reconstruction='nvblox',
-                source_mesh=MAP_MESH, frames_meta_sha256=frames_digest))
+                source_mesh=MAP_MESH, frames_meta_sha256=frames_digest, integration_distance_m=distance))
     return dict(map=key, point_count=metadata['point_count'])

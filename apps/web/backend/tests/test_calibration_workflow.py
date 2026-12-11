@@ -76,13 +76,18 @@ def test_discover_and_revalidate_generation_source(store):
     linked = symlink / calibration.POSE_FILE
     linked.unlink()
     linked.symlink_to(valid / calibration.POSE_FILE)
-    candidates = calibration.options(store, 'a/run')['poses']
+    options = calibration.options(store, 'a/run')
+    assert options['default_wheelbase_m'] == 0.257
+    candidates = options['poses']
     assert [pose['pose_id'] for pose in candidates] == ['valid']
     assert candidates[0]['base_frame'] == 'base_link'
     assert candidates[0]['pose_frame'] == 'base_link'
     with pytest.raises(ValueError):
         request(store, pose_id='other')
     payload = request(store)
+    assert payload['wheelbase_m'] == 0.257
+    assert request(store, wheelbase_m=None)['wheelbase_m'] is None
+    assert request(store, wheelbase_m=.25)['wheelbase_m'] == .25
     assert calibration.resources(payload) == ['record:a/run', 'pose:valid']
     make_pose(store, 'another-valid', 'a/run')
     with pytest.raises(ValueError, match='複数'):
@@ -105,7 +110,7 @@ def test_generate_reuse_and_report(store, monkeypatch, eligible, outcome):
     full_build = Mock(side_effect=AssertionError('VO のみの生成で地図は不要'))
     monkeypatch.setattr(calibration.calibration_vo, 'build', build)
     monkeypatch.setattr(calibration.offline, 'map_build', full_build)
-    job = request(store, wheelbase_m=0.257)
+    job = request(store)
     key = job['pose_id']
     assert job['generate'] and calibration.resources(job) == [
         'record:a/run', 'pose:' + key, 'ros-domain:93', 'offline-mapping']
@@ -123,10 +128,11 @@ def test_generate_reuse_and_report(store, monkeypatch, eligible, outcome):
     assert calibration.artifact(store, 'example', 'response.png').read_bytes() == b'png'
     task = task_with_result()
     task.key = 'second'
-    existing = request(store)
+    existing = request(store, wheelbase_m=None)
     assert calibration.resources(existing) == ['record:a/run', 'pose:' + key]
     reused = execute(store, task, 'calibration', existing)
     assert reused['pose_reused'] and reused['pose_id'] == key and build.call_count == 1
+    assert task.run.call_args.args[0][-1] == '--no-wheelbase'
     assert '--require-stereo' not in task.run.call_args_list[1].args[0]
     with pytest.raises(ValueError, match='別の走行'):
         request(store, reference_run='example')

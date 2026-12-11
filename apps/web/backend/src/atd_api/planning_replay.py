@@ -30,12 +30,12 @@ class Selection(BaseModel):
 
 
 @lru_cache(maxsize=4)
-def _core(name='atd_planning', module='core'):
-    # ROS に依存しない同じ checkout の planner / controller で bag の観測を処理する。
+def _core(name='atd_planning', module='core', *, python_package=None):
+    # 同じ checkout にある ROS 非依存の Python モジュールを読み込む。
     package = Path(__file__).resolve().parents[5] / 'ros2_ws/src' / name
     if str(package) not in sys.path:
         sys.path.insert(0, str(package))
-    return import_module(f'{name}.{module}')
+    return import_module(f'{python_package or name}.{module}')
 
 
 @lru_cache(maxsize=1)

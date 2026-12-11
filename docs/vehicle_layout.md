@@ -1,6 +1,6 @@
 # 車両配置と static TF
 
-Notebook の Web UI の「車両設定」で車両寸法と D455 の取付位置を編集し、Jetson の `/data/results/runs/vehicle/layout.yaml` に保存する。位置は画面では mm、姿勢は度、保存値は m / rad とする。未計測の欄は空欄のまま保持する。
+Notebook の Web UI の「車両設定」で車両寸法と D455 の取付位置を編集し、Jetson の `/data/results/runs/vehicle/layout.yaml` に保存する。位置は画面では mm、姿勢は度、保存値は m / rad とする。新規設定では標準車両のホイールベース **257 mm** を入力済みとし、保存済み設定がある場合はその値を使う。未計測の欄は空欄のまま保持する。
 
 ## 座標系と発行元
 

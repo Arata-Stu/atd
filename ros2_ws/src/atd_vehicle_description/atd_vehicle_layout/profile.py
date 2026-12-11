@@ -1,4 +1,4 @@
-"""実測前の値はnullで保持する。保存は再起動時のstatic TF反映と分離する。"""
+"""標準車両のホイールベースと、入力された車両寸法・取付姿勢を管理する。"""
 from __future__ import annotations
 
 import math
@@ -9,6 +9,7 @@ import tempfile
 import yaml
 
 DIMENSIONS = ('wheelbase', 'front_track', 'rear_track', 'body_length', 'body_width', 'body_height', 'rear_overhang')
+DEFAULT_WHEELBASE_M = .257
 SOURCES = ('unmeasured', 'cad_candidate', 'manual')
 FRAMES = {'base': 'base_link', 'rear_axle': 'rear_axle', 'front_axle': 'front_axle', 'camera': 'camera_link'}
 CAD_REFERENCE = {
@@ -20,7 +21,9 @@ CAD_REFERENCE = {
 
 
 def default_profile():
-    return {'version': 1, 'dimensions': {key: {'value_m': None, 'source': 'unmeasured'} for key in DIMENSIONS},
+    dimensions = {key: {'value_m': None, 'source': 'unmeasured'} for key in DIMENSIONS}
+    dimensions['wheelbase'] = {'value_m': DEFAULT_WHEELBASE_M, 'source': 'manual'}
+    return {'version': 1, 'dimensions': dimensions,
             'camera': {'enabled': False, 'translation_m': {key: None for key in ('x', 'y', 'z')},
                        'rotation_rpy_rad': {key: None for key in ('roll', 'pitch', 'yaw')}, 'source': 'unmeasured'}}
 

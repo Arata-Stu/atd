@@ -14,6 +14,7 @@ from atd_processing.vehicle_limits import derive_candidates
 
 from . import calibration_vo, offline
 from .jobs import measure_stage
+from .planning_replay import _core
 from .store import confined, identifier, read_json
 
 
@@ -21,6 +22,7 @@ RUNS = Path('runs/vehicle_calibration')
 POSE_FILE = offline.ODOM_POSES
 ARTIFACTS = ('summary.json', 'response.png', 'timeseries.csv')
 REGENERATE_POSE = '旧方式の軌跡です。元の bag を選んで平面拘束付き VO を再生成してください'
+DEFAULT_WHEELBASE_M = _core('atd_vehicle_description', 'profile', python_package='atd_vehicle_layout').DEFAULT_WHEELBASE_M
 
 
 class InvalidPoseEvidence(ValueError):
@@ -223,7 +225,7 @@ def options(store, bag=None):
     if bag is not None:
         bag, digest = _bag(store, bag)
         poses, warnings = _candidates(store, bag, digest)
-    return dict(poses=poses, warnings=warnings, metadata_sha256=digest,
+    return dict(poses=poses, warnings=warnings, metadata_sha256=digest, default_wheelbase_m=DEFAULT_WHEELBASE_M,
                 runs=sorted(runs, key=lambda run: run['completed'], reverse=True))
 
 
@@ -241,7 +243,7 @@ def payload(store, body):
     frame = body.get('pose_frame')
     if frame is not None and not _valid_frame(frame):
         raise ValueError('姿勢が表す機体フレームを指定してください')
-    wheelbase = body.get('wheelbase_m')
+    wheelbase = body.get('wheelbase_m', DEFAULT_WHEELBASE_M)
     if wheelbase is not None and (type(wheelbase) not in (float, int) or not math.isfinite(wheelbase) or wheelbase <= 0):
         raise ValueError('実測ホイールベースは m 単位の正の有限値で指定してください')
     reference = body.get('reference_run')
@@ -332,6 +334,8 @@ def execute(store, task, request):
                '--output', str(report)]
         if request['wheelbase_m'] is not None:
             cmd.extend(['--wheelbase-m', str(request['wheelbase_m'])])
+        else:
+            cmd.append('--no-wheelbase')
         if reference:
             cmd.extend(['--reference-summary', str(reference)])
         with measure_stage(task, '車両校正の解析・レポート生成',

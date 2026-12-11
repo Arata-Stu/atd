@@ -121,7 +121,11 @@ Notebook ホストで `atd gazebo bag --course odaiba --speed 3 --laps 2` を実
 3. **保存地図から点群を取得**。「保存地図から点群を取得」で、元 bag と VGL 準備時の Notebook 用モデルを自動選択する。必要なら詳細で選び直す。Notebook 内の画像転送には `atd replay` と同じ Fast DDS の共有メモリ対応設定を使う。取得に失敗したら「ジョブとログ」で対象のジョブを選び、「エラーをコピー」を押す。bag に記録された左右画像の最大間隔、cuVSLAM が処理したフレームの最大間隔の警告、自己位置合わせの成否を同じ抜粋で確認できる。
 4. **HDMap を編集**: 取得後の点群を背景に、左右境界と Custom 点列を Canvas で編集・保存し、走行ラインを生成する。点群と一緒に走行軌跡が保存されていれば、Canvas 下部の「Odom 軌跡」で、点群取得時の cuVSLAM 軌跡（`map` 座標）を表示・非表示にできる。軌跡は点群取得時の最終自己位置推定成功区間に限られる場合がある。処理成功後は選択中の地図と背景・ラインを自動更新する。未保存編集や別地図への選択変更を、ジョブ完了で破棄しない。
 5. **Occupancy Grid（任意）**: 右側の「05 Occupancy Grid（任意）」から、保存したステレオ画像と姿勢を使って FoundationStereo 深度推定と Nvblox のグリッド生成を実行する。地面合わせ前の `map` 座標のラスタを使用し、同じ処理で得た地面合わせ前のメッシュも `occupancy/` に保存する。生成後は Canvas 下部の「点群」「Occupancy Grid」を個別に切り替えられる。グリッドは既定で非表示で、手順 04 の編集開始・ライン生成の条件に含まれない。
-6. **NDT 用 3D 点群（任意）**。右側の「06 NDT 用 3D 点群（任意）」から、同じ入力姿勢に対応する保存済みメッシュを再利用する。メッシュがない場合は、古い Occupancy Grid がある地図も含め、FoundationStereo 深度推定と Nvblox 統合から実行する。地面合わせ前のメッシュの頂点を `map` 座標で 5 cm ボクセルに間引き、`/data/results/maps/<id>/dense_pointcloud/pointcloud_map.pcd`（XYZ、メートル）に保存する。画面から PCD をダウンロードできる。点数と入力姿勢の情報は同じ場所の `metadata.json` で確認する。5 cm は間引き幅で、実際の点間隔・コースの網羅性・NDT の精度は別走行で確認する。
+6. **NDT 用 3D 点群（任意）**。「05 Occupancy Grid」の下にある **Nvblox 統合距離 [m]** を指定して、「06 NDT 用 3D 点群」で作成する。既定は **4 m**。同じ設定は新規 Occupancy Grid にも使う。設定値と入力姿勢が一致する保存済みメッシュは再利用し、一致を確認できない場合は FoundationStereo と Nvblox で再構築する。
+
+   点群は地面合わせ前のメッシュから `map` 座標の XYZ PCD を作り、5 cm ボクセルで間引く。4 m 版は `/data/results/maps/<id>/dense_pointcloud/pointcloud_map.pcd`、例えば 8 m 版は `/data/results/maps/<id>/dense_pointcloud_ranges/8m/pointcloud_map.pcd` に保存する。距離を選ぶと、その距離の PCD を作成・ダウンロードできる。各成果物の `metadata.json` に統合距離と点数を保存する。別の距離での生成は、同じ地図の既存 Grid や PCD を上書きしない。
+
+   遠い形状も取り込みたい場合は地図の統合距離を広げ、D455 入力を照合する距離は `atd replay ndt --max-depth` で別に指定する。既定は 4 m。統合距離を広げた地図と、入力を短距離に絞った照合を組み合わせられる。
 
 Occupancy Grid と NDT 用点群の再構築では、歪み補正済みの保存画像と姿勢を作業ディレクトリに複製する。「ジョブとログ」でコピーと公式再構築それぞれの所要時間を確認できる。
 

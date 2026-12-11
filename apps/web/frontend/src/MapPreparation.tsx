@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import type { Bag, CaptureOptions, DensePointCloudStatus, Job, MapDocument, OccupancyStatus } from './types';
 import { STATUS } from './job_status';
 import { Field, Icon, Modal } from './ui';
@@ -6,8 +7,9 @@ type StepState = 'complete' | 'ready' | 'blocked' | 'unknown' | 'failed' | 'runn
 interface StepProps {
   index: string; name: string; state: StepState; status: string;
   job?: Job; action?: string; onAction?: () => void; disabled?: boolean; detail?: string; downloadHref?: string;
+  controls?: ReactNode;
 }
-function PreparationStep({ index, name, state, status, job, action, onAction, disabled, detail, downloadHref }: StepProps) {
+function PreparationStep({ index, name, state, status, job, action, onAction, disabled, detail, downloadHref, controls }: StepProps) {
   if (job) {
     state = job.status === 'orphaned' ? 'failed' : 'running';
     status = STATUS[job.status] ?? job.status;
@@ -19,6 +21,7 @@ function PreparationStep({ index, name, state, status, job, action, onAction, di
       <span className="preparation-step-status">{state === 'complete' && <Icon name="check" size={14}/>} {status}</span>
     </div>
     {detail && <p className="preparation-step-detail">{detail}</p>}
+    {controls}
     {action && <button type="button" className="button preparation-step-action" disabled={disabled || !!job}
       onClick={onAction}>{action}<Icon name="arrow" size={14}/></button>}
     {downloadHref && <a className="button preparation-step-action" href={downloadHref} download>
@@ -31,10 +34,13 @@ interface PreparationProps {
   pointcloudReady: boolean; dirty: boolean; busy: boolean; stageJob?: Job; offlineJob?: Job;
   occupancy: OccupancyStatus | null; onOccupancy: () => void;
   densePointCloud: DensePointCloudStatus | null; onDensePointCloud: () => void;
+  integrationDistance: number | null; integrationDistanceText: string; availableDistances: number[];
+  onIntegrationDistance: (value: string) => void;
   onBuild: () => void; onVgl: () => void; onCapture: () => void; onEdit: () => void; onRefresh: () => void;
 }
 export function PreparationPanel({ doc, options, loading, error, pointcloudReady, dirty, busy, stageJob, offlineJob,
-  occupancy, onOccupancy, densePointCloud, onDensePointCloud, onBuild, onVgl, onCapture, onEdit, onRefresh }: PreparationProps) {
+  occupancy, onOccupancy, densePointCloud, onDensePointCloud, integrationDistance, integrationDistanceText,
+  availableDistances, onIntegrationDistance, onBuild, onVgl, onCapture, onEdit, onRefresh }: PreparationProps) {
   const workLocked = busy || !!offlineJob;
   const vglReady = options?.vgl_ready === true;
   const checked = !!options && !loading && !error;
@@ -71,16 +77,28 @@ export function PreparationPanel({ doc, options, loading, error, pointcloudReady
         status={occupancy?.overlay ? '作成済み' : !doc ? '地図の作成後' : !occupancy ? '確認中' : occupancy.ready ? '未作成' : '準備が必要'}
         job={stageJob?.action === 'occupancy' ? stageJob : undefined}
         action={occupancy?.overlay ? undefined : 'Occupancy Grid を作成'} onAction={onOccupancy}
-        disabled={workLocked || !occupancy?.ready}
-        detail={occupancy?.overlay ? 'キャンバス下部の「Occupancy Grid」で表示できます。'
-          : occupancy?.issue || '保存画像から深度を推定し、編集用の背景を作ります。処理には時間がかかります。'}/>
+        disabled={workLocked || !occupancy?.ready || integrationDistance === null}
+        detail={occupancy?.overlay ? occupancy.overlay.integration_distance_m === undefined
+          ? '保存済み Grid · 統合距離の記録なし'
+          : `保存済み Grid · 統合距離 ${occupancy.overlay.integration_distance_m} m`
+          : occupancy?.issue || '保存画像から深度を推定し、編集用の背景を作ります。'}
+        controls={doc && <Field label="Nvblox 統合距離 [m]"
+          hint={integrationDistance === null ? '正の距離を入力してください。' : 'Grid・3D 点群の新規作成に適用'}>
+          <input type="number" step="any" list="nvblox-saved-ranges" value={integrationDistanceText}
+            disabled={workLocked} aria-invalid={integrationDistance === null}
+            onChange={event => onIntegrationDistance(event.target.value)}/>
+          <datalist id="nvblox-saved-ranges">
+            {availableDistances.map(distance => <option key={distance} value={distance}/>)}
+          </datalist>
+        </Field>}/>
       <PreparationStep index="06" name="NDT 用 3D 点群（任意）"
         state={pcd ? 'complete' : densePointCloud?.ready ? 'ready' : doc && !densePointCloud ? 'unknown' : 'blocked'}
         status={pcd ? '作成済み' : !doc ? '地図の作成後' : !densePointCloud ? '確認中' : densePointCloud.ready ? '未作成' : '準備が必要'}
         job={stageJob?.action === 'dense_pointcloud' ? stageJob : undefined}
-        action={pcd ? undefined : '3D 点群を作成'} onAction={onDensePointCloud} disabled={workLocked || !densePointCloud?.ready}
-        downloadHref={pcd && doc ? `/api/maps/${encodeURIComponent(doc.id)}/dense-pointcloud/file` : undefined}
-        detail={pcd ? `${pcd.point_count.toLocaleString()} 点 · ボクセル ${pcd.voxel_size_m} m`
+        action={pcd ? undefined : '3D 点群を作成'} onAction={onDensePointCloud}
+        disabled={workLocked || !densePointCloud?.ready || integrationDistance === null}
+        downloadHref={pcd && doc && integrationDistance !== null ? `/api/maps/${encodeURIComponent(doc.id)}/dense-pointcloud/file?integration_distance_m=${encodeURIComponent(integrationDistance)}` : undefined}
+        detail={pcd ? `${pcd.point_count.toLocaleString()} 点 · ボクセル ${pcd.voxel_size_m} m · 統合距離 ${pcd.integration_distance_m === undefined ? '記録なし' : `${pcd.integration_distance_m} m`}`
           : densePointCloud?.issue || (densePointCloud?.reuse_occupancy_mesh
             ? 'Occupancy Grid 作成時のメッシュを XYZ の PCD に変換します。'
             : '保存画像の深度と地図の姿勢から XYZ の PCD を作成します。')}/>

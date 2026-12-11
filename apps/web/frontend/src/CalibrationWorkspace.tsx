@@ -118,7 +118,7 @@ export function CalibrationWorkspace({ jobs, onTransfer, onLog, onOpenMap }: {
 }) {
   const [bags, setBags] = useState<Bag[] | null>(null);
   const [bag, setBag] = useState(() => bagFromHash(window.location.hash)), [poseId, setPoseId] = useState('');
-  const [wheelbase, setWheelbase] = useState(''), [reference, setReference] = useState('');
+  const [wheelbaseInput, setWheelbaseInput] = useState<string>(), [reference, setReference] = useState('');
   const [options, setOptions] = useState<CalibrationOptions | null>(null);
   const [selectedRun, setSelectedRun] = useState(''), [submitted, setSubmitted] = useState<Job | null>(null);
   const [revision, setRevision] = useState(0), [submitting, setSubmitting] = useState(false);
@@ -157,6 +157,8 @@ export function CalibrationWorkspace({ jobs, onTransfer, onLog, onOpenMap }: {
   const references = options ? referenceCandidates(options) : [];
   const comparison = references.find(item => item.id === reference);
   const run = displayedRun(options, bag, selectedRun, completedRunId);
+  const defaultWheelbase = options?.default_wheelbase_m;
+  const wheelbase = wheelbaseInput ?? (defaultWheelbase === undefined ? '' : String(defaultWheelbase * 1000));
   const measured = wheelbaseMetres(wheelbase);
   const usesBag = (item: Job) => ACTIVE.has(item.status) && item.resources?.includes(recordResource);
   const bagBusy = calibrationJobs.some(usesBag) || (job && usesBag(job));
@@ -168,7 +170,7 @@ export function CalibrationWorkspace({ jobs, onTransfer, onLog, onOpenMap }: {
     setStartError(''); setSubmitting(true);
     try {
       const result = await api<Job>('calibration/runs', {
-        bag, pose_id: source?.pose_id, wheelbase_m: measured, reference_run: comparison?.id,
+        bag, pose_id: source?.pose_id, wheelbase_m: measured ?? null, reference_run: comparison?.id,
       });
       setSubmitted(result); setSelectedRun('');
     } catch (e) { setStartError((e as Error).message); }
@@ -210,8 +212,8 @@ export function CalibrationWorkspace({ jobs, onTransfer, onLog, onOpenMap }: {
               : 'この bag のステレオ画像から平面拘束付き VO を生成します。'}</p>)}
           {source?.pose_frame && <p className="calibration-pose-note">軌跡の子フレームは <code>{source.pose_frame}</code> です。</p>}
           <details className="calibration-optional"><summary>ホイールベース・比較走行（任意）</summary>
-            <Field label="実測ホイールベース (mm)" hint="入力すると曲率から等価操舵角も推定します。"><input type="number" step="any" min="0" value={wheelbase}
-              placeholder="前後の車軸間距離" onChange={e => setWheelbase(e.target.value)}/></Field>
+            <Field label="ホイールベース (mm)" hint="標準車両の値で等価操舵角を推定します。別車両の実測値に変更でき、空欄で舵角推定を省略できます。"><input type="number" step="any" min="0" value={wheelbase}
+              placeholder="前後の車軸間距離" onChange={e => setWheelbaseInput(e.target.value)}/></Field>
             {measured === null && <p className="inline-note">0 より大きい実測値を指定してください。</p>}
             <Field label="比較元の解析結果" hint="別の走行 bag で作成した応答表を、今回の走行で評価します。"><select value={reference} disabled={!bag || !options} onChange={e => setReference(e.target.value)}>
               <option value="">比較しない</option>{references.map(item => <option key={item.id} value={item.id}>{item.bag} · {item.id}</option>)}

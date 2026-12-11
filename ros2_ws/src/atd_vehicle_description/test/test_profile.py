@@ -11,7 +11,9 @@ class ProfileTests(unittest.TestCase):
     def test_defaults_preserve_unknown_and_disable_camera(self):
         value = profile.default_profile()
         self.assertEqual(profile.validate(value), value)
-        self.assertTrue(all(item['value_m'] is None for item in value['dimensions'].values()))
+        self.assertEqual(value['dimensions']['wheelbase'], {'value_m': .257, 'source': 'manual'})
+        self.assertTrue(all(item['value_m'] is None for key, item in value['dimensions'].items()
+                            if key != 'wheelbase'))
         self.assertFalse(value['camera']['enabled'])
         self.assertTrue(all(v is None for v in value['camera']['translation_m'].values()))
 
@@ -27,6 +29,9 @@ class ProfileTests(unittest.TestCase):
             self.assertEqual(profile.load(path), value)
             self.assertIsNone(profile.load(path)['dimensions']['body_height']['value_m'])
             self.assertEqual(profile.load(path)['camera']['rotation_rpy_rad']['pitch'], math.pi / 2)
+            value['dimensions']['wheelbase'] = {'value_m': None, 'source': 'unmeasured'}
+            profile.save(path, value)
+            self.assertEqual(profile.load(path), value)
 
     def test_invalid_types_ranges_source_and_incomplete_enabled_pose(self):
         default = profile.default_profile()

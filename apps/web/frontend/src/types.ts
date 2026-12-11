@@ -22,11 +22,13 @@ export interface MapDocument {
 export interface Cloud { points: [number, number, number][]; frame: string; source_count: number; truncated: boolean; status?: string; message?: string; trajectory?: unknown; provenance?: unknown }
 export interface OccupancyOverlay {
   frame: 'map'; origin: [number, number, number]; resolution: number; width: number; height: number;
+  integration_distance_m?: number;
 }
 export interface OccupancyStatus { ready: boolean; overlay: OccupancyOverlay | null; issue?: string }
 export interface DensePointCloudStatus {
-  ready: boolean; cloud: {point_count: number; voxel_size_m: number} | null; issue?: string;
+  ready: boolean; cloud: {point_count: number; voxel_size_m: number; integration_distance_m?: number} | null; issue?: string;
   reuse_occupancy_mesh?: boolean;
+  available_distances_m?: number[];
 }
 export interface CaptureOptions {
   ready: boolean; issues: string[]; source_bag: string; bag: string; model_dir: string;

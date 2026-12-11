@@ -263,9 +263,14 @@ def load_vslam_run(path, pcd, bag_digest):
         raise ValueError('cuVSLAM の保存地図検証結果を --vslam-run に指定してください')
     if report.get('metadata_sha256') != bag_digest:
         raise ValueError('cuVSLAM と NDT replay の bag metadata SHA-256 が一致しません')
-    map_folder = pcd.parent.parent
-    if pcd.parent.name != 'dense_pointcloud' or map_folder.name != report.get('map_id'):
-        raise ValueError('cuVSLAM と同じ保存地図から生成された dense_pointcloud の PCD が必要です')
+    if pcd.parent.name == 'dense_pointcloud':
+        map_folder = pcd.parent.parent
+    elif pcd.parent.parent.name == 'dense_pointcloud_ranges':
+        map_folder = pcd.parents[2]
+    else:
+        raise ValueError('生成済みの NDT 用点群地図を指定してください')
+    if map_folder.name != report.get('map_id'):
+        raise ValueError('cuVSLAM と同じ保存地図から生成された PCD が必要です')
     metadata = map_metadata(map_folder.parent.parent, map_folder.name)
     pcd_info = json.loads((pcd.parent / 'metadata.json').read_text(encoding='utf-8'))
     if metadata['map_sha256'] != report.get('map_sha256') or pcd_info.get('frame') != 'map':
@@ -443,7 +448,10 @@ def _inputs(args):
         if args.bag is None:
             args.bag = Path(choose('rosbag', [str(p.parent) for p in Path('/data/record/rosbags').rglob('metadata.yaml')]))
         if args.pcd is None:
-            args.pcd = Path(choose('PCD', [str(p) for p in Path('/data/results/maps').glob('*/dense_pointcloud/*.pcd')]))
+            root = Path('/data/results/maps')
+            choices = [str(p) for pattern in ('*/dense_pointcloud/*.pcd', '*/dense_pointcloud_ranges/*/*.pcd')
+                       for p in root.glob(pattern)]
+            args.pcd = Path(choose('PCD', choices))
         if args.backend is None:
             backend = choose('NDT', [
                 'both · PCL と NVIDIA cuNDT を比較', 'pcl-cuda · PCL と ATD CUDA NDT を比較',

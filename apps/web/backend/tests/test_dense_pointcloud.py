@@ -139,6 +139,7 @@ def test_dense_map_reuses_mesh_published_by_occupancy_job(tmp_path, monkeypatch)
         if args[0] == 'ros2':
             assert args[-3:] == ['--steps_to_run', 'depth', 'occupancy']
             assert args[args.index('--override') + 1] == 'nvblox.fit_to_z0=false'
+            assert 'nvblox.projective_integrator_max_integration_distance_m=4.0' in args
             work = Path(next(arg.split('=', 1)[1] for arg in args if arg.startswith('--map_dir=')))
             image = work / 'map_frames/rectified/left.png'
             assert read_json(work / occupancy.FRAMES)['image'] == str(image)
@@ -169,12 +170,19 @@ def test_dense_map_reuses_mesh_published_by_occupancy_job(tmp_path, monkeypatch)
     assert reconstruction['frame'] == 'map'
     assert reconstruction['frames_meta_sha256'] == sha256(frames.read_bytes()).hexdigest()
     assert reconstruction['mesh_sha256'] == sha256(mesh_data).hexdigest()
+    assert reconstruction['integration_distance_m'] == 4.
 
     engine.unlink()
     client = TestClient(app)
     route = '/api/maps/track/dense-pointcloud'
-    expected = {'ready': True, 'cloud': None, 'reuse_occupancy_mesh': True}
+    expected = {'ready': True, 'cloud': None, 'reuse_occupancy_mesh': True, 'available_distances_m': []}
     assert client.get(route).json() == expected
+    selected = client.get(route, params={'integration_distance_m': 8}).json()
+    assert not selected['ready'] and 'FoundationStereo' in selected['issue']
+    manifest = overlay / occupancy.RECONSTRUCTION
+    atomic_json(manifest, {k: v for k, v in reconstruction.items() if k != 'integration_distance_m'})
+    assert not client.get(route).json()['ready']
+    atomic_json(manifest, reconstruction)
     mesh.write_bytes(mesh_data.replace(b'1.0 2.0 3.0', b'2.0 2.0 3.0'))
     with pytest.raises(ValueError, match='FoundationStereo'):
         worker.execute(store, task, 'dense_pointcloud', request)
@@ -192,6 +200,8 @@ def test_dense_map_reuses_mesh_published_by_occupancy_job(tmp_path, monkeypatch)
     assert '地面合わせ前メッシュを再利用します' in logs[0]
     np.testing.assert_array_equal(read_xyz_pcd(folder / occupancy.DENSE_DIRECTORY / occupancy.PCD), [[1, 2, 3]])
     assert client.get('/api/maps/track/occupancy/image').content == image_data
+    assert client.get('/api/maps/track/occupancy').json()['overlay']['integration_distance_m'] == 4.
+    assert client.get(route).json()['cloud']['integration_distance_m'] == 4.
     assert mesh.read_bytes() == mesh_data
 
 
@@ -225,6 +235,9 @@ def test_dense_map_job_requires_new_unadjusted_mesh(tmp_path, monkeypatch, mesh_
     def reconstruct(args, env=None):
         assert args[-3:] == ['--steps_to_run', 'depth', 'occupancy']
         assert args[args.index('--override') + 1] == 'nvblox.fit_to_z0=false'
+        distance = args[args.index('--override', args.index('--override') + 1) + 1]
+        assert distance in ('nvblox.projective_integrator_max_integration_distance_m=4.0',
+                            'nvblox.projective_integrator_max_integration_distance_m=8.0')
         assert env['ROS_DOMAIN_ID'] == str(occupancy.DOMAIN)
         work = Path(next(arg.split('=', 1)[1] for arg in args if arg.startswith('--map_dir=')))
         assert read_json(work / occupancy.FRAMES)['image'] == str(work / 'map_frames/rectified/left.png')
@@ -240,8 +253,10 @@ def test_dense_map_job_requires_new_unadjusted_mesh(tmp_path, monkeypatch, mesh_
     monkeypatch.setattr(app.state.jobs, 'start', start)
     client = TestClient(app)
     route = '/api/maps/track/dense-pointcloud'
-    assert client.get(route).json() == {'ready': True, 'cloud': None}
+    assert client.get(route).json() == {'ready': True, 'cloud': None, 'available_distances_m': []}
     assert client.post(route, json={'revision': 2}).status_code == 400
+    assert client.post(route, json={'revision': 1, 'integration_distance_m': 0}).status_code == 422
+    assert client.get(route, params={'integration_distance_m': 'nan'}).status_code == 422
     assert client.post(route, json={'revision': 1}).json() == {'id': 'dense-job'}
     action, payload, resources = calls[0]
     assert action == 'dense_pointcloud' and {'map:track', 'offline-mapping', 'ros-domain:93'} == set(resources)
@@ -257,6 +272,19 @@ def test_dense_map_job_requires_new_unadjusted_mesh(tmp_path, monkeypatch, mesh_
         assert download.headers['content-disposition'] == 'attachment; filename="pointcloud_map.pcd"'
         assert download.content.endswith(struct.pack('<fff', 1, 2, 3))
         assert client.post(route, json={'revision': 1}).status_code == 400
+        # Another range has a different directory and can be generated for the same map.
+        selection = {'integration_distance_m': 8}
+        assert client.get(route, params=selection).json()['ready']
+        assert client.post(route, json={'revision': 1, **selection}).json() == {'id': 'dense-job'}
+        _, variant, _ = calls[-1]
+        assert variant['integration_distance_m'] == 8.
+        assert worker.execute(store, task, action, variant) == {'map': 'track', 'point_count': 1}
+        current = client.get(route, params=selection).json()
+        assert current['cloud']['integration_distance_m'] == 8.
+        assert current['available_distances_m'] == [4., 8.]
+        assert client.get(route + '/file', params=selection).content == download.content
+        assert client.get(route).json()['cloud']['integration_distance_m'] == 4.
+        assert client.post(route, json={'revision': 1, **selection}).status_code == 400
     else:
         with pytest.raises(ValueError, match='地面合わせ前メッシュ'):
             worker.execute(store, task, action, payload)

@@ -10,6 +10,8 @@ import sys
 from tempfile import TemporaryDirectory
 from uuid import uuid4
 
+from atd_vehicle_layout.profile import DEFAULT_WHEELBASE_M
+
 
 def source_info(bag, poses, pose_frame):
     if poses.name in {'slam_poses.tum', 'keyframe_pose.tum', 'keyframe_pose_optimized.tum', 'fully_optimized_poses.tum'}:
@@ -144,7 +146,11 @@ def main(argv=None):
     parser.add_argument('--bag', type=Path, required=True, help='metadata.yaml を含む手動走行の bag')
     parser.add_argument('--poses', type=Path, required=True, help='同じ走行から生成した odom_poses.tum')
     parser.add_argument('--pose-frame', required=True, help='軌跡が表す剛体の ROS frame（導入版・実行設定で確認）')
-    parser.add_argument('--wheelbase-m', type=positive, help='実測ホイールベース [m]。指定時に等価舵角を推定')
+    wheelbase = parser.add_mutually_exclusive_group()
+    wheelbase.add_argument('--wheelbase-m', type=positive, help=f'ホイールベース [m]（既定: {DEFAULT_WHEELBASE_M:g}）')
+    wheelbase.add_argument('--no-wheelbase', dest='wheelbase_m', action='store_const', const=None,
+                          help='等価舵角を推定しない')
+    parser.set_defaults(wheelbase_m=DEFAULT_WHEELBASE_M)
     parser.add_argument('--gravity-world-mps2', type=float, nargs=3, metavar=('GX', 'GY', 'GZ'),
                         help='軌跡の世界座標で確認した重力 [m/s²]。指定時にIMUの重力補正値を追加')
     parser.add_argument('--window-s', type=positive, default=0.3, help='局所微分の窓幅 [s]')

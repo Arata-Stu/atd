@@ -31,8 +31,8 @@ DOMAIN = 95
 SENSOR_INPUT = '/atd_sensor_bag_input'
 
 
-def choose(label, choices):
-    choices = sorted(choices)
+def choose(label, choices, *, preserve_order=False):
+    choices = list(choices) if preserve_order else sorted(choices)
     if not choices:
         raise ValueError(label + 'の候補がありません')
     if not sys.stdin.isatty():

@@ -232,6 +232,8 @@ Notebook または Jetson の ATD 環境で、`atd` → `replay` →「NDT 比�
 
 `--max-depth`（既定 4 m）は D455 画像から照合用点群へ投影する奥行き上限。地図生成時の「Nvblox 統合距離」と独立して指定できる。小さくすると遠方の入力点が照合に入らない。PCD 全体は読み込み、対応する地図の索引を作る。
 
+TUI の「PCD 地図」では各 PCD の Nvblox 統合距離も表示する。「D455 の照合に使う最大奥行き」では 4 m（既定）などの候補を選ぶか、「距離を入力」で任意の値を m 単位で指定する。直接 `--max-depth` を指定すると、その値を使う。
+
 ```bash
 atd replay ndt BAG PCD --initial-pose X Y YAW --start 0 --duration 20
 atd replay ndt BAG PCD --initial-pose X Y YAW --duration 20 --backend pcl-cuda --visualization off

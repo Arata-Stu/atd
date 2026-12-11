@@ -30,6 +30,7 @@ BACKENDS = {
 }
 COMPARISONS = {'both': ('pcl', 'cundt'), 'pcl-cuda': ('pcl', 'cuda')}
 RUNS = Path('/data/results/runs/ndt_replay')
+MAPS = Path('/data/results/maps')
 TOPICS = {
     'depth_topic': '/camera/camera/depth/image_rect_raw',
     'camera_info_topic': '/camera/camera/depth/camera_info',
@@ -434,9 +435,47 @@ def _parser():
             parser.add_argument('--' + key.replace('_', '-'), default=default, help=f'既定 {default}')
     for key, (default, help_text) in NUMBERS.items():
         flag = key.removesuffix('_s') if key in ('start_s', 'duration_s') else key
-        parser.add_argument('--' + flag.replace('_', '-'), dest=key, type=type(default), default=default,
+        parser.add_argument('--' + flag.replace('_', '-'), dest=key, type=type(default),
+                            default=None if key == 'max_depth' else default,
                             help=f'{help_text}（既定 {default:g}）')
     return parser
+
+
+def _pcd_integration_distance(path):
+    try:
+        value = json.loads((path.parent / 'metadata.json').read_text(encoding='utf-8')).get('integration_distance_m')
+        if type(value) in (float, int) and math.isfinite(value) and value > 0:
+            return float(value)
+    except (AttributeError, OSError, ValueError, OverflowError):
+        pass
+    return None
+
+
+def _pcd_choices(root):
+    choices = {}
+    for pattern in ('*/dense_pointcloud/*.pcd', '*/dense_pointcloud_ranges/*/*.pcd'):
+        for path in root.glob(pattern):
+            if path.is_file():
+                value = _pcd_integration_distance(path)
+                distance = str(value).removesuffix('.0') + ' m' if value is not None else '記録なし'
+                choices[f'{path.relative_to(root)} · Nvblox 統合距離 {distance}'] = path
+    return choices
+
+
+def _choose_max_depth(choose, min_depth, map_distance):
+    default = NUMBERS['max_depth'][0]
+    distances = {2., 3., 6., 8.}
+    if map_distance is not None:
+        distances.add(map_distance)
+    options = {f'{default:g} m（既定）': default} if default > min_depth else {}
+    for distance in sorted(distances - {default}):
+        if distance > min_depth:
+            options[str(distance).removesuffix('.0') + ' m'] = distance
+    custom = '距離を入力'
+    selection = choose('D455 の照合に使う最大奥行き', [*options, custom], preserve_order=True)
+    if selection == custom:
+        return _finite(input('D455 の最大奥行き [m]: ').strip())
+    return options[selection]
 
 
 def _inputs(args):
@@ -448,21 +487,23 @@ def _inputs(args):
         if args.bag is None:
             args.bag = Path(choose('rosbag', [str(p.parent) for p in Path('/data/record/rosbags').rglob('metadata.yaml')]))
         if args.pcd is None:
-            root = Path('/data/results/maps')
-            choices = [str(p) for pattern in ('*/dense_pointcloud/*.pcd', '*/dense_pointcloud_ranges/*/*.pcd')
-                       for p in root.glob(pattern)]
-            args.pcd = Path(choose('PCD', choices))
+            choices = _pcd_choices(MAPS)
+            args.pcd = choices[choose('PCD 地図', choices)]
         if args.backend is None:
             backend = choose('NDT', [
                 'both · PCL と NVIDIA cuNDT を比較', 'pcl-cuda · PCL と ATD CUDA NDT を比較',
                 'pcl · PCL のみ', 'cuda · ATD CUDA NDT のみ', 'cundt · NVIDIA cuNDT のみ',
             ])
             args.backend = backend.split()[0]
+        if args.max_depth is None:
+            args.max_depth = _choose_max_depth(choose, args.min_depth, _pcd_integration_distance(args.pcd))
         if args.initial_pose is None:
             fields = input('開始地点の map 座標 X [m] Y [m] YAW [rad]（空白区切り）: ').split()
             if len(fields) != 3:
                 raise ValueError('初期姿勢の x、y、ヨー角が必要です')
             args.initial_pose = [_finite(value) for value in fields]
+    if args.max_depth is None:
+        args.max_depth = NUMBERS['max_depth'][0]
     args.backend = args.backend or ('pcl' if args.vslam_run is not None else 'both')
     args.bag, args.pcd = args.bag.resolve(), args.pcd.resolve()
     if not (args.bag / 'metadata.yaml').is_file():

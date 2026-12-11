@@ -53,6 +53,49 @@ def _run_args(tmp_path):
              '--output', str(output), '--reference-tum', str(reference)], output)
 
 
+@pytest.mark.parametrize(('depth_args', 'selection', 'expected'), [
+    ([], '6 m', 6.),
+    ([], '距離を入力', 4.5),
+    (['--max-depth', '7'], None, 7.),
+])
+def test_ndt_tui_displays_map_range_and_selects_the_independent_input_range(
+        tmp_path, monkeypatch, depth_args, selection, expected):
+    from atd_localization import replay
+
+    bag = tmp_path / 'bag'
+    bag.mkdir()
+    (bag / 'metadata.yaml').touch()
+    maps = tmp_path / 'maps'
+    legacy = maps / 'track/dense_pointcloud/pointcloud_map.pcd'
+    variant = maps / 'track/dense_pointcloud_ranges/12m/pointcloud_map.pcd'
+    for path in (legacy, variant):
+        path.parent.mkdir(parents=True)
+        path.touch()
+    (variant.parent / 'metadata.json').write_text('{"integration_distance_m":12}')
+    prompts = []
+
+    def choose(label, choices, *, preserve_order=False):
+        prompts.append(label)
+        labels = list(choices)
+        if label == 'PCD 地図':
+            assert any(label.endswith('統合距離 記録なし') for label in labels)
+            return next(label for label in labels if label.endswith('統合距離 12 m'))
+        assert preserve_order and labels[0] == '4 m（既定）'
+        assert '12 m' in labels
+        return selection
+
+    monkeypatch.setattr(ndt_replay, 'MAPS', maps)
+    monkeypatch.setattr(ndt_replay.sys.stdin, 'isatty', lambda: True)
+    monkeypatch.setattr(replay, 'choose', choose)
+    monkeypatch.setattr('builtins.input', lambda _: '4.5')
+    args = ndt_replay._parser().parse_args([str(bag), '--backend', 'cuda',
+                                           '--initial-pose', '0', '0', '0', *depth_args])
+    ndt_replay._inputs(args)
+    assert args.pcd == variant
+    assert ndt_replay._common_parameters(args)['max_depth'] == expected
+    assert len(prompts) == (1 if depth_args else 2)
+
+
 def test_localization_map_uses_the_prior_for_acceptance_and_rejection(tmp_path):
     _samples(tmp_path, 'pcl')
     path = tmp_path / 'samples.csv'
@@ -243,6 +286,7 @@ def test_compare_runs_same_settings_count_rates_and_preserve_old_output(
     assert calls[0][1]['visualization_wait_for_subscribers'] is False
     report = json.loads((output / 'summary.json').read_text())
     assert report['outcome'] == 'completed'
+    assert report['settings']['max_depth'] == 4.
     assert report['odom_tum'] == str(source)
     assert report['odom_prior_sha256'] == ndt_replay._digest(prior)
     assert report['visualization']['rviz'] == 'unavailable'

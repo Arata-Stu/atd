@@ -49,6 +49,49 @@ const exclusionLabels: Record<string, string> = {
   motion_window_crosses_control_segment: '運動の推定区間が入力の切り替わりをまたぐ',
 };
 
+type PicoGyroTurn = {
+  start_s: number; end_s: number; duration_s: number; side: 'left' | 'right';
+  steering_raw_range: [number, number]; throttle_raw_range: [number, number];
+  gyro_yaw_rate_median_rps: number; gyro_heading_change_rad: number;
+  vo_motion_samples: number; vo_eligible_samples: number; vo_abs_yaw_difference_median_rps: number | null;
+};
+
+function PicoGyroTurns({runId}: {runId: string}) {
+  const [open, setOpen] = useState(false);
+  const [turns, setTurns] = useState<PicoGyroTurn[] | null>();
+  const [error, setError] = useState('');
+  useEffect(() => {
+    if (!open || turns !== undefined || error) return;
+    const request = new AbortController();
+    api<{analysis?: {pico_gyro_turns?: PicoGyroTurn[]}}>(
+      'calibration/runs/' + encodeURIComponent(runId) + '/summary.json', undefined, 'GET', request.signal)
+      .then(report => { if (!request.signal.aborted) setTurns(report.analysis?.pico_gyro_turns ?? null); })
+      .catch(e => { if (!request.signal.aborted) setError(e.message); });
+    return () => request.abort();
+  }, [open, runId, turns, error]);
+
+  return <details className="interval-evidence" onToggle={event => setOpen(event.currentTarget.open)}>
+    <summary>Pico 入力とジャイロで確認した旋回{turns ? ` · ${turns.length} 区間` : ''}</summary>
+    {open && (error ? <p role="alert">旋回の診断結果を読み込めません。{error}</p>
+      : turns === undefined ? <p role="status">読み込み中…</p>
+      : turns === null ? <p>この解析結果には旋回診断がありません。同じ bag を再解析すると確認できます。</p>
+      : turns.length === 0 ? <p>操舵・スロットルを保ち、同じ方向への回転が持続した区間はありません。</p>
+      : <>
+        <p>旋回方向と角度はジャイロから求めています。校正値の算出には VO 車速が必要です。</p>
+        <div className="candidate-table-wrap"><table aria-label="Pico とジャイロによる旋回区間">
+          <thead><tr><th>旋回</th><th>開始〜終了 (ROS 秒)</th><th>継続 (s)</th><th>CH1 raw</th><th>CH2 raw</th>
+            <th>ジャイロ Z 中央値 (rad/s)</th><th>旋回角 (°)</th><th>VO 応答採用点 / 運動点</th><th>VO とのヨーレート絶対差の中央値 (rad/s)</th></tr></thead>
+          <tbody>{turns.map(turn => <tr key={turn.start_s}>
+            <td>{turn.side === 'left' ? '左' : '右'}</td><td>{turn.start_s.toFixed(3)} 〜 {turn.end_s.toFixed(3)}</td>
+            <td>{turn.duration_s.toFixed(2)}</td><td>{turn.steering_raw_range.join('–')}</td><td>{turn.throttle_raw_range.join('–')}</td>
+            <td>{turn.gyro_yaw_rate_median_rps.toFixed(2)}</td><td>{(Math.abs(turn.gyro_heading_change_rad) * 180 / Math.PI).toFixed(1)}</td>
+            <td>{turn.vo_eligible_samples} / {turn.vo_motion_samples}</td><td>{turn.vo_abs_yaw_difference_median_rps?.toFixed(2) ?? '—'}</td>
+          </tr>)}</tbody>
+        </table></div>
+      </>)}
+  </details>;
+}
+
 function Result({ run, onOpenMap }: { run: CalibrationRun; onOpenMap: (id: string) => void }) {
   const root = '/api/calibration/runs/' + encodeURIComponent(run.id) + '/';
   const [imageError, setImageError] = useState(false);
@@ -59,6 +102,7 @@ function Result({ run, onOpenMap }: { run: CalibrationRun; onOpenMap: (id: strin
     {run.eligible_samples === 0 && <div className="inline-note"><Icon name="info" size={16}/><div>入力と車体運動を対応付けられた試料がありません。
       {reasons.length ? <ul aria-label="主な除外理由">{reasons.map(([reason, count]) => <li key={reason} title={reason}>{exclusionLabels[reason] ?? reason} · {count.toLocaleString()} 件</li>)}</ul>
         : 'summary.json の analysis.coverage.exclusion_reasons で除外理由を確認できます。'}</div></div>}
+    <PicoGyroTurns runId={run.id}/>
     <CalibrationCandidates runId={run.id} onOpenMap={onOpenMap}/>
     {imageError ? <p role="alert">応答図を読み込めませんでした。</p> :
       <a className="calibration-plot" href={root + 'response.png'} target="_blank" rel="noreferrer" aria-label="車両応答図を原寸で開く">

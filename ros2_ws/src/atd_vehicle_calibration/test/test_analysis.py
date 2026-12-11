@@ -34,6 +34,45 @@ def trajectory(times, **motion):
 
 
 class AnalysisTest(unittest.TestCase):
+    def test_held_pico_and_gyro_recover_turns_with_missing_or_wrong_vo(self):
+        times = [10. + i * .02 for i in range(101)]
+        bag = inputs(times)
+        bag['imu'] = [dict(stamp=stamp, segment=0, kind='gyro', vector_body=[0, 0, -.8 if stamp < 11. else .9])
+                      for stamp in times]
+        motion = dict(samples=[vo(stamp, yaw=-.7, tracking_valid=stamp >= 11.) for stamp in times])
+        rows, summary = analyze(bag, motion)
+        right, left = summary['pico_gyro_turns']
+        self.assertEqual((right['side'], left['side']), ('right', 'left'))
+        self.assertEqual(right['steering_raw_range'], [300, 300])
+        self.assertEqual(right['vo_motion_samples'], 0)
+        self.assertEqual(right['vo_eligible_samples'], 0)
+        self.assertIsNone(right['vo_abs_yaw_difference_median_rps'])
+        self.assertAlmostEqual(right['gyro_heading_change_rad'], -.8 * .98)
+        self.assertAlmostEqual(left['vo_abs_yaw_difference_median_rps'], 1.6)
+        self.assertFalse(any(row['valid'] for row in rows if row['stamp'] < 11.))
+        self.assertEqual({ep['turn_regime'] for ep in summary['episodes']}, {'right'})
+
+    def test_turn_diagnostics_do_not_bridge_command_or_gyro_breaks(self):
+        times = [10. + i * .02 for i in range(41)]
+        for break_kind in ('invalid', 'steering', 'throttle', 'gyro_gap', 'clock', 'straight'):
+            with self.subTest(break_kind=break_kind):
+                bag = inputs(times)
+                gyro = [dict(stamp=stamp, segment=0, kind='gyro', vector_body=[0, 0, .8]) for stamp in times]
+                if break_kind == 'invalid':
+                    bag['pico'][20]['active_path'] = 2
+                elif break_kind in ('steering', 'throttle'):
+                    for control in bag['pico'][20:]:
+                        control[break_kind + '_raw'] += 9
+                elif break_kind == 'gyro_gap':
+                    del gyro[18:22]
+                elif break_kind == 'clock':
+                    gyro[19], gyro[20] = gyro[20], gyro[19]
+                else:
+                    gyro[20]['vector_body'][2] = .0
+                bag['imu'] = gyro
+                _, summary = analyze(bag, trajectory(times, yaw=.8))
+                self.assertEqual(summary['pico_gyro_turns'], [])
+
     def test_actuator_candidates_reuse_sustained_manual_rows_and_matching_pwm(self):
         controls, reports, motion = [], [], []
         for phase, (speed, yaw, raw, servo, esc) in enumerate([

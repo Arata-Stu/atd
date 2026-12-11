@@ -143,6 +143,56 @@ def _pico_reason(sample):
     return ''
 
 
+def _held_turns(pico, imu, max_sync_s, turn_rate_rps, duration_s, tolerance):
+    """Find held commands and same-direction turns on the gyro clock."""
+    raw_fields = ('steering_raw', 'throttle_raw')
+    for key, samples in imu.groups.items():
+        segment, kind = key
+        if kind != 'gyro' or key in imu.bad_groups:
+            continue
+        group, bounds, previous_key = [], (), None
+        for sample in samples:
+            stamp, yaw = sample['stamp'], sample['vector_body'][2]
+            matched, _ = pico.at(stamp, max_sync_s) if abs(yaw) > turn_rate_rps else (None, '')
+            current_key, raw = None, ()
+            if matched:
+                control, _, chunk, chunk_id = matched
+                if control['segment'] == segment and stamp <= chunk['times'][-1] and not _pico_reason(control):
+                    current_key = (chunk_id, 'left' if yaw > 0. else 'right')
+                    raw = tuple(control[field] for field in raw_fields)
+            combined = tuple((min(lo, value), max(hi, value)) for (lo, hi), value in zip(bounds, raw))
+            if group and (current_key != previous_key or stamp - group[-1][0] > max_sync_s + 1e-9
+                          or any(hi - lo > tolerance for lo, hi in combined)):
+                if len(group) > 1 and group[-1][0] - group[0][0] + 1e-9 >= duration_s:
+                    yield previous_key[1], group, bounds
+                group, bounds = [], ()
+            if current_key is not None:
+                bounds = combined if group else tuple((value, value) for value in raw)
+                group.append((stamp, yaw))
+            previous_key = current_key
+        if len(group) > 1 and group[-1][0] - group[0][0] + 1e-9 >= duration_s:
+            yield previous_key[1], group, bounds
+
+
+def _turn_diagnostics(rows, pico, imu, max_sync_s, turn_rate_rps, duration_s, tolerance):
+    vo = [row for row in rows if row['motion_valid']]
+    times = [row['stamp'] for row in vo]
+    intervals = []
+    for side, group, (steering, throttle) in _held_turns(pico, imu, max_sync_s, turn_rate_rps, duration_s, tolerance):
+        start, end = group[0][0], group[-1][0]
+        motion = vo[bisect_left(times, start):bisect_right(times, end)]
+        differences = [abs(row['gyro_minus_vo_yaw_rate_rps']) for row in motion
+                       if row['gyro_minus_vo_yaw_rate_rps'] is not None]
+        heading_change = math.fsum((b[0] - a[0]) * (a[1] + b[1]) / 2. for a, b in zip(group, group[1:]))
+        intervals.append(dict(start_s=start, end_s=end, duration_s=end-start, side=side,
+                              steering_raw_range=list(steering), throttle_raw_range=list(throttle),
+                              gyro_samples=len(group), gyro_yaw_rate_median_rps=median(yaw for _, yaw in group),
+                              gyro_heading_change_rad=heading_change, vo_motion_samples=len(motion),
+                              vo_eligible_samples=sum(row['valid'] for row in motion),
+                              vo_abs_yaw_difference_median_rps=median(differences) if differences else None))
+    return sorted(intervals, key=lambda interval: interval['start_s'])
+
+
 def _gravity_body(orientation, gravity):
     if gravity is None or not _vector(orientation, 4):
         return None
@@ -446,5 +496,7 @@ def analyze(bag, motion, *, wheelbase_m=None, max_sync_s=0.05, max_gap_s=0.2, mi
                        samples=len(group)) for identifier, group in segment_rows.items()], episodes=episodes)
     summary['responses'] = _tables(rows, episodes, raw_bin_width, edges, min_speed_mps, steady_accel_mps2)
     summary['actuator_candidates'] = actuator_candidates(rows, pwm.reports, wheelbase_m, min_speed_mps)
+    summary['pico_gyro_turns'] = _turn_diagnostics(rows, pico, imu, max_sync_s, turn_rate_rps,
+                                                  min_regime_duration_s, raw_stability_tolerance)
     summary['validation'] = _validation(summary, reference_summary)
     return rows, summary

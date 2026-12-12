@@ -242,7 +242,8 @@ run_from_menu() {
                          saved-map '保存地図で自己位置を検証（ステレオ・等速・RViz 表示可）'
                          rgbd 'RGB-D（左右 IR＋Depth・RViz）')
             fi
-            options+=(ndt 'NDT 比較（D455 Depth・PCD・RViz）') ;;
+            options+=(ndt 'NDT 比較（D455 Depth・PCD・RViz）'
+                      ndt-experiment 'NDT 条件比較（照合距離・セル幅・PCD）') ;;
         display)
             options=(status '現在の設定を表示' cui '次回起動を CUI に設定' gui '次回起動を GUI に設定') ;;
         performance)
@@ -294,6 +295,7 @@ run_from_menu() {
             esac
             "$@" "${options[@]}" ;;
         replay/ndt) "$@" ndt ;;
+        replay/ndt-experiment) "$@" ndt --experiment ;;
         replay/*) "$@" --tracking "$action" ;;
         hotspot/2.4|hotspot/5) "$@" on --band "$action" ;;
         performance/check) "$@" --check ;;

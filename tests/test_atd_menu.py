@@ -357,6 +357,8 @@ exit 130
                 self.menu(picks=['replay', 'back', 'replay', 'ndt', 'quit'],
                           MENU_TEST_HOST=host, MENU_TEST_CONTAINER='1')
                 self.assert_call(*command)
+                self.menu('replay', picks=['ndt-experiment'], MENU_TEST_HOST=host, MENU_TEST_CONTAINER='1')
+                self.assert_call(*command, '--experiment')
         self.menu('replay', picks=['vo'], MENU_TEST_HOST='jetson', MENU_TEST_CONTAINER='1')
         self.assertFalse(self.calls.exists())
 

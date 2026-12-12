@@ -336,6 +336,9 @@ def summarize(frames, manifest, reference=None, max_reference_gap_ns=200_000_000
     attempted = sum('solve_ms' in frame.timings for frame in rows)
     stamps = sorted({frame.identity[1] for frame in rows if frame.identity[1] > 0})
     bag_hz = (len(stamps) - 1) * 1e9 / (stamps[-1] - stamps[0]) if len(stamps) > 1 else None
+    accepted_stamps = sorted({frame.identity[1] for frame in rows
+                              if frame.pose is not None and frame.identity[1] > 0})
+    gap_boundaries = stamps[:1] + accepted_stamps + stamps[-1:]
     return {
         'manifest': manifest,
         'counts': {'published': published, 'received': received, 'attempted': attempted,
@@ -344,6 +347,7 @@ def summarize(frames, manifest, reference=None, max_reference_gap_ns=200_000_000
         'status_counts': dict(sorted(Counter(frame.status for frame in rows).items())),
         'common_gate_counts': dict(sorted(Counter(frame.common_gate for frame in rows).items())),
         'accepted_fraction': accepted / published,
+        'max_correction_gap_s': max((b - a for a, b in zip(gap_boundaries, gap_boundaries[1:])), default=0) / 1e9,
         'hz': {'depth_stamp': bag_hz, 'published_wall': published / elapsed, 'received_wall': received / elapsed,
                'attempted_wall': attempted / elapsed, 'accepted_wall': accepted / elapsed},
         'latency_ms': {name: _stats(frame.timings[name] for frame in rows if name in frame.timings)
@@ -403,8 +407,20 @@ def _parser():
         prog='atd replay ndt', description='保存済み PCD に D455 Depth の点群を照合し NDT の結果を比較します。')
     parser.add_argument('bag', nargs='?', type=Path, metavar='BAG', help='コンテナ内の rosbag ディレクトリ')
     parser.add_argument('pcd', nargs='?', type=Path, metavar='PCD', help='コンテナ内の map 座標の XYZ PCD')
-    parser.add_argument('--map-report', type=Path, metavar='RUN',
-                        help='保存済み replay の採否マップと格子ごとの集計を生成')
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--map-report', type=Path, metavar='RUN',
+                      help='保存済み replay の採否マップと格子ごとの集計を生成')
+    mode.add_argument('--pcd-report', type=Path, metavar='PCD',
+                      help='ATD の PCD の点間隔と NDT セル内の点数を集計（bag 不要）')
+    mode.add_argument('--experiment', action='store_true', help='対話で NDT の比較条件を指定')
+    mode.add_argument('--sweep-max-depth', type=float, nargs='+', metavar='M',
+                      help='同じ PCD で照合上限を順に比較')
+    mode.add_argument('--sweep-resolution', type=float, nargs='+', metavar='M',
+                      help='同じ PCD で NDT のセル幅を順に比較')
+    mode.add_argument('--sweep-maps', type=Path, nargs='+', metavar='PCD',
+                      help='同じ照合条件で基準 PCD と追加の PCD を比較')
+    parser.add_argument('--from-run', type=Path, metavar='RUN',
+                        help='既存の replay 結果から bag・PCD・初期姿勢・設定を再利用')
     parser.add_argument('--vslam-run', type=Path, metavar='RUN',
                         help='記録済み RPM＋IMU EKF を NDT で補正し、同じ bag の cuVSLAM 検証結果と比較')
     parser.add_argument('--map-cell-size', type=float, default=.5, metavar='METERS',
@@ -441,14 +457,19 @@ def _parser():
     return parser
 
 
-def _pcd_integration_distance(path):
+def _pcd_metadata(path):
     try:
-        value = json.loads((path.parent / 'metadata.json').read_text(encoding='utf-8')).get('integration_distance_m')
-        if type(value) in (float, int) and math.isfinite(value) and value > 0:
-            return float(value)
-    except (AttributeError, OSError, ValueError, OverflowError):
+        info = json.loads((path.parent / 'metadata.json').read_text(encoding='utf-8'))
+        if isinstance(info, dict):
+            return info
+    except (OSError, ValueError):
         pass
-    return None
+    return {}
+
+
+def _pcd_integration_distance(path):
+    value = _pcd_metadata(path).get('integration_distance_m')
+    return float(value) if type(value) in (float, int) and 0 < value < math.inf else None
 
 
 def _pcd_choices(root):
@@ -464,7 +485,7 @@ def _pcd_choices(root):
 
 def _choose_max_depth(choose, min_depth, map_distance):
     default = NUMBERS['max_depth'][0]
-    distances = {2., 3., 6., 8.}
+    distances = {2., 3., 5., 6., 8.}
     if map_distance is not None:
         distances.add(map_distance)
     options = {f'{default:g} m（既定）': default} if default > min_depth else {}
@@ -678,6 +699,11 @@ def _run_backend(name, output, settings, library, environment, reference, max_ga
 
 def run(args):
     _inputs(args)
+    status, _, _ = _run_validated(args)
+    return status
+
+
+def _run_validated(args):
     if args.vslam_run is not None and args.odom_tum is not None:
         raise ValueError('--vslam-run は bag に記録された EKF odom を使います。--odom-tum は指定できません')
     reference = read_tum(args.reference_tum) if args.reference_tum else None
@@ -768,16 +794,176 @@ def run(args):
                 rviz.wait()
             except KeyboardInterrupt:
                 pass  # 結果保存後の Ctrl+C は表示のみ終了する。
+    return (0 if complete else 1), result, frames
+
+
+def _replay_defaults(path):
+    report = json.loads((path / 'summary.json').read_text(encoding='utf-8'))
+    if report.get('schema') != 'atd-ndt-replay-v1':
+        raise ValueError('--from-run に NDT replay の結果ディレクトリを指定してください')
+    saved = report['settings']
+    backends = tuple(report['backends'])
+    backend = backends[0] if len(backends) == 1 else next(
+        (name for name, pair in COMPARISONS.items() if set(pair) == set(backends)), None)
+    defaults = {key: saved[key] for key in (*TOPICS, *NUMBERS, 'initial_z') if key in saved}
+    defaults.update(bag=Path(saved['bag_path']), pcd=Path(saved['map_path']), backend=backend,
+                    initial_pose=[saved[f'initial_{axis}'] for axis in ('x', 'y', 'yaw')])
+    for key in ('odom_tum', 'reference_tum'):
+        if report.get(key):
+            defaults[key] = Path(report[key])
+    if report.get('vslam_source'):
+        defaults['vslam_run'] = Path(report['vslam_source']['path'])
+    if report.get('reference_max_gap_s') is not None:
+        defaults['reference_max_gap'] = report['reference_max_gap_s']
+    if 'domain' in report:
+        defaults['domain'] = report['domain']
+    return defaults
+
+
+def _choose_experiment_axis(args):
+    if not sys.stdin.isatty():
+        raise ValueError('--experiment は対話端末で実行してください')
+    from .replay import choose
+
+    axes = {'D455 の最大奥行き': ('sweep_max_depth', '4 5 6'),
+            'NDT のボクセル幅': ('sweep_resolution', '0.25 0.35 0.50')}
+    map_axis = '地図（生成済み PCD）'
+    axis = choose('比較する設定', [*axes, map_axis], preserve_order=True)
+    if axis == map_axis:
+        return True
+    key, defaults = axes[axis]
+    values = input(f'{axis} [m]（空白区切り、Enter で {defaults}）: ').split()
+    setattr(args, key, [_finite(value) for value in values or defaults.split()])
+    return False
+
+
+def _experiment_cases(args):
+    if args.sweep_maps is not None:
+        maps = [args.pcd, *(path.resolve() for path in args.sweep_maps)]
+        sources = set()
+        for path in maps:
+            if path.suffix.lower() != '.pcd' or not path.is_file():
+                raise ValueError(f'照合用 PCD がありません: {path}')
+            info = _pcd_metadata(path)
+            if info.get('frame', 'map') != 'map':
+                raise ValueError(f'PCD は map 座標である必要があります: {path}')
+            sources.add(info.get('frames_meta_sha256') or '')
+        if len(sources) != 1 or '' in sources:
+            print('PCD の生成元が一致することを確認できません。地図原点・向きと生成元を確認してください。',
+                  file=sys.stderr)
+        return 'pcd', maps
+    if args.sweep_resolution is not None:
+        return 'resolution', args.sweep_resolution
+    return 'max_depth', args.sweep_max_depth
+
+
+def experiment(args):
+    args.backend = args.backend or 'cuda'
+    if args.backend not in BACKENDS:
+        raise ValueError('条件比較では --backend cuda、pcl、cundt のいずれかを指定してください')
+    args.visualization = 'off'
+    choose_map = args.experiment and _choose_experiment_axis(args)
+    if args.sweep_max_depth is not None:
+        args.max_depth = args.sweep_max_depth[0]
+    _inputs(args)
+    if choose_map:
+        from .replay import choose
+
+        choices = {label: pcd for label, pcd in _pcd_choices(MAPS).items() if pcd.resolve() != args.pcd}
+        if not choices:
+            raise ValueError('比較用の PCD がありません。Web の地図作成で別の統合距離の PCD を作成してください')
+        args.sweep_maps = [choices[choose('比較先 PCD（同じ map 座標）', choices)]]
+    field, values = _experiment_cases(args)
+    if len(set(values)) < 2 or len(set(values)) != len(values):
+        raise ValueError('異なる比較条件を2つ以上指定してください')
+    if field != 'pcd' and any(not math.isfinite(value) or
+                              value <= (args.min_depth if field == 'max_depth' else 0.) for value in values):
+        raise ValueError('比較に使う奥行きまたはセル幅が範囲外です')
+
+    output = (args.output or (RUNS / f'experiment-{uuid4().hex[:8]}')).resolve()
+    output.mkdir(parents=True, exist_ok=False)
+    table = output / 'experiment.csv'
+    columns = ('condition', 'outcome', 'map_path', 'map_integration_m', 'map_voxel_m', 'max_depth_m',
+               'ndt_resolution_m', 'published', 'attempted', 'accepted', 'accepted_fraction_of_published', 'accepted_hz',
+               'max_correction_gap_s', 'scan_points_p50', 'inlier_fraction_p50', 'inlier_rmse_m_p95',
+               'geometry_ratio_p50',
+               'solve_ms_p95', 'publish_to_result_ms_p95', 'same_frames_as_first', 'status_counts', 'summary')
+    print(f'NDT 条件比較（{args.backend}・RViz OFF） · {table}', flush=True)
+    baseline_frames = None
+    complete = True
+    with table.open('x', encoding='utf-8', newline='') as stream:
+        writer = csv.DictWriter(stream, fieldnames=columns)
+        writer.writeheader()
+        stream.flush()
+        for index, value in enumerate(values, 1):
+            case = argparse.Namespace(**vars(args))
+            setattr(case, field, value)
+            case.output = output / f'{index:02d}'
+            print(f'[{index}/{len(values)}] {field} = {value}', flush=True)
+            status, report, frames = _run_validated(case)
+            identities = frames.get(case.backend)
+            if index == 1:
+                baseline_frames = identities.keys() if identities is not None else None
+            same_frames = identities is not None and baseline_frames == identities.keys()
+            complete &= status == 0 and same_frames
+            backend = report['backends'][case.backend]
+            counts, quality, latency = (backend.get(key, {}) for key in ('counts', 'quality', 'latency_ms'))
+            info = _pcd_metadata(case.pcd)
+            writer.writerow(dict(
+                condition=index, outcome=report['outcome'], map_path=case.pcd,
+                map_integration_m=info.get('integration_distance_m'), map_voxel_m=info.get('voxel_size_m'),
+                max_depth_m=case.max_depth, ndt_resolution_m=case.resolution,
+                **{key: counts.get(key) for key in ('published', 'attempted', 'accepted')},
+                accepted_fraction_of_published=backend.get('accepted_fraction'),
+                accepted_hz=backend.get('hz', {}).get('accepted_wall'),
+                max_correction_gap_s=backend.get('max_correction_gap_s'),
+                scan_points_p50=(quality.get('points') or {}).get('p50'),
+                inlier_fraction_p50=(quality.get('inlier_fraction') or {}).get('p50'),
+                inlier_rmse_m_p95=(quality.get('inlier_rmse_m') or {}).get('p95'),
+                geometry_ratio_p50=(quality.get('geometry_ratio') or {}).get('p50'),
+                solve_ms_p95=(latency.get('solve_ms') or {}).get('p95'),
+                publish_to_result_ms_p95=(latency.get('publish_to_result_ms') or {}).get('p95'),
+                same_frames_as_first=same_frames,
+                status_counts=json.dumps(backend.get('status_counts', {})),
+                summary=f'{case.output.name}/summary.json'))
+            stream.flush()
+    if not complete:
+        print('未完了の条件または基準と異なる Depth フレームがあります。各条件の summary.json を確認してください。',
+              file=sys.stderr)
+    print(f'条件比較結果 {table}', flush=True)
     return 0 if complete else 1
 
 
 def main(argv=None):
-    args = _parser().parse_args(argv)
+    argv = sys.argv[1:] if argv is None else argv
+    parser = _parser()
+    args = parser.parse_args(argv)
     try:
+        if args.from_run is not None:
+            if args.map_report is not None or args.pcd_report is not None:
+                raise ValueError('--from-run は再生・条件比較に指定してください')
+            defaults = _replay_defaults(args.from_run)
+            if any(flag == '--odom-topic' or flag.startswith('--odom-topic=') for flag in argv):
+                defaults.pop('odom_tum', None)
+            parser.set_defaults(**defaults)
+            args = parser.parse_args(argv)
+        if args.pcd_report is not None:
+            from .ndt_map_metrics import pcd_metrics
+
+            if args.bag or args.pcd:
+                raise ValueError('--pcd-report には PCD だけを指定してください')
+            resolutions = sorted({args.resolution, .25, .35, .50})
+            report = pcd_metrics(args.pcd_report, resolutions)
+            print(json.dumps(dict(map_path=str(args.pcd_report), metadata=_pcd_metadata(args.pcd_report), **report),
+                             ensure_ascii=False, indent=2))
+            return 0
         if args.map_report is not None:
             if args.bag or args.pcd:
                 raise ValueError('--map-report には保存済み結果ディレクトリだけを指定してください')
             return map_report(args.map_report, args.map_cell_size)
+        if args.experiment or any(values is not None for values in
+                                  (args.sweep_max_depth, args.sweep_resolution, args.sweep_maps)):
+            return experiment(args)
         return run(args)
     except (OSError, ValueError, EOFError, KeyError, TypeError) as error:
         print(f'atd replay ndt: {error}', file=sys.stderr)

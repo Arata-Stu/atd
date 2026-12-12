@@ -24,6 +24,7 @@ while (($#)); do
 Linux Notebook の Isaac ROS コンテナで cuVSLAM と RViz を起動し、rosbag を再生します。
 対話端末の atd replay では、VO・VIO・RGB-D による RViz 再生、または保存地図での自己位置検証を選べます。
 Linux Notebook と Jetson では「NDT 比較」を選べます。点群の可視化は既定で有効です。
+「NDT 条件比較」では、地図・照合距離・NDT のセル幅を一項目ずつ変えて再生できます。
 詳しくは atd replay ndt --help を参照してください。
 BAG を省略すると対話端末で記録を選べます。直接指定する場合はコンテナ内の bag パスを使います。
 RViz では cuVSLAM の直近の推定姿勢を橙の矢印で表示します。Gazebo の正解軌跡は青で重ねます。

@@ -241,6 +241,8 @@ atd replay ndt BAG PCD --initial-pose X Y YAW --duration 20 --backend pcl-cuda -
 
 既定の `--visualization on` では、PCD 地図（灰）、オドメトリ初期値で置いた Depth 点群（橙）、NDT 照合後に採用した点群（青緑）または棄却した候補点群（赤）を `map` 座標の `PointCloud2` として配信する。画面出力と `rviz2` が使える ATD コンテナでは、同じ ROS domain で専用の RViz が開く。初期姿勢の付近を中心に表示し、Displays でレイヤーを個別に切り替え、Views の `Overhead` で俯瞰表示にできる。画面出力のない環境では、可視化が有効な間は同じホスト内の ROS domain に点群を配信する。
 
+橙・青緑・赤は同じフレームの Depth を異なる姿勢で置いたもの。赤は候補姿勢全体の棄却を表す。有効な候補が得られないフレームには照合後の点群がない。
+
 性能計測や画面なしで実行するときは、TUI と同じ入口に `--visualization off` を渡す。点群メッセージの生成・配信と RViz の起動を省く。C++ ノードの起動パラメータ `visualization` は既定 `false` で、`atd replay ndt` が有効にする。可視化の有無は `summary.json` に残る。
 
 ```bash
@@ -257,6 +259,27 @@ atd replay ndt --visualization off
 - `publish_to_result_ms` は、型付き Depth の発行直前から判定完了までの経過。bag の CDR 復元時間、投影、照合、共通採否判定も個別に記録する。点群の配信は判定後に行い、可視化を有効にした等速再生の実効 Hz には描画・配信負荷の影響がありうる。カメラ露光時刻からの実機遅延は別途測る。
 - Depth 発行側と購読側を同一プロセスに置き、intra-process 購読者数、メッセージと画素バッファのアドレス一致数を記録する。現段階では Depth の CDR 復元と XYZ への変換はホストで行う。cuNDT では静的地図を初回に転送し、各フレームの間引き済み点群・初期姿勢を送って変換行列を読み戻す。バイト数はアダプターが実行した明示的な転送分を表す。
 - ATD CUDA NDT の `solve_ms` は GPU 評価、評価結果の読み戻し、CPU の姿勢更新を含む。CUDA イベントで計測した `download_ms` はその内数。ホストからの点群転送は `upload_ms` に記録し、姿勢はカーネル引数で渡す。
+
+### 地図と照合の設定を比較する
+
+`atd` → `replay` →「NDT 条件比較」で、最大奥行き、NDT のボクセル幅、生成済み PCD のいずれかを選ぶ。比較は同じ bag、オドメトリ、開始姿勢で順番に実行する。通常の「NDT 比較」は引き続き RViz が既定で、条件比較では RViz を起動しない。条件比較のバックエンドは既定で ATD CUDA NDT。PCL や cuNDT で試す場合は `--backend pcl` または `--backend cundt` を指定する。
+
+以下の `RUN` は元の `summary.json` を含む NDT replay の結果ディレクトリ。既存の設定を読み、追加の引数で変更できる。地図の比較は元の PCD を基準にする。別々に作った地図を指定するときは同じ map 原点・向きであることを確認する。
+
+```bash
+atd replay ndt --from-run "$RUN" --sweep-max-depth 4 5 6
+atd replay ndt --from-run "$RUN" --max-depth 4 --sweep-resolution 0.25 0.35 0.50
+atd replay ndt --from-run "$RUN" --max-depth 4 --sweep-maps "$OTHER_PCD"
+atd replay ndt --pcd-report "$PCD"
+```
+
+`experiment.csv` に、地図の統合距離・PCD 間引き幅（地図のメタデータにある場合）、比較条件、採用率、採用 Hz、採否の内訳、遅延、重なり率と幾何拘束の指標を並べる。採用率の分母は Depth 発行件数。補正なしの最長区間は、最初・最後の Depth 時刻を含む bag 時刻で集計する。各条件の `summary.json` と `samples.csv` も保存する。基準と同じ Depth フレームで再生できたかは `same_frames_as_first` を見る。
+
+Web の地図作成では、保存ステレオから FoundationStereo が奥行きを推定し、Nvblox に統合する。比較用 PCD は同じ地図で「Nvblox 統合距離」を変えて生成する。保存された PCD には、メッシュ頂点を 5 cm の空間格子ごとに最大 1 点残す。実際の点間隔はメッシュ頂点の分布に依存する。
+
+`--pcd-report` は ATD 生成の binary XYZ PCD から最近傍距離の p50/p90 と占有セルのうち 6 点以上ある割合を出す。ホストから読める PCD は ROS や bag の準備なしで確認できる。最近傍は最大 2,048 点を抽出し、各点から 25 cm 以内を PCD 全体で探索する。範囲内で得られない分位値は `null`。6 点は ATD CUDA NDT の地図分布を作るための最低点数で、平面内の移動やヨーを拘束できるかは照合時の幾何指標を確認する。
+
+D455 の再生では照合の上限 4 m を基準に、5 m・6 m で重なりや補正の空白が改善するかを見る。メーカーの推奨動作範囲は 0.6〜6 m。4 m 以下の深度品質仕様は HD 解像度の中央 80% ROI に対する工場条件の値なので、車載設定での精度は既知距離の平面を撮って確認する。車両と照明条件を固定して距離を変え、有効率、奥行きの偏り、平面残差とフレーム間のばらつきを測る。 [RealSense D450 シリーズ](https://www.realsenseai.com/products/450-series/) · [D400 データシート 表4-15](https://www.realsenseai.com/wp-content/uploads/2026/03/RealSense-D400-Series-Datasheet-Mar-2026.pdf#page=85)
 
 ### 地図上で NDT が弱い区間を確認する
 

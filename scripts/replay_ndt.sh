@@ -5,9 +5,9 @@ set -euo pipefail
 root="$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
 source "$root/scripts/lib/detect_host.sh"
 
-if [[ "${1:-}" = --help || "${1:-}" = -h ]]; then
+if [[ "${1:-}" = --help || "${1:-}" = -h || ( "${1:-}" = --pcd-report && -f "${2:-}" ) ]]; then
     export PYTHONPATH="$root/ros2_ws/src/atd_localization${PYTHONPATH:+:$PYTHONPATH}"
-    exec python3 -m atd_localization.ndt_replay --help
+    exec python3 -m atd_localization.ndt_replay "$@"
 fi
 
 dry_run=false

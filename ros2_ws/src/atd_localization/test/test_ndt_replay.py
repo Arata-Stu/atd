@@ -336,6 +336,68 @@ def test_cuda_only_runs_without_vendor_library(tmp_path, monkeypatch):
     assert report['comparison'] is None
 
 
+@pytest.mark.parametrize('axis', ['max_depth', 'resolution', 'map_path'])
+def test_experiment_reuses_run_and_changes_only_one_setting(tmp_path, monkeypatch, axis):
+    argv, baseline = _run_args(tmp_path)
+    variant = tmp_path / 'other' / 'pointcloud_map.pcd'
+    variant.parent.mkdir()
+    variant.write_text('other PCD')
+    for path, distance in ((Path(argv[1]), 10), (variant, 4)):
+        (path.parent / 'metadata.json').write_text(json.dumps({
+            'frame': 'map', 'frames_meta_sha256': 'same keyframes',
+            'integration_distance_m': distance, 'voxel_size_m': .05,
+        }))
+    calls = []
+
+    def replay(command, **kwargs):
+        config = {key: json.loads(value) for key, value in
+                  (item.split(':=', 1) for item in command[6::2])}
+        output = Path(config.pop('output_dir'))
+        assert not config['visualization']
+        calls.append(config)
+        _samples(output, config['backend'])
+        return subprocess.CompletedProcess(command, 0)
+
+    monkeypatch.setattr(ndt_replay.subprocess, 'run', replay)
+    argv.extend(('--backend', 'cuda', '--visualization', 'off', '--duration', '20'))
+    assert ndt_replay.main(argv) == 0
+    root = tmp_path / 'experiment'
+    flags, expected = {
+        'max_depth': (['--sweep-max-depth', '4', '6'], [4., 6.]),
+        'resolution': (['--sweep-resolution', '.25', '.35'], [.25, .35]),
+        'map_path': (['--sweep-maps', str(variant)], [argv[1], str(variant)]),
+    }[axis]
+    assert ndt_replay.main(['--from-run', str(baseline), '--output', str(root), *flags]) == 0
+    assert [call[axis] for call in calls[1:]] == expected
+    assert all({key: value for key, value in call.items() if key != axis} ==
+               {key: value for key, value in calls[0].items() if key != axis} for call in calls[1:])
+    with (root / 'experiment.csv').open() as stream:
+        first, second = list(csv.DictReader(stream))
+    assert first['same_frames_as_first'] == second['same_frames_as_first'] == 'True'
+    assert first['max_correction_gap_s'] == '0.1'
+    assert second['accepted_fraction_of_published'] == '0.5'
+    assert second['map_integration_m'] == ('4' if axis == 'map_path' else '10')
+    assert (root / second['summary']).is_file()
+
+
+def test_experiment_reports_different_frame_sets(tmp_path, monkeypatch):
+    argv, output = _run_args(tmp_path)
+
+    def replay(command, **kwargs):
+        config = {key: json.loads(value) for key, value in
+                  (item.split(':=', 1) for item in command[6::2])}
+        shift = 0 if config['max_depth'] == 4. else 1_000
+        _samples(Path(config['output_dir']), 'cuda', second_stamp=1_100_000_000 + shift)
+        return subprocess.CompletedProcess(command, 0)
+
+    monkeypatch.setattr(ndt_replay.subprocess, 'run', replay)
+    assert ndt_replay.main([*argv, '--sweep-max-depth', '4', '6']) == 1
+    with (output / 'experiment.csv').open() as stream:
+        first, second = list(csv.DictReader(stream))
+    assert first['same_frames_as_first'] == 'True'
+    assert second['same_frames_as_first'] == 'False'
+
+
 def test_unavailable_gpu_is_reported_without_falling_back(tmp_path, monkeypatch, capsys):
     argv, output = _run_args(tmp_path)
 

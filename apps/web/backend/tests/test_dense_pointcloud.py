@@ -14,6 +14,7 @@ from atd_api.offline import blank
 from atd_api.store import atomic_json, read_json
 from atd_processing.dense_pointcloud import export_pointcloud
 from atd_processing.occupancy_metadata import publish_metadata
+from atd_processing.realsense_map_depth import REQUIRED_TOPICS
 
 
 def read_xyz_pcd(path):
@@ -22,6 +23,84 @@ def read_xyz_pcd(path):
     points = np.frombuffer(data, dtype='<f4').reshape(-1, 3)
     assert f'POINTS {len(points)}\n'.encode() in header
     return points
+
+
+def test_realsense_jobs_use_recorded_depth_and_keep_foundationstereo_pcd(tmp_path, monkeypatch):
+    import yaml
+
+    app = create_app(tmp_path / 'record', tmp_path / 'results', tmp_path / 'static')
+    client = TestClient(app)
+    store = app.state.store
+    bag = store.record_root / 'source'
+    bag.mkdir(parents=True)
+    metadata = bag / 'metadata.yaml'
+
+    def record_topics(names):
+        metadata.write_text(yaml.safe_dump({'rosbag2_bagfile_information': {
+            'storage_identifier': 'mcap',
+            'topics_with_message_count': [
+                {'topic_metadata': {'name': name, 'type': REQUIRED_TOPICS[name]}, 'message_count': 1}
+                for name in names],
+        }}))
+        doc['source']['metadata_sha256'] = sha256(metadata.read_bytes()).hexdigest()
+        atomic_json(folder / 'hdmap/map.json', doc)
+
+    doc = dict(blank('track'), source={'kind': 'nvidia_offline', 'bag': 'source',
+                                      'inputs': {'left_frame': 'camera_infra1_optical_frame'}})
+    folder = store.maps_root / 'track'
+    nvidia = folder / 'nvidia'
+    frames = nvidia / occupancy.FRAMES
+    atomic_json(frames, {'original': 'saved keyframes'})
+    (frames.parent / 'left.png').touch()
+    (nvidia / 'poses').mkdir()
+    (nvidia / 'poses' / 'keyframe_pose_optimized.tum').touch()
+    legacy = folder / occupancy.DENSE_DIRECTORY / occupancy.PCD
+    atomic_json(legacy.with_name('metadata.json'), dict(frame='map', point_count=1))
+    legacy.write_bytes(b'foundationstereo')
+    record_topics([])
+    monkeypatch.setattr(occupancy.shutil, 'which', lambda _: '/opt/ros/lyrical/bin/ros2')
+    monkeypatch.delenv('ISAAC_ROS_WS', raising=False)
+    route = '/api/maps/track/dense-pointcloud'
+    assert '必要な記録がありません' in client.get(route, params={'depth_source': 'realsense'}).json()['issue']
+    record_topics(REQUIRED_TOPICS)
+    assert client.get(route, params={'depth_source': 'realsense'}).json()['ready']
+    assert client.get(route + '/file', params={'depth_source': 'realsense'}).status_code == 404
+    queued = {}
+
+    def start(action, payload, resources, title):
+        assert action == 'dense_pointcloud'
+        queued.update(payload)
+        return {'id': 'job'}
+
+    monkeypatch.setattr(app.state.jobs, 'start', start)
+    assert client.post(route, json={'revision': 1, 'depth_source': 'realsense'}).status_code == 200
+    assert queued['depth_source'] == 'realsense'
+
+    def external(args, ros=False, env=None):
+        if args[0] == '/usr/bin/python3':
+            assert ros and Path(args[1]).name == 'realsense_map_depth.py'
+            assert args[2:4] == [str(bag), str(frames)]
+            assert args[5:] == ['camera_infra1_optical_frame', 'mcap']
+            run = Path(args[4])
+            assert (run / 'poses' / 'keyframe_pose_optimized.tum').is_file()
+            atomic_json(run / 'realsense_depth.json', {'matched_keyframes': 3})
+        else:
+            assert args[-2:] == ['--steps_to_run', 'occupancy']
+            assert not any('foundationstereo' in arg for arg in args)
+            run = Path(next(arg.split('=', 1)[1] for arg in args if arg.startswith('--map_dir=')))
+            (run / occupancy.MAP_MESH).write_text(
+                'ply\nformat ascii 1.0\nelement vertex 1\nproperty float x\n'
+                'property float y\nproperty float z\nend_header\n1.0 2.0 3.0\n')
+
+    task = SimpleNamespace(check=lambda: None, log=lambda _: None, run=external)
+    assert worker.execute(store, task, 'dense_pointcloud', queued)['point_count'] == 1
+    status = client.get(route, params={'depth_source': 'realsense'}).json()
+    assert status['available_distances_m'] == [4.]
+    assert status['cloud']['depth_source'] == 'realsense'
+    assert status['cloud']['depth_association'] == {'matched_keyframes': 3}
+    assert client.get(route + '/file').content == b'foundationstereo'
+    assert client.get(route + '/file', params={'depth_source': 'realsense'}).content.startswith(b'# .PCD')
+    assert read_json(frames) == {'original': 'saved keyframes'}
 
 
 def test_nvblox_ascii_mesh_keeps_surface_vertices_in_metric_voxels(tmp_path):

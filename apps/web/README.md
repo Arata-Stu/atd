@@ -123,13 +123,15 @@ Notebook ホストで `atd gazebo bag --course odaiba --speed 3 --laps 2` を実
 5. **Occupancy Grid（任意）**: 右側の「05 Occupancy Grid（任意）」から、保存したステレオ画像と姿勢を使って FoundationStereo 深度推定と Nvblox のグリッド生成を実行する。地面合わせ前の `map` 座標のラスタを使用し、同じ処理で得た地面合わせ前のメッシュも `occupancy/` に保存する。生成後は Canvas 下部の「点群」「Occupancy Grid」を個別に切り替えられる。グリッドは既定で非表示で、手順 04 の編集開始・ライン生成の条件に含まれない。
 6. **NDT 用 3D 点群（任意）**。「05 Occupancy Grid」の下にある **Nvblox 統合距離 [m]** を指定して、「06 NDT 用 3D 点群」で作成する。既定は **4 m**。同じ設定は新規 Occupancy Grid にも使う。設定値と入力姿勢が一致する保存済みメッシュは再利用し、一致を確認できない場合は FoundationStereo と Nvblox で再構築する。
 
-   点群は地面合わせ前のメッシュから `map` 座標の XYZ PCD を作り、5 cm ボクセルで間引く。4 m 版は `/data/results/maps/<id>/dense_pointcloud/pointcloud_map.pcd`、例えば 8 m 版は `/data/results/maps/<id>/dense_pointcloud_ranges/8m/pointcloud_map.pcd` に保存する。距離を選ぶと、その距離の PCD を作成・ダウンロードできる。各成果物の `metadata.json` に統合距離と点数を保存する。別の距離での生成は、同じ地図の既存 Grid や PCD を上書きしない。
+   「NDT 地図の深度ソース」から、保存した左右画像を使う FoundationStereo（既定）または元 bag の記録済み RealSense D455 Depth を選ぶ。D455 版では `/camera/camera/depth/image_rect_raw`、対応する `/camera/camera/depth/camera_info`、光学フレーム間の `/tf_static` が必要。Depth を保存キーフレームに最大 10 ms の差で対応付け、静的 TF で左カメラの姿勢を Depth カメラの姿勢に変換して統合する。対応件数と最大時刻差はジョブログおよび D455 版のメタデータに記録する。
+
+   点群は地面合わせ前のメッシュから `map` 座標の XYZ PCD を作り、5 cm ボクセルで間引く。FoundationStereo の 4 m 版は `/data/results/maps/<id>/dense_pointcloud/pointcloud_map.pcd`、例えば 8 m 版は `/data/results/maps/<id>/dense_pointcloud_ranges/8m/pointcloud_map.pcd` に保存する。D455 の 4 m 版は `/data/results/maps/<id>/dense_pointcloud_realsense/4m/pointcloud_map.pcd` に保存する。ソースと距離を選ぶと、対応する PCD を作成・ダウンロードできる。各成果物の `metadata.json` に深度ソース、統合距離と点数を保存する。
 
    遠い形状も取り込みたい場合は地図の統合距離を広げ、D455 入力を照合する距離は `atd replay ndt --max-depth` で別に指定する。既定は 4 m。統合距離を広げた地図と、入力を短距離に絞った照合を組み合わせられる。
 
 Occupancy Grid と NDT 用点群の再構築では、歪み補正済みの保存画像と姿勢を作業ディレクトリに複製する。「ジョブとログ」でコピーと公式再構築それぞれの所要時間を確認できる。
 
-Occupancy Grid の新規作成や、保存済みメッシュのない地図で NDT 用 3D 点群を作る場合は、Notebook の Docker 内で公式の FoundationStereo `low_res` engine を事前に準備する。モデル導入コマンドの `--eula` は NVIDIA の利用条件に同意する場合に指定する。インストーラー未導入のイメージは Notebook の Docker イメージを更新する。[Isaac ROS 5 の導入手順](https://nvidia-isaac-ros.github.io/v/release-5.0/concepts/visual_global_localization/tutorials/tutorial_map_creation.html#build-isaac-mapping-ros)
+Occupancy Grid の新規作成や、メッシュを再利用せず FoundationStereo で NDT 用 3D 点群を作る場合は、Notebook の Docker 内で公式の FoundationStereo `low_res` engine を事前に準備する。D455 Depth の場合は元 bag と保存地図を用意する。モデル導入コマンドの `--eula` は NVIDIA の利用条件に同意する場合に指定する。インストーラー未導入のイメージは Notebook の Docker イメージを更新する。[Isaac ROS 5 の導入手順](https://nvidia-isaac-ros.github.io/v/release-5.0/concepts/visual_global_localization/tutorials/tutorial_map_creation.html#build-isaac-mapping-ros)
 
 ```bash
 ros2 run isaac_ros_foundationstereo_models_install install_foundationstereo_models.sh --eula --model_res low_res

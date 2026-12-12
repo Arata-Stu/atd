@@ -228,7 +228,7 @@ mkdir -p "$atd_cundt_dir" &&
 
 ### Bag replay
 
-Notebook または Jetson の ATD 環境で、`atd` → `replay` →「NDT 比較」を選ぶ。`atd replay` で再生メニューを直接開ける。直接指定する場合、`BAG` は `metadata.yaml` のあるディレクトリ、`PCD` は生成済みの `dense_pointcloud/pointcloud_map.pcd` または `dense_pointcloud_ranges/<距離>m/pointcloud_map.pcd`。`--initial-pose` には指定区間の最初の有効な Depth に対応する `map` 座標の後輪軸中心 X、Y [m] とヨー角 [rad] を指定する。地図の高さに合わせて必要なら `--initial-z` を指定する。
+Notebook または Jetson の ATD 環境で、`atd` → `replay` →「NDT 比較」を選ぶ。`atd replay` で再生メニューを直接開ける。直接指定する場合、`BAG` は `metadata.yaml` のあるディレクトリ。FoundationStereo の `PCD` は `dense_pointcloud/pointcloud_map.pcd` または `dense_pointcloud_ranges/<距離>m/pointcloud_map.pcd`、RealSense Depth の `PCD` は `dense_pointcloud_realsense/<距離>m/pointcloud_map.pcd` に保存される。`--initial-pose` には指定区間の最初の有効な Depth に対応する `map` 座標の後輪軸中心 X、Y [m] とヨー角 [rad] を指定する。地図の高さに合わせて必要なら `--initial-z` を指定する。
 
 `--max-depth`（既定 4 m）は D455 画像から照合用点群へ投影する奥行き上限。地図生成時の「Nvblox 統合距離」と独立して指定できる。小さくすると遠方の入力点が照合に入らない。PCD 全体は読み込み、対応する地図の索引を作る。
 

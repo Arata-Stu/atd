@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import shutil
 import tempfile
+from typing import Literal
 
 from .capture import _copy_tree, digest
 from .jobs import measure_stage
@@ -17,6 +18,9 @@ FRAMES = 'map_frames/rectified/frames_meta.json'
 DIRECTORY = 'occupancy'
 DENSE_DIRECTORY = 'dense_pointcloud'
 DENSE_RANGES_DIRECTORY = 'dense_pointcloud_ranges'
+DENSE_REALSENSE_DIRECTORY = 'dense_pointcloud_realsense'
+DepthSource = Literal['foundationstereo', 'realsense']
+DEFAULT_DEPTH_SOURCE = 'foundationstereo'
 DEFAULT_INTEGRATION_DISTANCE_M = 4.
 PCD = 'pointcloud_map.pcd'
 MAP_MESH = 'mesh_before_adjustment.ply'
@@ -64,7 +68,7 @@ def payload(store, key, revision, distance=DEFAULT_INTEGRATION_DISTANCE_M):
     return dict(id=key, revision=revision, integration_distance_m=distance)
 
 
-def require_reconstruction_inputs(folder, doc):
+def require_reconstruction_inputs(folder, doc, depth_source=DEFAULT_DEPTH_SOURCE):
     if doc.get('source', {}).get('kind') != 'nvidia_offline' or doc.get('frame') != 'map':
         raise ValueError('rosbag から作成した NVIDIA 地図を選択してください')
     frames = confined(folder, 'nvidia/' + FRAMES, exists=False)
@@ -73,27 +77,61 @@ def require_reconstruction_inputs(folder, doc):
         raise ValueError('cuVSLAM 地図作成時の保存画像と姿勢が必要です')
     if not (shutil.which('ros2') or os.access('/opt/ros/lyrical/bin/ros2', os.X_OK)):
         raise ValueError('Notebook の ROS / CUDA コンテナで実行してください')
+    if depth_source == 'realsense':
+        return
     workspace = os.environ.get('ISAAC_ROS_WS')
     engine = Path(workspace or '/') / 'isaac_ros_assets/models/foundationstereo/deployable_v2.0/foundationstereo_320x736.engine'
     if not workspace or not engine.is_file() or not engine.stat().st_size:
         raise ValueError('FoundationStereo を準備してください。' + MODEL_SETUP)
 
 
-def dense_directory(distance):
+def realsense_inputs(store, doc):
+    import yaml
+    from atd_processing.realsense_map_depth import REQUIRED_TOPICS
+
+    source = doc.get('source', {})
+    bag_name = source.get('bag')
+    left_frame = source.get('inputs', {}).get('left_frame')
+    if not bag_name or not left_frame or not source.get('metadata_sha256'):
+        raise ValueError('地図作成時の元 bag、metadata hash、左カメラ frame の記録が必要です')
+    bag = confined(store.record_root, bag_name)
+    metadata = confined(bag, 'metadata.yaml')
+    if digest(metadata) != source['metadata_sha256']:
+        raise ValueError('地図作成時と元 bag の metadata hash が一致しません')
+    try:
+        info = yaml.safe_load(metadata.read_text(encoding='utf-8'))['rosbag2_bagfile_information']
+        storage = info['storage_identifier']
+        topics = {item['topic_metadata']['name']: item['topic_metadata']['type']
+                  for item in info['topics_with_message_count'] if item['message_count'] > 0}
+    except (yaml.YAMLError, TypeError, KeyError) as error:
+        raise ValueError('元 bag の metadata.yaml に記録形式またはトピック情報がありません') from error
+    missing = [name for name, kind in REQUIRED_TOPICS.items() if topics.get(name) != kind]
+    if missing:
+        raise ValueError(f'元 bag に D455 地図作成に必要な記録がありません: {", ".join(missing)}')
+    if not isinstance(storage, str) or not storage:
+        raise ValueError('元 bag の記録形式が不正です')
+    return bag, left_frame, storage
+
+
+def dense_directory(distance, depth_source=DEFAULT_DEPTH_SOURCE):
+    if depth_source == 'realsense':
+        return f'{DENSE_REALSENSE_DIRECTORY}/{str(distance).removesuffix(".0")}m'
+    if depth_source != DEFAULT_DEPTH_SOURCE:
+        raise ValueError('未対応の NDT 地図深度ソースです')
     if distance == DEFAULT_INTEGRATION_DISTANCE_M:
         return DENSE_DIRECTORY
     return f'{DENSE_RANGES_DIRECTORY}/{str(distance).removesuffix(".0")}m'
 
 
-def dense_assets(folder, distance=DEFAULT_INTEGRATION_DISTANCE_M):
-    output = confined(folder, dense_directory(integration_distance(distance)), exists=False)
+def dense_assets(folder, distance=DEFAULT_INTEGRATION_DISTANCE_M, depth_source=DEFAULT_DEPTH_SOURCE):
+    output = confined(folder, dense_directory(integration_distance(distance), depth_source), exists=False)
     if not output.exists():
         return None
     path = confined(output, PCD)
     metadata = read_json(confined(output, 'metadata.json'))
     if (not path.is_file() or not path.stat().st_size or not isinstance(metadata, dict)
             or metadata.get('frame') != 'map' or type(metadata.get('point_count')) is not int
-            or metadata['point_count'] < 1):
+            or metadata['point_count'] < 1 or metadata.get('depth_source', DEFAULT_DEPTH_SOURCE) != depth_source):
         raise ValueError('保存済みの3D点群地図を確認できません')
     return metadata, path
 
@@ -116,46 +154,57 @@ def reusable_occupancy_mesh(folder, distance, frames_digest=None):
     return None
 
 
-def dense_distances(folder):
-    ranges = [DEFAULT_INTEGRATION_DISTANCE_M] if confined(folder, DENSE_DIRECTORY, exists=False).is_dir() else []
-    directory = confined(folder, DENSE_RANGES_DIRECTORY, exists=False)
+def dense_distances(folder, depth_source=DEFAULT_DEPTH_SOURCE):
+    ranges = []
+    if depth_source == DEFAULT_DEPTH_SOURCE and confined(folder, DENSE_DIRECTORY, exists=False).is_dir():
+        ranges.append(DEFAULT_INTEGRATION_DISTANCE_M)
+    ranges_directory = DENSE_REALSENSE_DIRECTORY if depth_source == 'realsense' else DENSE_RANGES_DIRECTORY
+    directory = confined(folder, ranges_directory, exists=False)
     if directory.is_dir():
         for item in directory.iterdir():
             try:
                 distance = integration_distance(float(item.name.removesuffix('m')))
-                if item.name == Path(dense_directory(distance)).name and dense_assets(folder, distance):
+                if item.name == Path(dense_directory(distance, depth_source)).name and dense_assets(folder, distance, depth_source):
                     ranges.append(distance)
             except (ValueError, OSError):
                 continue
     return sorted(set(ranges))
 
 
-def dense_status(store, key, distance=DEFAULT_INTEGRATION_DISTANCE_M):
+def dense_status(store, key, distance=DEFAULT_INTEGRATION_DISTANCE_M, depth_source=DEFAULT_DEPTH_SOURCE):
     distance = integration_distance(distance)
     folder, doc = store.folder(key), store.load_map(key)
     options = dict(available_distances_m=[])
     try:
-        options = dict(available_distances_m=dense_distances(folder))
-        saved = dense_assets(folder, distance)
+        options = dict(available_distances_m=dense_distances(folder, depth_source))
+        saved = dense_assets(folder, distance, depth_source)
         if saved:
             return dict(ready=False, cloud=saved[0], **options)
-        if (doc.get('source', {}).get('kind') == 'nvidia_offline' and doc.get('frame') == 'map'
+        if (depth_source == DEFAULT_DEPTH_SOURCE and
+                doc.get('source', {}).get('kind') == 'nvidia_offline' and doc.get('frame') == 'map'
                 and reusable_occupancy_mesh(folder, distance)):
             return dict(ready=True, cloud=None, reuse_occupancy_mesh=True, **options)
-        require_reconstruction_inputs(folder, doc)
+        if depth_source == 'realsense':
+            require_reconstruction_inputs(folder, doc, depth_source)
+            realsense_inputs(store, doc)
+        else:
+            require_reconstruction_inputs(folder, doc)
         return dict(ready=True, cloud=None, **options)
     except (ValueError, OSError) as error:
         return dict(ready=False, cloud=None, issue=str(error), **options)
 
 
-def dense_payload(store, key, revision, distance=DEFAULT_INTEGRATION_DISTANCE_M):
+def dense_payload(store, key, revision, distance=DEFAULT_INTEGRATION_DISTANCE_M, depth_source=DEFAULT_DEPTH_SOURCE):
     distance = integration_distance(distance)
     if store.load_map(key)['revision'] != revision:
         raise ValueError('地図が更新されました。再読み込みしてください')
-    available = dense_status(store, key, distance)
+    available = dense_status(store, key, distance, depth_source)
     if not available['ready']:
         raise ValueError(available.get('issue') or '3D 点群地図は作成済みです')
-    return dict(id=key, revision=revision, integration_distance_m=distance)
+    payload = dict(id=key, revision=revision, integration_distance_m=distance)
+    if depth_source != DEFAULT_DEPTH_SOURCE:
+        payload['depth_source'] = depth_source
+    return payload
 
 
 def relocate(value, run):
@@ -207,13 +256,34 @@ def run_reconstruction(task, source, run, distance):
             atomic_json(meta, relocate(read_json(meta), run))
     with measure_stage(task, 'FoundationStereo 深度推定・Nvblox 統合',
                        completed='FoundationStereo 深度推定と Nvblox 統合に {seconds:.2f} 秒かかりました'):
-        task.log(f'Nvblox 統合距離 {distance:g} m')
-        task.run(['ros2', 'run', 'isaac_mapping_ros', 'create_map_offline.py', f'--map_dir={run}',
-                  '--depth_model=foundationstereo', '--fs_model_res=low_res', '--print_mode=all',
-                  '--override', 'nvblox.fit_to_z0=false',
-                  '--override', f'nvblox.projective_integrator_max_integration_distance_m={distance}',
-                  '--steps_to_run', 'depth', 'occupancy'],
-                 env=dict(os.environ, ROS_AUTOMATIC_DISCOVERY_RANGE='SYSTEM_DEFAULT', ROS_DOMAIN_ID=str(DOMAIN)))
+        _run_nvblox(task, run, distance, ('depth', 'occupancy'),
+                    ('--depth_model=foundationstereo', '--fs_model_res=low_res'))
+
+
+def _run_nvblox(task, run, distance, steps, depth_args=()):
+    task.log(f'Nvblox 統合距離 {distance:g} m')
+    task.run(['ros2', 'run', 'isaac_mapping_ros', 'create_map_offline.py', f'--map_dir={run}',
+              *depth_args, '--print_mode=all',
+              '--override', 'nvblox.fit_to_z0=false',
+              '--override', f'nvblox.projective_integrator_max_integration_distance_m={distance}',
+              '--steps_to_run', *steps],
+             env=dict(os.environ, ROS_AUTOMATIC_DISCOVERY_RANGE='SYSTEM_DEFAULT', ROS_DOMAIN_ID=str(DOMAIN)))
+
+
+def run_realsense_reconstruction(store, task, source, run, doc, distance):
+    bag, left_frame, storage = realsense_inputs(store, doc)
+    helper = Path(__file__).resolve().parents[3] / 'processing/atd_processing/realsense_map_depth.py'
+    poses = confined(source, 'poses', exists=False)
+    if poses.exists():
+        run.mkdir()
+        _copy_tree(poses, run / 'poses', task.check)
+    with measure_stage(task, '記録済み D455 Depth と地図の姿勢を対応付け'):
+        task.run(['/usr/bin/python3', str(helper), str(bag), str(confined(source, FRAMES)),
+                  str(run), left_frame, storage], ros=True)
+    with measure_stage(task, '記録済み D455 Depth を Nvblox で統合'):
+        _run_nvblox(task, run, distance, ('occupancy',))
+    realsense_inputs(store, doc)
+    return read_json(confined(run, 'realsense_depth.json'))
 
 
 def generate(store, task, request):
@@ -242,17 +312,26 @@ def generate_dense(store, task, request):
 
     key = request['id']
     parameters = dense_payload(store, key, request['revision'],
-                               request.get('integration_distance_m', DEFAULT_INTEGRATION_DISTANCE_M))
+                               request.get('integration_distance_m', DEFAULT_INTEGRATION_DISTANCE_M),
+                               request.get('depth_source', DEFAULT_DEPTH_SOURCE))
     distance = parameters['integration_distance_m']
-    with reconstruction_output(store, task, request, dense_directory(distance), '3D 点群地図') as (source, run, ready, frames_digest):
-        saved = reusable_occupancy_mesh(source.parent, distance, frames_digest)
+    depth_source = parameters.get('depth_source', DEFAULT_DEPTH_SOURCE)
+    with reconstruction_output(store, task, request, dense_directory(distance, depth_source),
+                               '3D 点群地図') as (source, run, ready, frames_digest):
+        saved = reusable_occupancy_mesh(source.parent, distance, frames_digest) if depth_source == DEFAULT_DEPTH_SOURCE else None
+        provenance = {}
         if saved and digest(saved[0]) == saved[1]:
             mesh = saved[0]
             task.log(f'Occupancy Grid 作成時の地面合わせ前メッシュを再利用します（{distance:g} m）')
         else:
-            require_reconstruction_inputs(source.parent, store.load_map(key))
-            task.log(f'統合距離 {distance:g} m で再利用できるメッシュがないため、3Dメッシュを再構築します')
-            run_reconstruction(task, source, run, distance)
+            doc = store.load_map(key)
+            if depth_source == 'realsense':
+                association = run_realsense_reconstruction(store, task, source, run, doc, distance)
+                provenance.update(bag_metadata_sha256=doc['source']['metadata_sha256'], depth_association=association)
+            else:
+                require_reconstruction_inputs(source.parent, doc)
+                task.log(f'統合距離 {distance:g} m で再利用できるメッシュがないため、3Dメッシュを再構築します')
+                run_reconstruction(task, source, run, distance)
             mesh = confined(run, MAP_MESH, exists=False)
             if not mesh.is_file():
                 raise ValueError('Nvblox の地面合わせ前メッシュがありません。地図作成ログを確認してください')
@@ -261,6 +340,6 @@ def generate_dense(store, task, request):
         with measure_stage(task, 'メッシュから NDT 用点群に変換'):
             metadata = export_pointcloud(mesh, ready / PCD)
             atomic_json(ready / 'metadata.json', dict(
-                metadata, frame='map', units='m', depth_source='foundationstereo', reconstruction='nvblox',
-                source_mesh=MAP_MESH, frames_meta_sha256=frames_digest, integration_distance_m=distance))
+                metadata, frame='map', units='m', depth_source=depth_source, reconstruction='nvblox',
+                source_mesh=MAP_MESH, frames_meta_sha256=frames_digest, integration_distance_m=distance, **provenance))
     return dict(map=key, point_count=metadata['point_count'])

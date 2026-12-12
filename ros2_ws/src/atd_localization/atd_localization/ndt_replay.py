@@ -266,7 +266,7 @@ def load_vslam_run(path, pcd, bag_digest):
         raise ValueError('cuVSLAM と NDT replay の bag metadata SHA-256 が一致しません')
     if pcd.parent.name == 'dense_pointcloud':
         map_folder = pcd.parent.parent
-    elif pcd.parent.parent.name == 'dense_pointcloud_ranges':
+    elif pcd.parent.parent.name in ('dense_pointcloud_ranges', 'dense_pointcloud_realsense'):
         map_folder = pcd.parents[2]
     else:
         raise ValueError('生成済みの NDT 用点群地図を指定してください')
@@ -474,12 +474,16 @@ def _pcd_integration_distance(path):
 
 def _pcd_choices(root):
     choices = {}
-    for pattern in ('*/dense_pointcloud/*.pcd', '*/dense_pointcloud_ranges/*/*.pcd'):
+    for pattern in ('*/dense_pointcloud/*.pcd', '*/dense_pointcloud_ranges/*/*.pcd',
+                    '*/dense_pointcloud_realsense/*/*.pcd'):
         for path in root.glob(pattern):
             if path.is_file():
                 value = _pcd_integration_distance(path)
                 distance = str(value).removesuffix('.0') + ' m' if value is not None else '記録なし'
-                choices[f'{path.relative_to(root)} · Nvblox 統合距離 {distance}'] = path
+                source = _pcd_metadata(path).get('depth_source')
+                label = {'foundationstereo': 'FoundationStereo', 'realsense': 'RealSense D455'}.get(source)
+                source_label = f' · {label}' if label else ''
+                choices[f'{path.relative_to(root)}{source_label} · Nvblox 統合距離 {distance}'] = path
     return choices
 
 

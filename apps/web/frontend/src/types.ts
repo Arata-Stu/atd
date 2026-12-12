@@ -25,8 +25,11 @@ export interface OccupancyOverlay {
   integration_distance_m?: number;
 }
 export interface OccupancyStatus { ready: boolean; overlay: OccupancyOverlay | null; issue?: string }
+export type DenseDepthSource = 'foundationstereo' | 'realsense';
 export interface DensePointCloudStatus {
-  ready: boolean; cloud: {point_count: number; voxel_size_m: number; integration_distance_m?: number} | null; issue?: string;
+  ready: boolean; issue?: string;
+  cloud: {point_count: number; voxel_size_m: number; integration_distance_m?: number;
+    depth_association?: {matched_keyframes: number; keyframes: number; max_timestamp_offset_ms: number}} | null;
   reuse_occupancy_mesh?: boolean;
   available_distances_m?: number[];
 }

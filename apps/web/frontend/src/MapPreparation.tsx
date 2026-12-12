@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import type { Bag, CaptureOptions, DensePointCloudStatus, Job, MapDocument, OccupancyStatus } from './types';
+import type { Bag, CaptureOptions, DenseDepthSource, DensePointCloudStatus, Job, MapDocument, OccupancyStatus } from './types';
 import { STATUS } from './job_status';
 import { Field, Icon, Modal } from './ui';
 
@@ -34,13 +34,14 @@ interface PreparationProps {
   pointcloudReady: boolean; dirty: boolean; busy: boolean; stageJob?: Job; offlineJob?: Job;
   occupancy: OccupancyStatus | null; onOccupancy: () => void;
   densePointCloud: DensePointCloudStatus | null; onDensePointCloud: () => void;
+  denseDepthSource: DenseDepthSource; onDenseDepthSource: (source: DenseDepthSource) => void;
   integrationDistance: number | null; integrationDistanceText: string; availableDistances: number[];
   onIntegrationDistance: (value: string) => void;
   onBuild: () => void; onVgl: () => void; onCapture: () => void; onEdit: () => void; onRefresh: () => void;
 }
 export function PreparationPanel({ doc, options, loading, error, pointcloudReady, dirty, busy, stageJob, offlineJob,
   occupancy, onOccupancy, densePointCloud, onDensePointCloud, integrationDistance, integrationDistanceText,
-  availableDistances, onIntegrationDistance, onBuild, onVgl, onCapture, onEdit, onRefresh }: PreparationProps) {
+  denseDepthSource, onDenseDepthSource, availableDistances, onIntegrationDistance, onBuild, onVgl, onCapture, onEdit, onRefresh }: PreparationProps) {
   const workLocked = busy || !!offlineJob;
   const vglReady = options?.vgl_ready === true;
   const checked = !!options && !loading && !error;
@@ -50,6 +51,7 @@ export function PreparationPanel({ doc, options, loading, error, pointcloudReady
   const hasEdits = !!doc && (doc.left.length > 0 || doc.right.length > 0 || doc.custom.length > 0);
   const hdmapState = !pointcloudReady ? 'blocked' : hasEdits && !dirty ? 'complete' : 'ready';
   const pcd = densePointCloud?.cloud;
+  const association = pcd?.depth_association;
 
   return <section className="property-section preparation-panel" aria-label="地図を編集する準備">
     <div className="section-top"><h3>地図を編集する準備</h3>{doc && <button className="icon-button"
@@ -97,11 +99,21 @@ export function PreparationPanel({ doc, options, loading, error, pointcloudReady
         job={stageJob?.action === 'dense_pointcloud' ? stageJob : undefined}
         action={pcd ? undefined : '3D 点群を作成'} onAction={onDensePointCloud}
         disabled={workLocked || !densePointCloud?.ready || integrationDistance === null}
-        downloadHref={pcd && doc && integrationDistance !== null ? `/api/maps/${encodeURIComponent(doc.id)}/dense-pointcloud/file?integration_distance_m=${encodeURIComponent(integrationDistance)}` : undefined}
+        downloadHref={pcd && doc && integrationDistance !== null ? `/api/maps/${encodeURIComponent(doc.id)}/dense-pointcloud/file?${new URLSearchParams({ integration_distance_m: String(integrationDistance), depth_source: denseDepthSource })}` : undefined}
+        controls={doc && <Field label="NDT 地図の深度ソース">
+          <select value={denseDepthSource} disabled={workLocked}
+            onChange={event => onDenseDepthSource(event.target.value === 'realsense' ? 'realsense' : 'foundationstereo')}>
+            <option value="foundationstereo">FoundationStereo（保存した左右画像）</option>
+            <option value="realsense">RealSense D455（記録済み Depth）</option>
+          </select>
+        </Field>}
         detail={pcd ? `${pcd.point_count.toLocaleString()} 点 · ボクセル ${pcd.voxel_size_m} m · 統合距離 ${pcd.integration_distance_m === undefined ? '記録なし' : `${pcd.integration_distance_m} m`}`
+          + (association ? ` · Depth 対応 ${association.matched_keyframes}/${association.keyframes} 枚` : '')
           : densePointCloud?.issue || (densePointCloud?.reuse_occupancy_mesh
             ? 'Occupancy Grid 作成時のメッシュを XYZ の PCD に変換します。'
-            : '保存画像の深度と地図の姿勢から XYZ の PCD を作成します。')}/>
+            : denseDepthSource === 'realsense'
+              ? '元 bag の D455 Depth と保存地図のカメラ姿勢を使います。'
+              : '保存画像の深度と地図の姿勢から XYZ の PCD を作成します。')}/>
     </ol>
     {offlineJob && offlineJob.id !== stageJob?.id && <p className="small-note">{offlineJob.title}（{STATUS[offlineJob.status] ?? offlineJob.status}）</p>}
   </section>;

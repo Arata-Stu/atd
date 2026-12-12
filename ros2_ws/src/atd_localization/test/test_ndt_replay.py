@@ -152,7 +152,7 @@ def test_vslam_evaluation_does_not_interpolate_across_tracking_loss(tmp_path):
     assert rows[3]['ekf_ndt_x_m'] == ''
 
 
-@pytest.mark.parametrize('dense_folder', ['dense_pointcloud', 'dense_pointcloud_ranges/8m'])
+@pytest.mark.parametrize('dense_folder', ['dense_pointcloud', 'dense_pointcloud_ranges/8m', 'dense_pointcloud_realsense/4m'])
 def test_replay_enables_ekf_feedback_when_comparing_vslam(tmp_path, monkeypatch, dense_folder):
     from atd_localization import assets
 

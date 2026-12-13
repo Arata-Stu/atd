@@ -77,7 +77,12 @@ def test_optional_depth_keeps_the_exact_frame_and_rejects_bad_geometry():
     assert sample(dict(depth, stamp_ns=depth['stamp_ns']-1))['depth'] is None
     for invalid in (dict(mm='0'), dict(width=129), dict(axes=[]), dict(intrinsics=[0,0,0,0])):
         assert sample(dict(depth, **invalid))['depth'] is None
-    packet.update(state='waiting_input', stamp_ns=depth['stamp_ns']+100000000)
+    packet.update(scan_mm=[0]*180+[375]+[0]*180)
+    assert sample(depth)['depth']['scan_mm'][180] == 375
+    packet.update(scan_mm=[-1]*361)
+    assert 'scan_mm' not in sample(depth)['depth']
+    packet.update(scan_mm=[0]*361, state='waiting_input', stamp_ns=depth['stamp_ns']+100000000)
+    assert 'scan_mm' not in sample(depth)['depth']
     assert sample(depth)['depth'] is not None
     packet.update(stamp_ns=depth['stamp_ns']+151000000)
     assert sample(depth)['depth'] is None
@@ -98,3 +103,34 @@ def test_depth_filter_diagnostics_are_optional_and_bounded():
         assert parse(dict(stats, **bad)) == detail
     del stats['floor']
     assert parse(stats)['depth_filter'] == stats
+
+
+def test_missing_probes_only_describe_rejected_arcs():
+    from atd_web_bridge.ftg_preview import diagnostics
+    stats = dict(missing=22, recovered=1, foreground=0, valid3=8, valid5=24,
+                 floor_removed=0, floor_added=0)
+    rows = [[i, 'empty', 1, 100+i, 220, 0, 0] for i in range(21)]
+
+    def parse(probes):
+        detail = dict(issue='', required_m=.04, passed=0, rejected=[['missing', .5, 0, .14]]*21,
+                      depth_filter=dict(stats, missing_probes=probes))
+        return diagnostics(dict(state='blocked', diagnostics=detail))['depth_filter']
+
+    assert parse(rows)['missing_probes'] == rows
+    for invalid in (rows[:-1], [rows[1]]+rows[1:], [None]+rows[1:],
+                    [[0, 'empty', 1, 1, 2, 8, 25]]+rows[1:]):
+        assert parse(invalid) == stats
+
+
+def test_vertical_scan_diagnostics():
+    from atd_web_bridge.ftg_preview import diagnostics
+    vertical = dict(bands=4, supported=1, near=0, sparse=0, gaps=1, valid=102, samples=108)
+    stats = dict(missing=1, recovered=0, foreground=0, valid3=6, valid5=22,
+                 floor_removed=0, floor_added=0, vertical=vertical,
+                 missing_probes=[[10, 'gap', 0, 320, 290, 6, 3]])
+    detail = dict(issue='', required_m=.04, passed=20, rejected=[['missing', .5, 0, .05]], depth_filter=stats)
+    assert diagnostics(dict(state='tracking_gap', diagnostics=detail)) == detail
+    vertical['valid'] = 109
+    stats['missing_probes'][0][-1] = 4
+    parsed = diagnostics(dict(state='tracking_gap', diagnostics=detail))['depth_filter']
+    assert 'vertical' not in parsed and 'missing_probes' not in parsed

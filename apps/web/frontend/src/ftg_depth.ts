@@ -2,6 +2,7 @@
 // includes rear axle height, so z=0 is the expected floor, not the axle.
 export type XYZ = [number, number, number];
 export interface DepthFrame {
+  scan_mm?:number[];
   stamp_s:number; width:number; height:number; step:number; mm:string;
   origin:XYZ; axes:[XYZ,XYZ,XYZ]; intrinsics:[number,number,number,number];
   rear_axle_m:number; body_m:number;
@@ -93,7 +94,12 @@ export function estimateFloor(points:CloudPoint[], origin:XYZ) {
 export function analyse(d:DepthFrame) {
   const points=unproject(d);
   const floor=estimateFloor(points,d.origin);
-  const returns=scan(points,d.origin,.012,d.body_m+.025);
+  const returns=d.scan_mm ? d.scan_mm.flatMap((mm,i)=>{
+    if (!mm) return [];
+    const a=(i-180)*Math.PI/360, range=mm/1000;
+    const p:XYZ=[d.origin[0]+range*Math.cos(a), d.origin[1]+range*Math.sin(a), d.origin[2]];
+    return [{p,range}];
+  }) : scan(points,d.origin,.012,d.body_m+.025);
   return {points, floor, returns, missing:1-points.length/(d.width*d.height)};
 }
 export type DepthAnalysis = ReturnType<typeof analyse>;

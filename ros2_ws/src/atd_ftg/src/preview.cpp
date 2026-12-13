@@ -13,6 +13,10 @@ namespace
 {
 constexpr int PREVIEW_ROWS = 24, PREVIEW_COLUMNS = 34;
 constexpr double PREVIEW_CELL_M = .1, PREVIEW_X_MIN_M = -.4, PREVIEW_Y_MIN_M = -1.7;
+constexpr std::array causes{"none", "edge", "empty", "adjacent", "sparse", "range", "spread", "inconsistent",
+  "coverage", "gap"};
+constexpr std::array labels{"", "画像端", "5×5全欠測", "隣接欠測", "外周不足", "5m超", "距離差", "逆深度不一致",
+  "高さ帯の観測不足", "高さ帯の連続欠測"};
 constexpr std::array names{"clear", "obstacle", "missing", "outside", "occluded", "horizon"};
 }
 
@@ -23,7 +27,9 @@ std::string diagnostics_json(const Plan & plan)
   out << "{\"issue\":" << std::quoted(plan.input_issue) << ",\"required_m\":" << plan.required <<
     ",\"passed\":" << plan.passed << ",\"rejected\":[";
   const char * separator = "";
-  for (const auto & [limit, point] : plan.rejected) {
+  for (const auto & rejection : plan.rejected) {
+    const auto & point = rejection.point;
+    const auto limit = rejection.limit;
     if (limit == Limit::none) {continue;}
     out << separator << "[\"" << names[static_cast<size_t>(limit)] << "\"";
     if (limit != Limit::horizon) {
@@ -38,6 +44,28 @@ std::string diagnostics_json(const Plan & plan)
     out << ",\"depth_filter\":{\"missing\":" << f.missing << ",\"recovered\":" << f.recovered <<
       ",\"foreground\":" << f.foreground << ",\"valid3\":" << f.valid3 << ",\"valid5\":" << f.valid5 <<
       ",\"floor_removed\":" << f.floor_removed << ",\"floor_added\":" << f.floor_added;
+    out << ",\"missing_probes\":[";
+    separator = "";
+    for (size_t i = 0; i < plan.rejected.size(); ++i) {
+      const auto & m = plan.rejected[i].missing;
+      if (m.cause == Hole::none) {continue;}
+      out << separator << '[' << i << ",\"" << causes[static_cast<size_t>(m.cause)] <<
+        "\"," << m.upper << ',' << m.u << ',' << m.v << ',';
+      if (m.cause == Hole::coverage || m.cause == Hole::gap) {
+        out << m.min_valid << ',' << m.longest;
+      } else {
+        out << m.valid3 << ',' << m.valid5;
+      }
+      out << ']';
+      separator = ",";
+    }
+    out << ']';
+    if (f.scan) {
+      const auto & s = *f.scan;
+      out << ",\"vertical\":{\"bands\":" << s.bands << ",\"supported\":" << s.supported <<
+        ",\"near\":" << s.near << ",\"sparse\":" << s.sparse << ",\"gaps\":" << s.gaps <<
+        ",\"valid\":" << s.valid << ",\"samples\":" << s.samples << '}';
+    }
     if (f.floor) {
       const auto & p = *f.floor;
       out << ",\"floor\":{\"height_m\":" << p.camera_height << ",\"delta_m\":" << p.height_delta <<
@@ -65,6 +93,38 @@ std::string decision_summary(const Plan & plan)
     const auto & f = *plan.depth_filter;
     out << " 孤立欠測の通過 " << f.recovered << "/" << f.missing <<
       " 近傍遮蔽 " << f.foreground << (f.floor ? " 床推定あり" : " 床推定保留");
+    if (f.scan) {
+      const auto & s = *f.scan;
+      out << " 高さ帯[補完 " << s.supported << " 手前 " << s.near << " 観測不足 " <<
+        s.sparse << " 連続欠測 " << s.gaps << " 有効 " << s.valid << '/' << s.samples << ']';
+    }
+    std::array<unsigned, causes.size()> holes{};
+    unsigned lower = 0, upper = 0;
+    for (const auto & rejection : plan.rejected) {
+      const auto & m = rejection.missing;
+      if (m.cause == Hole::none) {continue;}
+      ++holes[static_cast<size_t>(m.cause)];
+      if (m.upper) {++upper;} else {++lower;}
+    }
+    if (lower + upper) {
+      out << " 欠測除外[下段 " << lower << " 上段 " << upper;
+      for (size_t i = 1; i < holes.size(); ++i) {
+        if (holes[i]) {out << ' ' << labels[i] << ' ' << holes[i];}
+      }
+      out << ']';
+      const auto & straight = plan.rejected[plan.rejected.size() / 2];
+      const auto & m = straight.missing;
+      if (m.cause != Hole::none) {
+        out << " 直進 " << labels[static_cast<size_t>(m.cause)] <<
+          " xyz=(" << straight.point[0] << ',' << straight.point[1] << ',' << straight.point[2] <<
+          ")m uv=(" << m.u << ',' << m.v << ')';
+        if (m.cause == Hole::coverage || m.cause == Hole::gap) {
+          out << " 最小有効 " << m.min_valid << "/9 最長欠測 " << m.longest << "段";
+        } else {
+          out << " 有効 " << m.valid3 << "/9 " << m.valid5 << "/25";
+        }
+      }
+    }
   }
   return std::move(out).str();
 }
@@ -147,7 +207,15 @@ std::string preview_json(
   if (plan.center_target) {
     report << ",\"center_target\":[" << (*plan.center_target)[0] << ',' << (*plan.center_target)[1] << ']';
   }
-  if (!depth.empty()) {report << ",\"depth\":" << depth;}
+  if (!depth.empty()) {
+    report << ",\"depth\":" << depth;
+    if (plan.depth_filter && plan.depth_filter->scan) {
+      report << ",\"scan_mm\":[";
+      const auto & mm = plan.depth_filter->scan->mm;
+      for (size_t i = 0; i < mm.size(); ++i) {report << (i ? "," : "") << mm[i];}
+      report << ']';
+    }
+  }
   report << '}';
   return std::move(report).str();
 }

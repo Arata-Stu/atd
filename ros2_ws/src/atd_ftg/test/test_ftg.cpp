@@ -133,12 +133,12 @@ void masked_depth()
     filter.recovered == 1 && filter.valid3 == 8 && filter.valid5 == 24,
     "only opt-in may recover an isolated hole");
   image[centre+1] = 0.f;
-  check(probe().limit == Limit::missing, "a contiguous hole remains unknown");
+  check(probe().missing.cause == Hole::adjacent, "a contiguous hole remains unknown");
   image[centre+1] = 1.8f;
-  check(probe().limit == Limit::missing, "inconsistent opposing depths");
+  check(probe().missing.cause == Hole::inconsistent, "inconsistent opposing depths");
   image[centre+1] = 2.f;
   image[centre+2] = 4.f;
-  check(probe().limit == Limit::missing, "background at box edge cannot fill a hole");
+  check(probe().missing.cause == Hole::spread, "background at box edge cannot fill a hole");
   image[centre+2] = .5f;
   check(probe().limit == Limit::occluded && filter.foreground == 1, "single near pixel veto");
   image[centre+2] = 2.f;
@@ -157,6 +157,47 @@ void masked_depth()
   plan.depth_filter = filter;
   check(plan.speed == 0. && diagnostics_json(plan).find("\"recovered\":2") != std::string::npos,
     "missing depth stops and exports actual probe counts");
+}
+
+void rejected_probes()
+{
+  const auto camera = model(radians(100));
+  const DepthProjection projection(camera, BODY_HEIGHT_M, false);
+  const GapPlanner planner({});
+  std::vector<float> pixels(camera.width * camera.height, 2.f);
+  const auto image = depth(camera, pixels);
+  const auto inspect = [&](bool upper) {
+      // Both scenes used to report exactly the same 21 missing candidates.
+      for (uint32_t v = 0; v < camera.height; ++v) {
+        const bool drop = upper ? v < camera.cy : v > camera.cy;
+        std::fill_n(pixels.begin() + v * camera.width, camera.width, drop ? 0.f : 2.f);
+      }
+      DepthFilter f;
+      auto plan = planner.plan({}, [&](double x, double y, double z) {
+          return projection.visible(image, x, y, z, &f);
+        }, 0., 0.);
+      plan.depth_filter = f;
+      check(plan.passed == 0 && plan.clearance == 0. && f.missing == 21 &&
+        f.foreground == 0 && f.recovered == 0, "all arcs lost at the first visibility sample");
+      const auto & m = plan.rejected[10].missing;
+      check(m.cause == Hole::empty && m.upper == upper && m.valid5 == 0 && m.u < camera.width &&
+        m.v < camera.height, "report exact dropped band and pixel");
+      const auto summary = decision_summary(plan);
+      check(summary.find(upper ? "下段 0 上段 21" : "下段 21 上段 0") != std::string::npos &&
+        summary.find("5×5全欠測 21") != std::string::npos, "log distinguishes upper and lower dropout");
+      const auto json = diagnostics_json(plan);
+      check(json.find(upper ? "[10,\"empty\",1," : "[10,\"empty\",0,") != std::string::npos &&
+        json.size() < 4096, "bounded probe data for web and stop snapshots");
+    };
+  inspect(true);
+  inspect(false);
+  // A probe past the stopping distance shortens clearance but does not reject the arc.
+  auto plan = planner.plan({}, [](double x, double, double) {
+      return x < .7 ? Sight(true) : Sight(Limit::missing, {Hole::empty});
+    }, 0., 0.);
+  plan.depth_filter.emplace();
+  check(plan.passed == 21 && diagnostics_json(plan).find("\"missing_probes\":[]") != std::string::npos,
+    "exclude probes on passing arcs from rejection details");
 }
 
 void fitted_floor()
@@ -244,6 +285,98 @@ void forward_depth_centres()
   }
 }
 
+void vertical_scan()
+{
+  const CameraModel c{640, 480, 350., 350., 320., 240., {.19, 0., .123},
+    optical_axes({-.5, .5, -.5, .5})};
+  const DepthProjection projection(c, BODY_HEIGHT_M, false);
+  std::vector<float> pixels(c.width * c.height, 2.5f);
+  const auto input = depth(c, pixels);
+  DepthFilter f;
+  f.scan.emplace();
+  const auto check_band = [&]() {return projection.visible(input, .54, 0., .123, &f);};
+  const auto centre = 240 * c.width + 320;
+  // At 350 mm range each 5 mm step is 5 pixels.
+  for (int i = -2; i <= 2; ++i) {
+    std::fill_n(pixels.begin() + centre + i*640 - 2, 5, 0.f);
+  }
+  DepthFilter legacy;
+  check(!projection.visible(input, .54, 0., .123, &legacy) && check_band() &&
+    f.scan->supported == 1 && f.scan->valid == 24, "bounded hole supported above and below");
+  pixels[centre + 10*640 + 1] = .32f;
+  check(check_band().limit == Limit::occluded, "a single foreground sample takes priority");
+  pixels[centre + 10*640 + 1] = 2.5f;
+  pixels[centre - 5*640] = 0.f;
+  pixels[centre + 5*640] = 0.f;
+  const auto gap = check_band();
+  check(gap.limit == Limit::missing && gap.missing.cause == Hole::gap &&
+    gap.missing.longest == 3 && gap.missing.min_valid == 6, "three adjacent levels remain unknown");
+  pixels[centre] = 2.5f;
+  pixels[centre - 15*640] = 0.f;
+  pixels[centre + 15*640] = 0.f;
+  check(check_band().missing.cause == Hole::coverage,
+    "insufficient scattered samples reject even a valid centre");
+  std::fill(pixels.begin(), pixels.end(), 2.5f);
+  // Off the queried strip, but still within the vehicle height in the same bearing bin.
+  pixels[centre + 31*640] = .32f;
+  pixels[centre + 36*640] = .65f;
+  (void)projection.obstacles(input, &f);
+  check(f.scan->mm[180] >= 319 && f.scan->mm[180] <= 320 &&
+    check_band().limit == Limit::occluded, "nearest obstacle overrides a clear vertical strip");
+  std::fill(pixels.begin(), pixels.end(), 2.5f);
+  (void)projection.obstacles(input, &f);
+  check(!f.scan->mm[180] && check_band(), "no previous range survives into a new frame");
+  std::fill(pixels.begin(), pixels.end(), 0.f);
+  check(!check_band(), "missing returns do not imply free space");
+  std::fill(pixels.begin(), pixels.end(), INF);
+  check(!check_band(), "unknown infinity stays unknown on real hardware");
+  check(projection.visible(input, .54, 1., .123, &f).limit == Limit::outside,
+    "out-of-view samples cannot be recovered");
+}
+
+void all_arcs_missing()
+{
+  const CameraModel c{640, 480, 300., 300., 319.5, 239.5, {.19, 0., .123},
+    optical_axes({-.5, .5, -.5, .5})};
+  const DepthProjection projection(c, BODY_HEIGHT_M, false);
+  Settings settings;
+  settings.vehicle_length = .43;  // keep all steering candidates in the synthetic camera FOV
+  const GapPlanner planner(settings);
+  std::vector<float> pixels(c.width*c.height, 2.5f);
+  const auto image = depth(c, pixels);
+  // Mask the first low, middle probe of each candidate. The synthetic holes
+  // share the reported failure mode, not the recorded camera measurements.
+  for (int i = -10; i <= 10; ++i) {
+    const auto pose = planner.arc(i * planner.settings().steering_limit / 10).at(5);
+    const auto front = planner.settings().vehicle_length - planner.settings().rear_axle_to_rear;
+    const auto d = pose.x + pose.cos_yaw * front - c.origin[0];
+    const int u = std::nearbyint(c.cx - (pose.y + pose.sin_yaw * front) * c.fx / d);
+    const int v = std::nearbyint(c.cy + (c.origin[2] - .05) * c.fy / d);
+    for (int j = -2; j <= 2; ++j) {
+      std::fill_n(pixels.begin() + (v+j)*c.width + u-2, 5, 0.f);
+    }
+  }
+  const auto evaluate = [&](DepthFilter & f) {
+      const auto obstacles = projection.obstacles(image, &f);
+      return planner.plan(obstacles, [&](double x, double y, double z) {
+          return projection.visible(image, x, y, z, &f);
+        }, 0., 0.);
+    };
+  DepthFilter baseline, filtered;
+  filtered.scan.emplace();
+  const auto before = evaluate(baseline);
+  const auto after = evaluate(filtered);
+  check(before.passed == 0 && baseline.missing == 21 && before.clearance == 0.,
+    "synthetic dropout rejects all 21 arcs in point mode");
+  check(after.passed > 0 && after.speed > 0. && filtered.scan->supported > 0,
+    "short vertical gaps admit a path");
+  // Remove the entire lower region without changing any other input.
+  std::fill(pixels.begin() + 240*c.width, pixels.end(), 0.f);
+  const auto lost = evaluate(filtered);
+  check(lost.speed == 0. && lost.passed == 0 && filtered.scan->supported == 0,
+    "a whole missing lower band cannot be borrowed from the previous frame");
+}
+
 void filter_comparison()
 {
   const CameraModel c{640, 480, 350., 350., 319.5, 239.5, {.19, 0., .123},
@@ -274,7 +407,17 @@ void filter_comparison()
     }
     DepthFilter filter;
     auto result = plan(&filter);
+    DepthFilter vertical;
+    vertical.scan.emplace();
+    auto scan_plan = plan(&vertical);
+    scan_plan.depth_filter = vertical;
+    const auto scan_preview = preview_json("base_link", 1, planner, scan_plan, {}, .3,
+      depth_json(input, c, 1, .036, .17));
+    check(scan_preview.size() < 65536 && scan_preview.find("\"scan_mm\":[") != std::string::npos &&
+      diagnostics_json(scan_plan).find("\"vertical\":") != std::string::npos,
+      "real planner scan fits the existing preview");
     if (scene == 0) {
+      check(scan_plan.passed > 0, "vertical scan passes clear corrected floor");
       check(plan(nullptr).passed == 0 && result.passed > 0, "floor-only scene recovers progress");
       result.depth_filter = filter;
       const auto payload = preview_json("base_link", 1, planner, result, {}, .3,
@@ -283,6 +426,7 @@ void filter_comparison()
         "full-size depth preview and filter diagnostics must fit bridge packet");
     } else {
       check(result.passed == 0 && result.speed == 0., "no route through box, pole or unknown band");
+      check(scan_plan.passed == 0 && scan_plan.speed == 0., "vertical scan stops at box, pole or unknown band");
     }
   }
 }
@@ -386,8 +530,11 @@ int main()
   depth_encoding_and_unknown();
   diagnostics();
   masked_depth();
+  rejected_probes();
   fitted_floor();
   forward_depth_centres();
+  vertical_scan();
+  all_arcs_missing();
   filter_comparison();
   corridor_fallback();
   foreground_and_clearance();

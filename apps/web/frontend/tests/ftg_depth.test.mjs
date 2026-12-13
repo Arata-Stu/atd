@@ -34,3 +34,16 @@ test('withhold estimates on missing data and strips, scan excludes floor and use
   const hits=scan([[.5,0,.01],[.6,0,.05],[1.2,0,.05],[.28,0,.4],[.9,.5,.05]].map(p=>({p})),depth.origin,.012,.2);
   assert.deepEqual(hits.map(x=>x.p),[[.6,0,.05],[.9,.5,.05]]);
 });
+
+test('show planner half-degree bins including an empty scan, with camera offset',()=>{
+  const d=plane(0,0,0);
+  const scan_mm=Array(361).fill(0);
+  assert.equal(analyse({...d,scan_mm}).returns.length,0);
+  scan_mm[180]=325;
+  scan_mm[270]=1000;
+  const hits=analyse({...d,scan_mm}).returns;
+  assert.equal(hits.length,2);
+  assert.equal(hits[0].range,.325);
+  assert.equal(hits[0].p[0],.525);
+  assert.ok(Math.abs(hits[1].p[1]-Math.SQRT1_2)<1e-10);
+});

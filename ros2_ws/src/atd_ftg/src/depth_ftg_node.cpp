@@ -74,7 +74,8 @@ public:
     base_ = declare_parameter("base_frame", std::string("base_link"), fixed);
     allow_far_clip_ = declare_parameter("allow_far_clip", false, fixed);
     depth_preview_ = declare_parameter("depth_preview", false, fixed);
-    depth_filter_ = declare_parameter("depth_filter", false, fixed);
+    vertical_scan_ = declare_parameter("vertical_scan", false, fixed);
+    depth_filter_ = declare_parameter("depth_filter", false, fixed) || vertical_scan_;
     show_obstacles_ = declare_parameter("publish_obstacles", false, fixed);
     const auto frequency = declare_parameter("planning_hz", 20., fixed);
     if (!(std::isfinite(frequency) && frequency > 0. && frequency <= 1e9)) {
@@ -179,13 +180,14 @@ private:
     // Record the decision before the preview is downsampled. Do not log every cycle.
     if (plan.speed <= 0.) {
       const auto now = std::chrono::steady_clock::now();
-      if (had_route_ || now - last_warning_ >= std::chrono::seconds(1)) {
+      if (positive_plans_ || now - last_warning_ >= std::chrono::seconds(1)) {
         last_warning_ = now;
-        RCLCPP_WARN(get_logger(), "FTG 目標ゼロ [%s] %s (plan_ns=%lld)", plan.state.c_str(),
-          decision_summary(plan).c_str(), static_cast<long long>(stamp_ns(stamp)));
+        RCLCPP_WARN(get_logger(), "FTG 目標ゼロ [%s] %s 直前に目標速度が正だった回数 %u 回（連続） (plan_ns=%lld)",
+          plan.state.c_str(), decision_summary(plan).c_str(), positive_plans_,
+          static_cast<long long>(stamp_ns(stamp)));
       }
     }
-    had_route_ = plan.speed > 0.;
+    positive_plans_ = plan.speed > 0. ? positive_plans_ + 1 : 0;
     publish_preview(stamp, plan, obstacles, speed);
     if (status_->get_subscription_count() + status_->get_intra_process_subscription_count() == 0) {
       return;
@@ -291,6 +293,8 @@ private:
         camera_ = DepthProjection(model, planner_->settings().body_height, allow_far_clip_);
         camera_model_ = model;
       }
+      // The scan mode uses only this frame and the current twist, even at rest.
+      if (vertical_scan_) {steering_ = 0.;}
       if (speed > .05) {
         const auto & settings = planner_->settings();
         steering_ = std::clamp(std::atan(settings.wheelbase * yaw_rate / speed),
@@ -299,15 +303,17 @@ private:
       DepthFilter statistics;
       auto * filter = depth_filter_ ? &statistics : nullptr;
       if (filter) {filter->floor = camera_->estimate_floor(image);}
+      if (vertical_scan_) {statistics.scan.emplace();}
       const auto obstacles = camera_->obstacles(image, filter);
       const auto & origin = camera_->origin();
       const auto depth_ns = stamp_ns(depth_->header.stamp);
       auto plan = planner_->plan(
         obstacles, [&](double x, double y, double z) {return camera_->visible(image, x, y, z, filter);},
-        std::max(speed, 0.), steering_, corridor_width_.get(depth_ns), XY{origin[0], origin[1]});
+        std::max(speed, 0.), steering_, vertical_scan_ ? std::nullopt : corridor_width_.get(depth_ns),
+        XY{origin[0], origin[1]});
       if (filter) {plan.depth_filter = statistics;}
       steering_ = plan.steering;
-      if (plan.corridor_width) {
+      if (!vertical_scan_ && plan.corridor_width) {
         corridor_width_.observe(depth_ns, *plan.corridor_width);
       }
       last_planned_ = depth_;
@@ -325,7 +331,8 @@ private:
   tf2_ros::TransformListener listener_;
   std::string base_;
   double rear_axle_height_;
-  bool allow_far_clip_, show_obstacles_, depth_preview_, depth_filter_, had_route_{};
+  bool allow_far_clip_, show_obstacles_, depth_preview_, depth_filter_, vertical_scan_;
+  unsigned positive_plans_{};
   double steering_ = 0.;
   std::optional<GapPlanner> planner_;
   RecentCorridorWidth corridor_width_;

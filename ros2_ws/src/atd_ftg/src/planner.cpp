@@ -34,6 +34,11 @@ constexpr double WALL_MARGIN_M = .35;
 constexpr double INF = std::numeric_limits<double>::infinity();
 constexpr int BEARING_BINS = 90;
 
+std::size_t scan_bin(double dx, double dy)
+{
+  return static_cast<std::size_t>(180 + std::lround(std::atan2(dy, dx) * 360. / std::numbers::pi));
+}
+
 double dot(const XYZ & a, const XYZ & b)
 {
   return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
@@ -152,6 +157,8 @@ DepthProjection::DepthProjection(CameraModel model, double body_height, bool all
 std::vector<XYZ> DepthProjection::obstacles(const DepthView & image, DepthFilter * filter) const
 {
   std::set<std::array<int, 3>> voxels;
+  auto * scan = filter && filter->scan ? &*filter->scan : nullptr;
+  if (scan) {*scan = {};}
   // In filtered mode keep even one-pixel-wide returns, including odd rows/columns.
   const auto stride = filter ? 1U : 2U;
   const auto min_z = GROUND_TOLERANCE_M - (filter && filter->floor ? FloorPlane::max_delta_m : 0.);
@@ -190,6 +197,12 @@ std::vector<XYZ> DepthProjection::obstacles(const DepthView & image, DepthFilter
           }
         }
         if (!obstacle) {continue;}
+        if (scan && x > model_.origin[0]) {
+          const auto dx = x - model_.origin[0], dy = y - model_.origin[1];
+          auto & nearest = scan->mm[scan_bin(dx, dy)];
+          const auto mm = std::max(1., std::floor(1000. * std::hypot(dx, dy)));
+          if (mm < 65536 && (!nearest || mm < nearest)) {nearest = static_cast<uint16_t>(mm);}
+        }
         voxels.insert({static_cast<int>(std::floor(x / VOXEL_M)),
           static_cast<int>(std::floor(y / VOXEL_M)), static_cast<int>(std::floor(z / VOXEL_M))});
       }
@@ -203,7 +216,7 @@ std::vector<XYZ> DepthProjection::obstacles(const DepthView & image, DepthFilter
   return points;
 }
 
-Sight DepthProjection::visible(
+Sight DepthProjection::probe(
   const DepthView & image, double x, double y, double z, DepthFilter * filter) const
 {
   const XYZ offset{x - model_.origin[0], y - model_.origin[1], z - model_.origin[2]};
@@ -251,18 +264,100 @@ Sight DepthProjection::visible(
     ++filter->foreground;
     return Limit::occluded;
   }
-  if (inner != 8 || valid < 22 || farthest > 1.15 * nearest || farthest > FAR_M ||
-    u < 2 || v < 2 || u + 2 >= model_.width || v + 2 >= model_.height)
-  {
-    return Limit::missing;
+  const auto missing = [&](Hole reason) {
+      return Sight{Limit::missing, {reason, inner, valid, static_cast<uint32_t>(u),
+        static_cast<uint32_t>(v)}};
+    };
+  if (u < 2 || v < 2 || u + 2 >= model_.width || v + 2 >= model_.height) {
+    return missing(Hole::edge);
   }
+  if (!valid) {return missing(Hole::empty);}
+  // Sparse neighbourhoods can enter the vertical fallback. Preserve edge vetoes.
+  if (filter->scan || (inner == 8 && valid >= 22)) {
+    if (farthest > FAR_M) {return missing(Hole::range);}
+    if (farthest > 1.15 * nearest) {return missing(Hole::spread);}
+  }
+  if (inner != 8) {return missing(Hole::adjacent);}
+  if (valid < 22) {return missing(Hole::sparse);}
   const auto mean = sum / inner;
   for (int i = 0; i < 4; ++i) {
     if (std::abs((inverse[i] + inverse[8 - i]) * .5 - mean) > .015 * mean) {
-      return Limit::missing;
+      return missing(Hole::inconsistent);
     }
   }
   ++filter->recovered;
+  return true;
+}
+
+Sight DepthProjection::visible(
+  const DepthView & image, double x, double y, double z, DepthFilter * filter) const
+{
+  const auto centre = probe(image, x, y, z, filter);
+  if (!filter || !filter->scan || centre.limit == Limit::outside ||
+    centre.limit == Limit::occluded) {return centre;}
+
+  auto & scan = *filter->scan;
+  const auto dx = x - model_.origin[0], dy = y - model_.origin[1];
+  if (dx <= 0.) {return Limit::outside;}
+  const auto nearest = scan.mm[scan_bin(dx, dy)];
+  if (nearest && nearest * .001 < std::hypot(dx, dy) + VOXEL_M) {
+    ++scan.near;
+    return Limit::occluded;
+  }
+  // Never interpolate across a measured depth edge or an image boundary.
+  if (!centre && centre.missing.cause != Hole::empty && centre.missing.cause != Hole::adjacent &&
+    centre.missing.cause != Hole::sparse) {return centre;}
+
+  // Project a vertical strip in vehicle coordinates. Reproject every height to
+  // account for camera pitch/roll. Three adjacent columns must each have support.
+  constexpr int levels = 9;
+  constexpr int middle = levels / 2;
+  constexpr double spacing = .005;
+  const auto & [right, down, forward] = model_.axes;
+  std::array<unsigned, 3> valid{}, run{};
+  unsigned longest = 0;
+  auto detail = centre.missing;
+  bool foreground = false;
+  for (int i = -middle; i <= middle; ++i) {
+    const XYZ offset{dx, dy, z + i * spacing - model_.origin[2]};
+    const auto d = dot(forward, offset);
+    if (d < NEAR_M) {return Limit::outside;}
+    const auto u = std::nearbyint(model_.cx + model_.fx * dot(right, offset) / d);
+    const auto v = std::nearbyint(model_.cy + model_.fy * dot(down, offset) / d);
+    if (!(1 <= u && u + 1 < model_.width && 0 <= v && v < model_.height)) {
+      return Limit::outside;
+    }
+    if (i == 0) {
+      detail.u = static_cast<uint32_t>(u);
+      detail.v = static_cast<uint32_t>(v);
+    }
+    for (int lane = 0; lane < 3; ++lane) {
+      const auto measured = image.at(static_cast<uint32_t>(u) + lane - 1, static_cast<uint32_t>(v));
+      if (positive_finite(measured) || (allow_far_clip_ && measured == INF)) {
+        foreground |= std::min(measured, FAR_M) < d + VOXEL_M;
+        ++valid[lane];
+        run[lane] = 0;
+      } else {
+        longest = std::max(longest, ++run[lane]);
+      }
+    }
+  }
+  ++scan.bands;
+  scan.samples += levels * valid.size();
+  scan.valid += valid[0] + valid[1] + valid[2];
+  if (foreground) {
+    ++scan.near;
+    return Limit::occluded;
+  }
+  if (std::ranges::min(valid) < 6 || longest > 2) {
+    const bool sparse = std::ranges::min(valid) < 6;
+    if (sparse) {++scan.sparse;} else {++scan.gaps;}
+    detail.cause = sparse ? Hole::coverage : Hole::gap;
+    detail.min_valid = std::ranges::min(valid);
+    detail.longest = longest;
+    return Sight{Limit::missing, detail};
+  }
+  if (!centre) {++scan.supported;}
   return true;
 }
 
@@ -350,7 +445,8 @@ double GapPlanner::clearance(
         const XYZ point{front_x - s * side, front_y + c * side, height};
         const auto sight = visible(point[0], point[1], point[2]);
         if (!sight) {
-          rejection = {sight.limit, point};
+          rejection = {sight.limit, point, sight.missing};
+          rejection.missing.upper = height == std::min(.15, settings_.body_height);
           return clear;
         }
       }

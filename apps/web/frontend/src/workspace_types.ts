@@ -29,7 +29,10 @@ export interface LiveStatus {
 }
 
 export type FtgLimit = 'obstacle' | 'missing' | 'outside' | 'occluded' | 'horizon';
+export type FtgHole = 'edge'|'empty'|'adjacent'|'sparse'|'range'|'spread'|'inconsistent'|'coverage'|'gap';
 export interface FtgDepthFilter {
+  missing_probes?: [arc:number, cause:FtgHole, upper:0|1, u:number, v:number, first:number, second:number][];
+  vertical?: {bands:number; supported:number; near:number; sparse:number; gaps:number; valid:number; samples:number};
   missing:number; recovered:number; foreground:number; valid3:number; valid5:number;
   floor_removed:number; floor_added:number;
   floor?: {height_m:number; delta_m:number; forward:number; left:number; rms_m:number; support:number};

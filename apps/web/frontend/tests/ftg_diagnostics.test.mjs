@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {breakdown, explain} from '../src/ftg_diagnostics.ts';
+import {breakdown, explain, missingDetails} from '../src/ftg_diagnostics.ts';
 
 test('FTG displays distinct input, occlusion and depth causes', () => {
   assert.match(explain(null), /未受信/);
@@ -10,4 +10,18 @@ test('FTG displays distinct input, occlusion and depth causes', () => {
   assert.deepEqual(breakdown(d).map(r => [r.key,r.count]), [['missing',20],['occluded',1]]);
   assert.match(explain(d), /Depth 欠測 20.*奥行き不足 1/);
   assert.match(explain({...d, passed:3}), /3 \/ 21/);
+});
+
+test('depth failures show actual rejected heights and original straight probe',()=>{
+  assert.equal(missingDetails(undefined),null);
+  const d=missingDetails([[1,'empty',0,120,300,0,0],[10,'adjacent',1,250,120,7,22],[11,'empty',0,380,290,0,0]]);
+  assert.equal(d.upper,1);
+  assert.equal(d.lower,2);
+  assert.deepEqual(d.counts,[['5×5 全欠測',2],['隣接欠測',1]]);
+  assert.match(d.straight,/上段.*隣接欠測.*250, 120.*7\/9.*22\/25/);
+});
+
+test('band rejection shows minimum column count and contiguous gap size',()=>{
+  const d=missingDetails([[10,'gap',0,320,290,6,3]]);
+  assert.match(d.straight,/下段.*高さ帯の連続欠測.*最小有効 6\/9.*最長欠測 3段/);
 });

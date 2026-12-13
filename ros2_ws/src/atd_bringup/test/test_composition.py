@@ -630,6 +630,10 @@ class CompositionTests(unittest.TestCase):
                 _, planner = debug.composable_node_descriptions
                 self.assertEqual(planner.parameters[-1], {'depth_preview': True})
                 self.assertEqual(arguments['ftg_depth_filter'], 'false')
+                self.assertEqual(arguments['ftg_vertical_scan'], 'false')
+                scan = setup(dict(arguments, ftg_vertical_scan='true'))[-1]
+                self.assertEqual(scan.composable_node_descriptions[-1].parameters[-1],
+                                 {'depth_filter': True, 'vertical_scan': True})
                 filtered = setup(dict(arguments, ftg_depth_filter='true', ftg_depth_preview='true'))[-1]
                 self.assertEqual(filtered.composable_node_descriptions[-1].parameters[-2:],
                                  [{'depth_filter': True}, {'depth_preview': True}])

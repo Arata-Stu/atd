@@ -1,7 +1,7 @@
 import {useEffect, useRef, useState} from 'react';
 import type {FtgDepthFilter, FtgSample} from './workspace_types';
 import {project, type DepthFrame, type DepthAnalysis, type XYZ} from './ftg_depth';
-import {limits} from './ftg_diagnostics';
+import {limits, missingDetails} from './ftg_diagnostics';
 
 export const modes = {plan:'FTG',scan:'2D スキャン',cloud:'3D 点群',image:'Depth',floor:'床断面'};
 export type DepthMode = Exclude<keyof typeof modes,'plan'>;
@@ -177,7 +177,8 @@ export function DepthInfo({d,analysis,mode}:Omit<Scene,'sample'>) {
       <div><dt>後輪軸からの光学中心高</dt><dd>{mm(d.origin[2]-d.rear_axle_m)}</dd></div>
       <div><dt>設定後輪軸高</dt><dd>{mm(d.rear_axle_m)}</dd></div>
     </dl>
-    {mode==='scan' && <p>床上 12 mm 超〜{mm(d.body_m+.025)}、方位 0.5° 刻み。表示用に間引いた Depth から計算。</p>}
+    {mode==='scan' && (d.scan_mm ? <p>Jetson の経路判定に使った障害物の最近点。方位 0.5° 刻み。空白は通行可能を意味しません。</p> :
+      <p>床上 12 mm 超〜{mm(d.body_m+.025)}、方位 0.5° 刻み。表示用に間引いた Depth から計算。</p>)}
     <b>床面の推定 · 表示用の間引き画像</b>
     {floor ? <><dl>
       <div><dt>光学中心直下の床ずれ</dt><dd>{floor.offset>0?'+':''}{mm(floor.offset)}</dd></div>
@@ -197,13 +198,21 @@ export function DepthInfo({d,analysis,mode}:Omit<Scene,'sample'>) {
 
 export function DepthFilterInfo({stats:f}:{stats:FtgDepthFilter}) {
   const p=f.floor;
+  const s=f.vertical;
+  const detail=missingDetails(f.missing_probes);
   const rate=(n:number,size:number)=>(100*n/(size*f.missing)).toFixed(0)+'%';
   return <div className="depth-info">
     <b>Jetson の経路判定 · Depth フィルタ</b>
     <dl>
-      <div><dt>孤立欠測を通過 / 欠測照会</dt><dd>{f.recovered} / {f.missing}</dd></div>
+      {s && <>
+        <div><dt>高さ帯 · 単一フレーム</dt><dd>{s.bands} 回</dd></div>
+        <div><dt>高さ帯の有効率</dt><dd>{s.samples ? (100*s.valid/s.samples).toFixed(1)+'%' : '—'}</dd></div>
+        <div><dt>高さ帯で補完 / 手前に点</dt><dd>{s.supported} / {s.near}</dd></div>
+        <div><dt>観測不足 / 連続欠測</dt><dd>{s.sparse} / {s.gaps}</dd></div>
+      </>}
+      <div><dt>孤立欠測の補完 / 欠測照会</dt><dd>{f.recovered} / {f.missing}</dd></div>
       {f.missing>0 && <>
-        <div><dt>近傍に手前の点 / 保留</dt><dd>{f.foreground} / {f.missing-f.foreground-f.recovered}</dd></div>
+        <div><dt>近傍に手前の点 / 未補完</dt><dd>{f.foreground} / {f.missing-f.foreground-f.recovered-(s?.supported??0)}</dd></div>
         <div><dt>有効率 3×3 / 5×5</dt><dd>{rate(f.valid3,9)} / {rate(f.valid5,25)}</dd></div>
       </>}
       <div><dt>床面 RANSAC</dt><dd>{p?'採用':'保留 · 固定閾値'}</dd></div>
@@ -215,6 +224,14 @@ export function DepthFilterInfo({stats:f}:{stats:FtgDepthFilter}) {
         <div><dt>障害物から除外 / 追加</dt><dd>{f.floor_removed} / {f.floor_added} 点</dd></div>
       </>}
     </dl>
+    {detail && <>
+      <b>欠測で除外した候補</b>
+      <dl>
+        <div><dt>下段 / 上段</dt><dd>{detail.lower} / {detail.upper} 本</dd></div>
+        {detail.counts.map(([label,n])=><div key={label}><dt>{label}</dt><dd>{n} 本</dd></div>)}
+      </dl>
+      {detail.straight && <p>{detail.straight}</p>}
+    </>}
     <p>欠測は全経路の照会回数。有効率は欠測中心を含む元画像の近傍平均。床面補正はこのフレームだけに適用します。</p>
   </div>;
 }

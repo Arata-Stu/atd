@@ -20,6 +20,7 @@
 | `autonomous` | 低速・前進限定の自動走行。プロポ／DualSenseの切替操作を選択 | `atd_bringup autonomous.launch.py` |
 | `ftg` | 地図なしFTGの実機センサー評価。車両はプロポで手動操作 | `atd_bringup ftg.launch.py` |
 | `ftg-depth` | FTG評価にDepth可視化を追加。Jetsonから走行指令を出さない | `atd_bringup ftg.launch.py` |
+| `ftg-scan` | 1フレームの高さ集約スキャンとDepth可視化を評価。車両出力なし | `atd_bringup ftg.launch.py` |
 | `ftg-drive` | 目標車速とスロットル上限を指定する、地図なし FTG の低速前進 | `atd_bringup ftg.launch.py` |
 | `ftg-drive-depth` | FTG低速走行にDepth可視化を追加。速度とスロットル上限の両方が必要 | `atd_bringup ftg.launch.py` |
 | `d455` | D455 と車体static TF | `atd_bringup d455.launch.py` |
@@ -88,6 +89,18 @@ Jetson の checkout でビルド後、同じ位置で下の2つを別々に起�
 `ftg_depth_filter` は試験用で既定は無効。可視化とは独立して経路判定を変更する。車速などがそろい計画が始まると「ライブ → 走行モニター → FTG」の「Jetson の経路判定」に孤立欠測の通過数、近傍の有効率、床面の採否、支持率と推定光学中心高が出る。床断面の白破線は計画フレームの Jetson 推定、黄線は間引き画像からの表示用推定。表示用のスキャンや点群は元の高さで色分けする。TF や車両校正ファイルの書き換えはない。
 
 平坦な床だけの場合と、箱や細い物を置いた場合で、近傍の手前の点や実際の障害物が残るかを確認する。欠測箇所に実際に物がないとは保証できず、薄い段差や広い台を床と誤認する可能性もある。実車の処理時間や見逃し率は未検証。[判定条件](../ros2_ws/src/atd_ftg/README.md#試験用の-depth-フィルタ)
+
+### 高さ方向に集約したスキャンを試す
+
+Jetson で `./scripts/build.sh --packages-up-to atd_bringup` を実行し、Notebook の Docker で `atd-web prepare` 後に Web を再起動する。Jetson の「自動走行 → FTG評価＋高さ集約スキャン」または次のコマンドで、車両への出力なしで比較できる。
+
+```bash
+./scripts/bringup.sh ftg-scan
+```
+
+`ftg-depth ftg_vertical_scan:=true` と同じ構成。近傍フィルタ・床推定を自動で有効にする。通常の起動設定と `ftg_depth_filter:=true` 単独の動作は変わらない。高さ集約は可視化とは独立した試験設定で、`ftg-drive` と `ftg-drive-depth` でも明示すれば経路判定に適用される。
+
+「ライブ → 走行モニター → FTG → 2D スキャン」で Jetson の判定に使った最近障害物と高さ帯の有効率・補完回数・除外理由を確認する。車速待ちでは計画用スキャンがなく、間引き画像の参考表示になる。空白は走行可能な領域とは限らない。平坦な床、箱や細い障害物、広い欠測のそれぞれで確認する。[判定条件と診断](../ros2_ws/src/atd_ftg/README.md#単一フレームの高さ方向集約)
 
 ### FTG の低速走行
 

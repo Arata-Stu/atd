@@ -100,14 +100,16 @@ def description(manual=False, localization=False, camera=True, autonomous=False,
     if ftg:
         defaults.update({key: 'true' for key in ftg_streams})
         defaults.update(infra_profile='640x480x30', depth_profile='640x480x30',
-                        ftg_config='', ftg_depth_preview='false', ftg_depth_filter='false',
+                        ftg_config='', ftg_depth_preview='false', ftg_depth_filter='false', ftg_vertical_scan='false',
                         ftg_odometry_topic='', ftg_target_speed_mps='', ftg_throttle_max='',
                         ftg_drive_port='', auto_calibration_path='/data/results/runs/vehicle/auto_drive.yaml')
     arguments = {key: LaunchConfiguration(key) for key in defaults}
+    boolean_choices = ('joy_drive', 'joy_modes', 'receiverless', 'ftg_depth_preview',
+                       'ftg_depth_filter', 'ftg_vertical_scan')
     actions = [DeclareLaunchArgument(key, default_value=value,
                                      choices=(['true'] if key in ftg_streams else
                                               ['default', 'separate', 'shared'] if key == 'recording_placement' else
-                                              ['true', 'false'] if key in ('joy_drive', 'joy_modes', 'receiverless', 'ftg_depth_preview', 'ftg_depth_filter') else None))
+                                              ['true', 'false'] if key in boolean_choices else None))
                for key, value in defaults.items()]
     if ftg:
         from atd_bringup.ftg import setup_ftg

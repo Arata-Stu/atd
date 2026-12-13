@@ -29,6 +29,15 @@ def depth_filter(item):
             or item['valid3'] > 8*n or item['valid5'] > 24*n or item['valid3'] > item['valid5']):
         return None
     result = {k: item[k] for k in counts}
+    vertical = item.get('vertical')
+    keys = ('bands', 'supported', 'near', 'sparse', 'gaps', 'valid', 'samples')
+    if (isinstance(vertical, dict) and all(type(vertical.get(k)) is int and 0 <= vertical[k] <= 21*35*6*27
+                                          for k in keys)
+            and vertical['supported'] <= n - item['foreground'] - item['recovered']
+            and vertical['near'] <= 21*35*6
+            and vertical['supported'] + vertical['sparse'] + vertical['gaps'] <= vertical['bands'] <= 21*35*6
+            and vertical['valid'] <= vertical['samples'] == vertical['bands'] * 27):
+        result['vertical'] = {k: vertical[k] for k in keys}
     plane = item.get('floor')
     if plane is not None:
         keys = ('height_m', 'delta_m', 'forward', 'left', 'rms_m', 'support')
@@ -37,6 +46,28 @@ def depth_filter(item):
             return None
         result['floor'] = {k: plane[k] for k in keys}
     return result
+
+
+def missing_probes(rows, count):
+    if not isinstance(rows, list) or len(rows) != count:
+        return None
+    seen = set()
+    for row in rows:
+        if not isinstance(row, list) or len(row) != 7:
+            return None
+        arc, cause, upper, u, v, inner, valid = row
+        if (not all(type(n) is int for n in (arc, upper, u, v, inner, valid))
+                or not 0 <= arc < 21 or arc in seen or upper not in (0, 1)
+                or not 0 <= u < 65536 or not 0 <= v < 65536):
+            return None
+        if cause in ('coverage', 'gap'):
+            if not 0 <= inner <= 9 or not 1 <= valid <= 9 - inner:
+                return None
+        elif (cause not in ('edge', 'empty', 'adjacent', 'sparse', 'range', 'spread', 'inconsistent')
+              or not 0 <= inner <= 8 or not inner <= valid <= inner + 16):
+            return None
+        seen.add(arc)
+    return rows
 
 
 def diagnostics(data):
@@ -57,6 +88,10 @@ def diagnostics(data):
             return None
     result = dict(issue=issue, required_m=required, passed=passed, rejected=rejected)
     if filtered := depth_filter(item.get('depth_filter')):
+        probes = missing_probes(item['depth_filter'].get('missing_probes'),
+                                sum(r[0] == 'missing' for r in rejected))
+        if probes is not None:
+            filtered['missing_probes'] = probes
         result['depth_filter'] = filtered
     return result
 
@@ -110,6 +145,10 @@ def observation(raw, gid):
     depth = depth_sample(data.get('depth'), stamp)
     if depth and state != 'waiting_input' and data['depth']['stamp_ns'] != stamp:
         depth = None
+    scan = data.get('scan_mm')
+    if (depth and state != 'waiting_input' and isinstance(scan, list) and len(scan) == 361
+            and all(type(r) is int and 0 <= r < 65536 for r in scan)):
+        depth['scan_mm'] = scan
     return dict(publisher_gid=gid, stamp_s=stamp * 1e-9, frame=frame, state=state, grid=GRID,
                 depth_enabled='depth' in data, depth=depth,
                 occupied=cells, trajectory=trajectory, center_target=center, diagnostics=diagnostics(data),

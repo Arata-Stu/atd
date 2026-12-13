@@ -128,7 +128,10 @@ def setup_ftg(context):
                 if 'speed_tau' in defaults_used or 'deceleration' in defaults_used else '')
         actions.append(LogInfo(msg=f'FTG 標準車両の既定値を使用します。{values}。{note}'))
 
-    if value('ftg_depth_filter') == 'true':
+    if value('ftg_vertical_scan') == 'true':
+        parameters.append({'depth_filter': True, 'vertical_scan': True})
+        actions.append(LogInfo(msg='FTG 高さ方向の集約を有効化。単一フレームの床面推定、近傍判定と方位別の最近点を使います。'))
+    elif value('ftg_depth_filter') == 'true':
         parameters.append({'depth_filter': True})
         actions.append(LogInfo(msg='FTG 試験設定を有効化。孤立欠測の近傍判定と床面推定を経路計画に使います。'))
     if value('ftg_depth_preview') == 'true':

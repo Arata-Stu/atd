@@ -52,19 +52,35 @@ struct CameraModel
 
 enum class Limit {none, obstacle, missing, outside, occluded, horizon};
 
+// Failure of a masked probe. Keep this with the arc until the stopping-distance
+// check: many short probes belong to candidates that still pass.
+enum class Hole {none, edge, empty, adjacent, sparse, range, spread, inconsistent, coverage, gap};
+
+struct MissingProbe
+{
+  Hole cause = Hole::none;
+  unsigned valid3 = 0, valid5 = 0;
+  uint32_t u = 0, v = 0;
+  bool upper = false;
+  // Band failures report the least observed column and the longest vertical gap.
+  unsigned min_valid = 0, longest = 0;
+};
+
 // Boolean visibility callbacks remain usable by standalone planner clients.
 struct Sight
 {
   Sight(bool clear) : limit(clear ? Limit::none : Limit::occluded) {}
-  Sight(Limit reason) : limit(reason) {}
+  Sight(Limit reason, MissingProbe probe = {}) : limit(reason), missing(probe) {}
   operator bool() const {return limit == Limit::none;}
   Limit limit;
+  MissingProbe missing{};
 };
 
 struct Rejection
 {
   Limit limit = Limit::none;
   XYZ point{};
+  MissingProbe missing{};
 };
 
 struct FloorPlane
@@ -76,9 +92,19 @@ struct FloorPlane
   double at(double x, double y) const {return intercept + forward * x + left * y;}
 };
 
+// Rebuilt from one image. Index 180 is forward, +1 is 0.5 degrees left.
+// The nearest occupied range alone cannot establish free space.
+struct VerticalScan
+{
+  std::array<uint16_t, 361> mm{};
+  unsigned bands = 0, supported = 0, near = 0, sparse = 0, gaps = 0;
+  unsigned samples = 0, valid = 0;
+};
+
 struct DepthFilter
 {
   std::optional<FloorPlane> floor;
+  std::optional<VerticalScan> scan;
   std::size_t missing = 0, recovered = 0, foreground = 0, valid3 = 0, valid5 = 0;
   std::size_t floor_removed = 0, floor_added = 0;
 };
@@ -95,6 +121,8 @@ public:
   const XYZ & origin() const {return model_.origin;}
 
 private:
+  Sight probe(
+    const DepthView & image, double x, double y, double z, DepthFilter * filter) const;
   CameraModel model_;
   double max_height_;
   bool allow_far_clip_;

@@ -5,13 +5,16 @@ from pathlib import Path
 
 DEFAULT_FTG_CONFIG = '/data/results/runs/vehicle/ftg.yaml'
 FTG_CONFIG_EXAMPLE = '/workspaces/atd/ros2_ws/src/atd_bringup/config/ftg.example.yaml'
+# Standard ATD car only. Axle height was measured on Dec 4. The two braking
+# estimates use the longest time constant and lowest deceleration of Dec 11.
+VEHICLE_DEFAULTS = {'rear_axle_height': 0.036, 'speed_tau': 0.057, 'deceleration': 6.3}
 LAYOUT_DIMENSIONS = {
     'wheelbase': 'wheelbase', 'vehicle_length': 'body_length', 'vehicle_width': 'body_width',
     'rear_axle_to_rear': 'rear_overhang', 'body_height': 'body_height',
 }
 
 
-def measured_parameters(path, vehicle_profile, output_calibration):
+def measured_parameters(path, vehicle_profile, output_calibration, *, defaults_used=None, evaluation=False):
     import yaml
 
     content = yaml.safe_load(path.read_text())
@@ -19,6 +22,13 @@ def measured_parameters(path, vehicle_profile, output_calibration):
     for name in ('/**', 'depth_ftg', '/depth_ftg'):
         if isinstance(content, dict) and name in content:
             parameters.update(content[name]['ros__parameters'])
+    if not parameters:
+        raise ValueError(f'FTG 設定 {path} に depth_ftg の ros__parameters がありません')
+    for key, value in VEHICLE_DEFAULTS.items():
+        if parameters.get(key) is None:
+            parameters[key] = value
+            if defaults_used is not None:
+                defaults_used[key] = value
     missing_dimensions = [key for key in LAYOUT_DIMENSIONS if parameters.get(key) is None]
     if missing_dimensions and vehicle_profile and Path(vehicle_profile).is_file():
         from atd_vehicle_layout.profile import load
@@ -39,6 +49,12 @@ def measured_parameters(path, vehicle_profile, output_calibration):
                     parameters['steering_limit'] = math.radians(min(-min(angles), max(angles)))
     keys = ('wheelbase', 'vehicle_length', 'vehicle_width', 'rear_axle_to_rear',
             'rear_axle_height', 'body_height', 'steering_limit', 'speed_tau', 'deceleration')
+    # Evaluation can still preview the planner without a complete vehicle layout.
+    if evaluation:
+        for key in keys:
+            if parameters.get(key) is None:
+                parameters.pop(key, None)
+        keys = [key for key in keys if key in parameters]
     invalid = [key for key in keys if type(parameters.get(key)) not in (int, float)
                or not math.isfinite(parameters[key]) or parameters[key] <= 0]
     if invalid:
@@ -78,7 +94,10 @@ def setup_ftg(context):
         actions.append(LogInfo(msg=f'FTG 低速走行: 目標 {speed:g} m/s、スロットル上限 {throttle:g}。操作権切替まで待機します。'))
     else:
         actions.append(LogInfo(msg='FTG評価: 目標を計算・配信します。Picoへの走行指令は出しません。'))
+        if not config and Path(DEFAULT_FTG_CONFIG).is_file():
+            config = DEFAULT_FTG_CONFIG
     parameters = []
+    defaults_used = {}
     if config:
         path = Path(config)
         if not path.is_absolute():
@@ -86,14 +105,28 @@ def setup_ftg(context):
         if not path.is_file():
             raise ValueError(f'FTG 設定ファイルが見つかりません: {path}。'
                              f'既存の実測設定は ftg_config:=絶対パス で指定してください。ひな型: {FTG_CONFIG_EXAMPLE}')
-        if drive:
+        if drive or path == Path(DEFAULT_FTG_CONFIG):
             output_calibration = Path(value('auto_calibration_path'))
-            measured = measured_parameters(path, value('vehicle_profile'), output_calibration)
-            parameters.append({**measured, 'base_frame': 'base_link', 'speed_limit': speed})
+            measured = measured_parameters(path, value('vehicle_profile'), output_calibration,
+                                           defaults_used=defaults_used, evaluation=not drive)
+            if drive:
+                measured['speed_limit'] = speed
+            else:
+                missing = [key for key in (*LAYOUT_DIMENSIONS, 'steering_limit') if key not in measured]
+                if missing:
+                    actions.append(LogInfo(msg=f'FTG評価でシミュレーションの既定値を使う項目: {", ".join(missing)}'))
+            parameters.append({**measured, 'base_frame': 'base_link'})
         else:
             parameters.append(str(path))
     else:
-        actions.append(LogInfo(msg='FTG評価: シミュレーション既定寸法・減速値を使用します。実測設定は ftg_config で指定してください。'))
+        defaults_used.update(VEHICLE_DEFAULTS)
+        parameters.append(dict(defaults_used))
+        actions.append(LogInfo(msg='FTG評価: ftg.yaml がないため他の寸法と操舵角はシミュレーションの既定値です。'))
+    if defaults_used:
+        values = '、'.join(f'{key}={value}' for key, value in defaults_used.items())
+        note = (' 制動特性の既定値は ESC 再校正前の推定です。実車で停止距離を確認してください。'
+                if 'speed_tau' in defaults_used or 'deceleration' in defaults_used else '')
+        actions.append(LogInfo(msg=f'FTG 標準車両の既定値を使用します。{values}。{note}'))
 
     nodes = []
     intra_process = [{'use_intra_process_comms': True}]

@@ -650,7 +650,7 @@ class CompositionTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, r'見つかりません: .*ftg\.yaml.*ftg\.example\.yaml'):
                     setup({**arguments, **limits})
             example = launch.parents[1] / 'config/ftg.example.yaml'
-            with self.assertRaisesRegex(ValueError, r'未設定.*wheelbase.*speed_tau.*deceleration'):
+            with self.assertRaisesRegex(ValueError, r'未設定.*wheelbase.*steering_limit。'):
                 setup({**arguments, **limits, 'ftg_config': str(example)})
             config.write_text('''/depth_ftg:
   ros__parameters:
@@ -682,6 +682,61 @@ class CompositionTests(unittest.TestCase):
                 self.assertEqual(planner.parameters[-1]['wheelbase'], 0.27)
                 with self.assertRaisesRegex(ValueError, '標準の RPM'):
                     setup({**driving, 'ftg_odometry_topic': '/some_odom'})
+
+    def test_ftg_standard_vehicle_defaults_with_legacy_empty_fields(self):
+        from atd_bringup.ftg import measured_parameters
+        from atd_vehicle_layout.profile import default_profile, save
+
+        root = Path(__file__).resolve().parents[1]
+        with fake_launch(), TemporaryDirectory() as directory:
+            config = Path(directory) / 'ftg.yaml'
+            original = (root / 'config/ftg.example.yaml').read_text()
+            config.write_text(original)
+            layout = Path(directory) / 'layout.yaml'
+            profile = default_profile()
+            for key, distance in dict(wheelbase=.257, body_length=.37, body_width=.185,
+                                      body_height=.14, rear_overhang=.0535).items():
+                profile['dimensions'][key] = {'value_m': distance, 'source': 'manual'}
+            save(layout, profile)
+            output = Path(directory) / 'auto_drive.yaml'
+            output.write_text('schema: atd.auto_drive.v1\nsteering: [{angle_deg: -21.9}, '
+                              '{angle_deg: 0}, {angle_deg: 23}]\n')
+            entities = runpy.run_path(str(root / 'launch/ftg.launch.py'))['generate_launch_description']().entities
+            setup = next(e.function for e in entities if hasattr(e, 'function'))
+            args = {e.args[0]: e.default_value for e in entities if hasattr(e, 'default_value')}
+            args.update(vehicle_profile=str(layout), auto_calibration_path=str(output))
+            drive = dict(args, ftg_target_speed_mps='0.3', ftg_throttle_max='0.08')
+            with patch('atd_bringup.ftg.DEFAULT_FTG_CONFIG', str(config)), \
+                    patch('atd_localization.rpm_calibration.load_calibration') as rpm:
+                rpm.return_value = None
+                preview = setup(dict(args, vehicle_profile='', auto_calibration_path=''))[-1]
+                planner, = preview.composable_node_descriptions
+                self.assertEqual(planner.parameters[0], {
+                    'rear_axle_height': .036, 'speed_tau': .057, 'deceleration': 6.3,
+                    'base_frame': 'base_link',
+                })
+                with self.assertRaisesRegex(ValueError, 'RPM 校正'):
+                    setup(drive)
+                rpm.return_value = {'pico_serial': '001', 'rpm_pulses_per_meter': 100.0}
+                for context, count in ((args, 2), (drive, 3)):
+                    actions = setup(context)
+                    nodes = actions[-1].composable_node_descriptions
+                    self.assertEqual(len(nodes), count)
+                    params = nodes[1].parameters[0]
+                    self.assertEqual(params['rear_axle_height'], .036)
+                    self.assertEqual(params['speed_tau'], .057)
+                    self.assertEqual(params['deceleration'], 6.3)
+                    self.assertEqual(params['wheelbase'], .257)
+                    self.assertAlmostEqual(params['steering_limit'], math.radians(21.9))
+                    self.assertTrue(any('再校正前' in getattr(a, 'msg', '') for a in actions))
+            self.assertEqual(config.read_text(), original)
+            config.write_text('depth_ftg:\n  ros__parameters:\n    speed_tau: 0.15\n')
+            params = measured_parameters(config, layout, output)
+            self.assertEqual((params['speed_tau'], params['deceleration']), (.15, 6.3))
+            for invalid in ['0', '-1', '.nan', 'false', '"0.036"']:
+                config.write_text(f'depth_ftg:\n  ros__parameters:\n    rear_axle_height: {invalid}\n')
+                with self.assertRaisesRegex(ValueError, '項目: rear_axle_height。'):
+                    measured_parameters(config, layout, output)
 
     def test_ftg_uses_measured_layout_and_steering_for_unset_fields(self):
         from atd_bringup.ftg import measured_parameters

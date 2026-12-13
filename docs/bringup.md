@@ -51,6 +51,8 @@ ATD Studio の「ライブ → 走行モニター」では、配信中の RPM＋
 Notebook の ATD Studio「ライブ → 走行モニター」で、Jetson の表示内容を「FTG」にすると、選択経路と障害物を車体基準の平面で確認できる。地図走行を観測していない場合は「自動選択」でも FTG を表示する。Jetson 内で障害物を 10 cm 区画に投影し、最大 5 Hz の `/depth_ftg/preview` から SSH bridge 経由で取得する。Depth 画像は Jetson 内で処理する。
 更新途絶や入力待ちの間は、最後に受信した障害物・経路・数値を保持する。「最終フレーム」の表示と計測時刻で、保持中の観測を確認できる。
 
+Jetson の評価起動でも、既定の `/data/results/runs/vehicle/ftg.yaml` があれば低速走行と同じ設定を読み込む。評価時にこのファイルがない場合も、後輪軸高と停止モデルには下記の標準車両の値を使う。ほかの車体寸法や操舵角でシミュレーション値を使う場合は起動ログに表示する。別の評価用 YAML を明示した場合は ROS パラメータファイルとしてそのまま渡す。
+
 ### FTG の低速走行
 
 Jetson で `./scripts/build.sh --packages-up-to atd_bringup` の後、`./scripts/bringup.sh ftg-drive` を実行する。対話起動では目標車速 [m/s] と前進スロットル上限（正規化値）を入力する。非対話起動では `ftg_target_speed_mps:=値` と `ftg_throttle_max:=値` を両方指定する。入力範囲は速度が 0 超〜1 m/s、スロットル上限が 0.002〜1。上限は実機で確認した値を使う。
@@ -66,7 +68,15 @@ cp --update=none /workspaces/atd/ros2_ws/src/atd_bringup/config/ftg.example.yaml
 
 空欄の車体寸法5項目は、`vehicle_profile`（既定 `/data/results/runs/vehicle/layout.yaml`）に保存した実測値で補える。`vehicle_length`、`vehicle_width`、`rear_axle_to_rear` は、それぞれ `body_length`、`body_width`、`rear_overhang` に対応する。空欄の `steering_limit` は `auto_drive.yaml` にある左右の実測舵角のうち小さい側の絶対値を使う。`ftg.yaml` に記入した数値を優先する。
 
-`rear_axle_height` は路面から後輪軸中心までの高さ。`speed_tau` は停止モデルの低速側で使う速度減衰の時定数、`deceleration` は減速度の大きさで、校正時と同じ制動条件で得た実車の速度履歴から求める。エラーに残る項目に実測値を入力する。
+次の3項目はキーがない場合や `null` の場合に起動時に補う。既存の `ftg.yaml` は書き換えない。明示した 0、負数、不正な型は起動エラーになる。
+
+| 項目 | 標準車両の既定値 | 根拠 |
+|---|---:|---|
+| `rear_axle_height` | 0.036 m | 2026年12月4日に測った路面から後輪軸中心までの高さ |
+| `speed_tau` | 0.057 s | 低速域の速度減衰時定数。3試行の推定値の最大 |
+| `deceleration` | 6.3 m/s² | 制動時の減速度の大きさ。3試行の推定値の最小 |
+
+制動の2値は2026年12月11日の ESC 再校正前の VO 速度履歴から推定した。3試行の中で停止距離を長めに見積もる組合せを選んでいる。現在の路面・車両での停止距離の上限は未確認。走行前に同じ制動条件で確認し、条件の異なる車両では実測値を指定する。
 
 プロポ側で起動し、Pico が最初の RPM パルスを検出して新しい車速が得られてから停車する。停止を確認して操作権スイッチを HOST 側に入れると、切替後の有効な進路・車速と Pico の中立がそろってから発進する。入力した目標速度と FTG が計算した速度の小さい方を目標とし、スロットルは入力上限まで緩やかに増やす。未計測の車速は発進条件に使えない。
 

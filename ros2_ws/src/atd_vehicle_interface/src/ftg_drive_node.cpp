@@ -1,4 +1,5 @@
 #include "auto_calibration.hpp"
+#include "ftg_handover.hpp"
 #include "ftg_speed.hpp"
 #include "atd_vehicle_interface/auto_board.hpp"
 
@@ -96,7 +97,8 @@ private:
   const char * stop(const char * reason, bool moving)
   {
     if (moving) {board_->stop_forward();} else {board_->disarm();}
-    handover_ = armed_ = false;
+    handover_.reset();
+    armed_ = false;
     speed_->reset();
     return reason;
   }
@@ -105,7 +107,8 @@ private:
   {
     if (get_parameter("use_sim_time").as_bool() || wall < previous_wall_) {
       board_->close();
-      handover_ = armed_ = false;
+      handover_.reset();
+      armed_ = false;
       host_since_ = 0;
       speed_->reset();
       plan_ = velocity_ = {};
@@ -116,17 +119,17 @@ private:
       board_->open(port_, serial_);
     }
     const auto sample = board_->poll();
-    if (!sample || !sample->host) {
-      const auto & report = sample ? sample->report : ControlReport{};
-      if (report.selector == 0 && report.path == 1 && !report.fault &&
-        1000 <= report.rc_mode && report.rc_mode <= 1300) {handover_ = true;}
-      else {handover_ = false;}
+    if (!handover_.update(sample, steady)) {
       host_since_ = 0;
       armed_ = false;
       speed_->reset();
+      if (sample && sample->host) {return "再開するには操作権スイッチをプロポ側へ戻してください";}
+      if (sample && sample->report.fault) {return "Pico が異常を報告しています。電源と受信状態を確認してください";}
+      if (sample && sample->report.path == 1 && sample->report.rc_mode >= 1700) {
+        return "Pico が操作権の切替を確認中";
+      }
       return "プロポ手動側で停車し、操作権を HOST に切り替えてください";
     }
-    if (!handover_) {return "再開するには操作権スイッチをプロポ側へ戻してください";}
     if (!host_since_) {host_since_ = wall;}
 
     const auto plan_gid = writer("/depth_ftg/target_twist", "depth_ftg");
@@ -139,11 +142,17 @@ private:
     if (rpm_fresh && (speed_->overspeed(velocity_.linear) || velocity_.linear < -.01)) {
       return stop("車速が FTG の許可範囲外のため停止を要求しました", moving);
     }
-    if (!rpm_fresh || !plan_.fresh(plan_gid, wall, steady) ||
-      plan_.stamp <= host_since_ || velocity_.stamp <= host_since_ || plan_.linear <= 0.)
-    {
+    const char * missing = nullptr;
+    if (!rpm_gid) {missing = "RPM＋IMU 車速の配信元を確認できません";}
+    else if (!velocity_.stamp) {missing = "RPM＋IMU 車速が未受信または無効です。初回 RPM パルスとジャイロを確認してください";}
+    else if (!rpm_fresh || velocity_.stamp <= host_since_) {missing = "切替後の新しい RPM＋IMU 車速を確認できません";}
+    else if (!plan_gid) {missing = "FTG 目標の配信元を確認できません";}
+    else if (!plan_.fresh(plan_gid, wall, steady) || plan_.stamp <= host_since_) {
+      missing = "切替後の新しい FTG 目標を確認できません";
+    } else if (plan_.linear <= 0.) {missing = "FTG 目標速度が 0 以下です。進路と Depth・TF の状態を確認してください";}
+    if (missing) {
       if (!armed_ && wall - host_since_ < 500000000) {return "切替後の進路と車速を待機中";}
-      return stop("有効な進路または車速が途絶えたため停止を要求しました", moving);
+      return stop(missing, moving);
     }
     const auto angle = std::atan(wheelbase_ * plan_.angular / plan_.linear);
     if (!(steering_.x.front() <= angle && angle <= steering_.x.back())) {
@@ -169,6 +178,9 @@ private:
       return stop("進路または車速の期限が切れたため停止を要求しました", moving);
     }
     if (!board_->drive(steer, throttle)) {return stop("Pico の操作権が解除されました", moving);}
+    RCLCPP_INFO_THROTTLE(get_logger(), *get_clock(), 1000,
+      "FTG 目標 %.3f m/s、車速 %.3f m/s、スロットル指令 %.3f、直近の Pico 報告 ESC %u us",
+      plan_.linear, velocity_.linear, throttle, sample->report.esc);
     return "FTG 低速走行中";
   }
 
@@ -182,7 +194,8 @@ private:
       }
     } catch (const std::exception & error) {
       board_->close();
-      handover_ = armed_ = false;
+      handover_.reset();
+      armed_ = false;
       host_since_ = 0;
       speed_->reset();
       next_open_ = steady + 1000000000;
@@ -199,7 +212,8 @@ private:
   std::optional<Gid> armed_plan_, armed_rpm_;
   std::string port_, serial_, reported_;
   double wheelbase_{};
-  bool handover_{}, armed_{};
+  FtgHandover handover_;
+  bool armed_{};
   int64_t host_since_{}, previous_wall_{}, previous_steady_{}, next_open_{};
   rclcpp::Subscription<Target>::SharedPtr target_sub_;
   rclcpp::Subscription<Odometry>::SharedPtr odom_sub_;

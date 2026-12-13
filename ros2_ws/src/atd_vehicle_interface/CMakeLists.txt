@@ -48,6 +48,13 @@ if(BUILD_TESTING)
   # Keep the test assertions active in the default Release build.
   target_compile_options(test_ftg_speed PRIVATE -UNDEBUG)
   add_test(NAME ftg_speed COMMAND test_ftg_speed)
+  add_executable(test_ftg_handover test/test_ftg_handover.cpp test/joy_drive_rev6.c
+    firmware/pico_rev6/src/rev6_core.c firmware/pico_rev6/src/rev6_transport.c
+    firmware/pico_rev6/src/jpbb_protocol.c)
+  target_compile_features(test_ftg_handover PRIVATE cxx_std_20 c_std_11)
+  target_compile_options(test_ftg_handover PRIVATE -UNDEBUG)
+  target_include_directories(test_ftg_handover PRIVATE include firmware/pico_rev6/include)
+  add_test(NAME ftg_handover COMMAND test_ftg_handover)
   find_package(ament_cmake_pytest REQUIRED)
   ament_add_pytest_test(joy_drive_tests test APPEND_ENV PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR})
   find_package(sensor_msgs REQUIRED)

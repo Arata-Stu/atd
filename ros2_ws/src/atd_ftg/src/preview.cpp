@@ -64,7 +64,11 @@ std::string diagnostics_json(const Plan & plan)
       const auto & s = *f.scan;
       out << ",\"vertical\":{\"bands\":" << s.bands << ",\"supported\":" << s.supported <<
         ",\"near\":" << s.near << ",\"sparse\":" << s.sparse << ",\"gaps\":" << s.gaps <<
-        ",\"valid\":" << s.valid << ",\"samples\":" << s.samples << '}';
+        ",\"valid\":" << s.valid << ",\"samples\":" << s.samples;
+      if (s.eye_origin) {
+        out << ",\"eye_m\":" << (*s.eye_origin)[2] << ",\"half_height_m\":" << s.half_height_m;
+      }
+      out << '}';
     }
     if (f.floor) {
       const auto & p = *f.floor;
@@ -95,6 +99,7 @@ std::string decision_summary(const Plan & plan)
       " 近傍遮蔽 " << f.foreground << (f.floor ? " 床推定あり" : " 床推定保留");
     if (f.scan) {
       const auto & s = *f.scan;
+      if (s.eye_origin) {out << " 目線 " << (*s.eye_origin)[2] << " m";}
       out << " 高さ帯[補完 " << s.supported << " 手前 " << s.near << " 観測不足 " <<
         s.sparse << " 連続欠測 " << s.gaps << " 有効 " << s.valid << '/' << s.samples << ']';
     }
@@ -107,7 +112,11 @@ std::string decision_summary(const Plan & plan)
       if (m.upper) {++upper;} else {++lower;}
     }
     if (lower + upper) {
-      out << " 欠測除外[下段 " << lower << " 上段 " << upper;
+      if (f.scan && f.scan->eye_origin) {
+        out << " 欠測除外[目線 " << lower + upper;
+      } else {
+        out << " 欠測除外[下段 " << lower << " 上段 " << upper;
+      }
       for (size_t i = 1; i < holes.size(); ++i) {
         if (holes[i]) {out << ' ' << labels[i] << ' ' << holes[i];}
       }

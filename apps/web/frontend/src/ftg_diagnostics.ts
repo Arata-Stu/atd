@@ -28,7 +28,7 @@ const holes:Record<FtgHole,string> = {
   range:'5 m 超', spread:'距離差', inconsistent:'逆深度不一致',
 };
 
-export function missingDetails(probes:FtgDepthFilter['missing_probes']) {
+export function missingDetails(probes:FtgDepthFilter['missing_probes'], eye=false) {
   if (!probes?.length) return null;
   const counts = new Map<string,number>();
   let upper = 0;
@@ -37,7 +37,7 @@ export function missingDetails(probes:FtgDepthFilter['missing_probes']) {
     const label = holes[cause];
     counts.set(label,(counts.get(label) ?? 0)+1);
     upper += high;
-    if (arc===10) straight = '直進候補の'+(high?'上段':'下段')+' · '+label+
+    if (arc===10) straight = '直進候補の'+(eye?'目線':high?'上段':'下段')+' · '+label+
       ' · 元画素 ('+u+', '+v+') · '+(cause==='coverage'||cause==='gap' ?
         '最小有効 '+n3+'/9、最長欠測 '+n5+'段' : '有効 '+n3+'/9、'+n5+'/25');
   }

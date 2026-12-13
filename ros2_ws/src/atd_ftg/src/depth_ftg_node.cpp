@@ -74,7 +74,8 @@ public:
     base_ = declare_parameter("base_frame", std::string("base_link"), fixed);
     allow_far_clip_ = declare_parameter("allow_far_clip", false, fixed);
     depth_preview_ = declare_parameter("depth_preview", false, fixed);
-    vertical_scan_ = declare_parameter("vertical_scan", false, fixed);
+    eye_level_ = declare_parameter("eye_level", false, fixed);
+    vertical_scan_ = declare_parameter("vertical_scan", false, fixed) || eye_level_;
     depth_filter_ = declare_parameter("depth_filter", false, fixed) || vertical_scan_;
     show_obstacles_ = declare_parameter("publish_obstacles", false, fixed);
     const auto frequency = declare_parameter("planning_hz", 20., fixed);
@@ -208,9 +209,11 @@ private:
       }
       report << ']';
     }
+    if (plan.state == "tracking_gap") {
+      report << ",\"center_mode\":\"" << plan.center_mode << "\"";
+    }
     if (plan.boundary_foreground_rejected) {
-      report << ",\"center_mode\":\"" << plan.center_mode << "\",\"boundary_foreground_rejected\":" <<
-        *plan.boundary_foreground_rejected;
+      report << ",\"boundary_foreground_rejected\":" << *plan.boundary_foreground_rejected;
     }
     if (plan.corridor_width) {
       report << ",\"observed_corridor_width_m\":" << *plan.corridor_width;
@@ -304,13 +307,13 @@ private:
       auto * filter = depth_filter_ ? &statistics : nullptr;
       if (filter) {filter->floor = camera_->estimate_floor(image);}
       if (vertical_scan_) {statistics.scan.emplace();}
-      const auto obstacles = camera_->obstacles(image, filter);
+      const auto obstacles = camera_->obstacles(image, filter, eye_level_);
       const auto & origin = camera_->origin();
       const auto depth_ns = stamp_ns(depth_->header.stamp);
       auto plan = planner_->plan(
         obstacles, [&](double x, double y, double z) {return camera_->visible(image, x, y, z, filter);},
         std::max(speed, 0.), steering_, vertical_scan_ ? std::nullopt : corridor_width_.get(depth_ns),
-        XY{origin[0], origin[1]});
+        XY{origin[0], origin[1]}, statistics.scan ? &*statistics.scan : nullptr);
       if (filter) {plan.depth_filter = statistics;}
       steering_ = plan.steering;
       if (!vertical_scan_ && plan.corridor_width) {
@@ -331,7 +334,7 @@ private:
   tf2_ros::TransformListener listener_;
   std::string base_;
   double rear_axle_height_;
-  bool allow_far_clip_, show_obstacles_, depth_preview_, depth_filter_, vertical_scan_;
+  bool allow_far_clip_, show_obstacles_, depth_preview_, depth_filter_, vertical_scan_, eye_level_;
   unsigned positive_plans_{};
   double steering_ = 0.;
   std::optional<GapPlanner> planner_;

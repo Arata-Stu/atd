@@ -82,6 +82,9 @@ def setup_ftg(context):
     speed_text, throttle_text = value('ftg_target_speed_mps'), value('ftg_throttle_max')
     drive = bool(speed_text or throttle_text)
     actions = []
+    eye_level = value('ftg_eye_level') == 'true'
+    if drive and eye_level:
+        raise ValueError('目線スキャンは車両出力なしの ftg-eye で評価してください')
     if drive:
         if not speed_text or not throttle_text:
             raise ValueError('FTG 走行には ftg_target_speed_mps と ftg_throttle_max を両方指定してください')
@@ -111,6 +114,7 @@ def setup_ftg(context):
                                            defaults_used=defaults_used, evaluation=not drive)
             if drive:
                 measured['speed_limit'] = speed
+                measured['eye_level'] = False
             else:
                 missing = [key for key in (*LAYOUT_DIMENSIONS, 'steering_limit') if key not in measured]
                 if missing:
@@ -128,7 +132,10 @@ def setup_ftg(context):
                 if 'speed_tau' in defaults_used or 'deceleration' in defaults_used else '')
         actions.append(LogInfo(msg=f'FTG 標準車両の既定値を使用します。{values}。{note}'))
 
-    if value('ftg_vertical_scan') == 'true':
+    if eye_level:
+        parameters.append({'depth_filter': True, 'vertical_scan': True, 'eye_level': True})
+        actions.append(LogInfo(msg='FTG 目線スキャン評価。光学中心の上下20 mmで進路を選び、車体干渉は全高で検査します。'))
+    elif value('ftg_vertical_scan') == 'true':
         parameters.append({'depth_filter': True, 'vertical_scan': True})
         actions.append(LogInfo(msg='FTG 高さ方向の集約を有効化。単一フレームの床面推定、近傍判定と方位別の最近点を使います。'))
     elif value('ftg_depth_filter') == 'true':

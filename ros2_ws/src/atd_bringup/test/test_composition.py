@@ -630,6 +630,13 @@ class CompositionTests(unittest.TestCase):
                 _, planner = debug.composable_node_descriptions
                 self.assertEqual(planner.parameters[-1], {'depth_preview': True})
                 self.assertEqual(arguments['ftg_depth_filter'], 'false')
+                self.assertEqual(arguments['ftg_eye_level'], 'false')
+                eye = setup(dict(arguments, ftg_eye_level='true', ftg_depth_preview='true'))[-1]
+                _, eye_planner = eye.composable_node_descriptions
+                self.assertEqual(eye_planner.parameters[-2:], [
+                    {'depth_filter': True, 'vertical_scan': True, 'eye_level': True}, {'depth_preview': True}])
+                with self.assertRaisesRegex(ValueError, '目線スキャン'):
+                    setup(dict(arguments, ftg_eye_level='true', ftg_target_speed_mps='.3', ftg_throttle_max='.1'))
                 self.assertEqual(arguments['ftg_vertical_scan'], 'false')
                 scan = setup(dict(arguments, ftg_vertical_scan='true'))[-1]
                 self.assertEqual(scan.composable_node_descriptions[-1].parameters[-1],

@@ -96,6 +96,10 @@ struct FloorPlane
 // The nearest occupied range alone cannot establish free space.
 struct VerticalScan
 {
+  static constexpr double spacing_m = .005;
+  static constexpr int half_levels = 4;
+  static constexpr double half_height_m = spacing_m * half_levels;
+  std::optional<XYZ> eye_origin;
   std::array<uint16_t, 361> mm{};
   unsigned bands = 0, supported = 0, near = 0, sparse = 0, gaps = 0;
   unsigned samples = 0, valid = 0;
@@ -115,7 +119,8 @@ public:
   DepthProjection(CameraModel model, double body_height, bool allow_far_clip);
 
   std::optional<FloorPlane> estimate_floor(const DepthView & image) const;
-  std::vector<XYZ> obstacles(const DepthView & image, DepthFilter * filter = nullptr) const;
+  std::vector<XYZ> obstacles(
+    const DepthView & image, DepthFilter * filter = nullptr, bool eye_level = false) const;
   Sight visible(
     const DepthView & image, double x, double y, double z, DepthFilter * filter = nullptr) const;
   const XYZ & origin() const {return model_.origin;}
@@ -186,7 +191,7 @@ public:
   Plan plan(
     const std::vector<XYZ> & obstacles, const Visibility & visible, double speed, double steering,
     std::optional<double> recent_width = std::nullopt,
-    std::optional<XY> camera_xy = std::nullopt) const;
+    std::optional<XY> camera_xy = std::nullopt, const VerticalScan * scan = nullptr) const;
 
   std::vector<ArcPose> arc(double steering) const;
   double stopping_distance(double speed) const;
@@ -194,10 +199,11 @@ public:
 
 private:
   struct CorridorLine;
-  std::optional<CorridorLine> corridor_line(const std::vector<XYZ> & obstacles) const;
+  std::optional<CorridorLine> corridor_line(
+    const std::vector<XYZ> & obstacles, bool eye_level) const;
   double clearance(
     const std::vector<ArcPose> & arc, const std::vector<XYZ> & obstacles,
-    const Visibility & visible, Rejection & rejection) const;
+    const Visibility & visible, std::span<const double> heights, Rejection & rejection) const;
   std::optional<double> lateral_at(double angle, double forward, double clearance) const;
 
   Settings settings_;

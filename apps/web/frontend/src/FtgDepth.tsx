@@ -65,6 +65,14 @@ function render(canvas:HTMLCanvasElement, {sample,d,analysis,mode}:Scene, view:t
       line(floorPoint(x,-.2),floorPoint(x,.4),'#28474e');
       text(x+' m',[floorPoint(x,0)[0],h-9]);
     }
+    const band=sample.diagnostics?.depth_filter?.vertical;
+    if(band?.eye_m!==undefined && band.half_height_m!==undefined) {
+      const [x,y]=floorPoint(ox,band.eye_m+band.half_height_m);
+      const [end,bottom]=floorPoint(1.95,band.eye_m-band.half_height_m);
+      ctx.fillStyle='#b39aff4d';
+      ctx.fillRect(x,y,end-x,bottom-y);
+      text('目線帯',[end-40,y-9],'#dccaff');
+    }
     ctx.setLineDash([4,5]);
     line(floorPoint(0,.012),floorPoint(2.2,.012),'#e38367');
     ctx.setLineDash([]);
@@ -199,10 +207,12 @@ export function DepthInfo({d,analysis,mode}:Omit<Scene,'sample'>) {
 export function DepthFilterInfo({stats:f}:{stats:FtgDepthFilter}) {
   const p=f.floor;
   const s=f.vertical;
-  const detail=missingDetails(f.missing_probes);
+  const eye=s?.eye_m, half=s?.half_height_m;
+  const detail=missingDetails(f.missing_probes,eye!==undefined);
   const rate=(n:number,size:number)=>(100*n/(size*f.missing)).toFixed(0)+'%';
   return <div className="depth-info">
-    <b>Jetson の経路判定 · Depth フィルタ</b>
+    <b>Jetson の経路判定 · {eye!==undefined?'目線スキャン':'Depth フィルタ'}</b>
+    {eye!==undefined && half!==undefined && <p>目線帯 {mm(eye-half)} 〜 {mm(eye+half)}。車体干渉は全高で確認。目線より低い欠測は未確認です。</p>}
     <dl>
       {s && <>
         <div><dt>高さ帯 · 単一フレーム</dt><dd>{s.bands} 回</dd></div>
@@ -227,7 +237,8 @@ export function DepthFilterInfo({stats:f}:{stats:FtgDepthFilter}) {
     {detail && <>
       <b>欠測で除外した候補</b>
       <dl>
-        <div><dt>下段 / 上段</dt><dd>{detail.lower} / {detail.upper} 本</dd></div>
+        {eye!==undefined ? <div><dt>目線帯</dt><dd>{detail.lower+detail.upper} 本</dd></div> :
+          <div><dt>下段 / 上段</dt><dd>{detail.lower} / {detail.upper} 本</dd></div>}
         {detail.counts.map(([label,n])=><div key={label}><dt>{label}</dt><dd>{n} 本</dd></div>)}
       </dl>
       {detail.straight && <p>{detail.straight}</p>}

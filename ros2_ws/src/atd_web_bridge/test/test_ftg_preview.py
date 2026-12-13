@@ -130,6 +130,10 @@ def test_vertical_scan_diagnostics():
                  missing_probes=[[10, 'gap', 0, 320, 290, 6, 3]])
     detail = dict(issue='', required_m=.04, passed=20, rejected=[['missing', .5, 0, .05]], depth_filter=stats)
     assert diagnostics(dict(state='tracking_gap', diagnostics=detail)) == detail
+    vertical.update(eye_m=.123, half_height_m=.020)
+    assert diagnostics(dict(state='tracking_gap', diagnostics=detail)) == detail
+    vertical['eye_m'] = float('nan')
+    assert 'eye_m' not in diagnostics(dict(state='tracking_gap', diagnostics=detail))['depth_filter']['vertical']
     vertical['valid'] = 109
     stats['missing_probes'][0][-1] = 4
     parsed = diagnostics(dict(state='tracking_gap', diagnostics=detail))['depth_filter']

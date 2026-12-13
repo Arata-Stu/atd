@@ -334,6 +334,75 @@ void vertical_scan()
     "out-of-view samples cannot be recovered");
 }
 
+void eye_level_scan()
+{
+  const CameraModel c{640, 480, 350., 350., 320., 240., {.19, 0., .123},
+    optical_axes({-.5, .5, -.5, .5})};
+  const DepthProjection projection(c, BODY_HEIGHT_M, false);
+  Settings settings;
+  settings.vehicle_length = .43;
+  const GapPlanner planner(settings);
+  std::vector<float> pixels(c.width * c.height, 2.5f);
+  const auto input = depth(c, pixels);
+  const auto evaluate = [&](bool eye) {
+      DepthFilter f;
+      f.scan.emplace();
+      f.floor = projection.estimate_floor(input);
+      const auto obstacles = projection.obstacles(input, &f, eye);
+      auto plan = planner.plan(obstacles, [&](double x, double y, double z) {
+          if (eye) {check(z == c.origin[2], "probe follows optical centre");}
+          return projection.visible(input, x, y, z, &f);
+        }, 0., 0., std::nullopt, XY{c.origin[0], c.origin[1]}, &*f.scan);
+      plan.depth_filter = f;
+      return plan;
+    };
+  // The first lower probe sees no return, while eye level has valid depth.
+  std::fill(pixels.begin() + 270 * c.width, pixels.end(), 0.f);
+  const auto dual = evaluate(false);
+  const auto eye = evaluate(true);
+  check(dual.passed == 0 && eye.passed > 0 && eye.speed > 0.,
+    "eye mode evaluates paths independently of lower dropout");
+  check(diagnostics_json(eye).find("\"eye_m\":0.123") != std::string::npos &&
+    diagnostics_json(dual).find("\"eye_m\"") == std::string::npos, "identify the scan band");
+  // Same bearing, a measured low object and a more distant eye-level return.
+  pixels[382*c.width+320] = .18f;
+  pixels[240*c.width+320] = 1.f;
+  const auto low = evaluate(true);
+  check(low.depth_filter->scan->mm[180] == 1000 && low.speed == 0. &&
+    low.rejected[10].limit == Limit::obstacle && low.rejected[10].point[2] < .10,
+    "nearest scan excludes low object but full vehicle collision test keeps it");
+  pixels[382*c.width+320] = 0.f;
+  pixels[240*c.width+320] = .18f;
+  check(evaluate(true).speed == 0., "measured obstacle at camera height stops the plan");
+  std::fill(pixels.begin(), pixels.end(), 2.5f);
+  std::fill(pixels.begin() + 210*c.width, pixels.begin() + 271*c.width, 0.f);
+  const auto missing = evaluate(true);
+  check(!missing.passed && missing.speed == 0. && missing.rejected[10].limit == Limit::missing &&
+    missing.rejected[10].point[2] == c.origin[2] &&
+    decision_summary(missing).find("欠測除外[目線") != std::string::npos,
+    "do not use lower returns or old frames to fill a missing eye band");
+
+  // Low roadside objects cannot supply a centre target to eye-level guidance.
+  std::vector<XYZ> walls;
+  for (int i = 20; i < 60; ++i) {
+    walls.push_back({i*.025, .65, .05});
+    walls.push_back({i*.025, -.65, .05});
+  }
+  VerticalScan scan;
+  scan.eye_origin = XYZ{.19, 0., .139};
+  check(planner.plan(walls, ALWAYS_VISIBLE, 0., 0.).corridor_width.has_value() &&
+    !planner.plan(walls, ALWAYS_VISIBLE, 0., 0., std::nullopt, {}, &scan).corridor_width,
+    "corridor ignores walls below eye height");
+  for (int i = 30; i < 120; ++i) {
+    const double angle = i * std::numbers::pi / 360.;
+    scan.mm[180-i] = scan.mm[180+i] = std::lround(650. / std::sin(angle));
+  }
+  const auto guided = planner.plan({}, [](double, double, double z) {return z == .139;},
+    0., 0., std::nullopt, {}, &scan);
+  check(guided.corridor_width && std::abs(*guided.corridor_width - 1.3) < .01,
+    "eye scan supplies corridor guidance at the current camera height");
+}
+
 void all_arcs_missing()
 {
   const CameraModel c{640, 480, 300., 300., 319.5, 239.5, {.19, 0., .123},
@@ -534,6 +603,7 @@ int main()
   fitted_floor();
   forward_depth_centres();
   vertical_scan();
+  eye_level_scan();
   all_arcs_missing();
   filter_comparison();
   corridor_fallback();

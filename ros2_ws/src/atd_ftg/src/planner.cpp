@@ -154,11 +154,18 @@ DepthProjection::DepthProjection(CameraModel model, double body_height, bool all
   }
 }
 
-std::vector<XYZ> DepthProjection::obstacles(const DepthView & image, DepthFilter * filter) const
+std::vector<XYZ> DepthProjection::obstacles(
+  const DepthView & image, DepthFilter * filter, bool eye_level) const
 {
   std::set<std::array<int, 3>> voxels;
   auto * scan = filter && filter->scan ? &*filter->scan : nullptr;
   if (scan) {*scan = {};}
+  if (eye_level) {
+    if (!scan || model_.origin[2] <= VerticalScan::half_height_m) {
+      throw std::invalid_argument("目線スキャンには有効な光学中心高とスキャン設定が必要です");
+    }
+    scan->eye_origin = model_.origin;
+  }
   // In filtered mode keep even one-pixel-wide returns, including odd rows/columns.
   const auto stride = filter ? 1U : 2U;
   const auto min_z = GROUND_TOLERANCE_M - (filter && filter->floor ? FloorPlane::max_delta_m : 0.);
@@ -171,7 +178,8 @@ std::vector<XYZ> DepthProjection::obstacles(const DepthView & image, DepthFilter
       }
       const auto & column = columns_[u];
       const auto z = model_.origin[2] + d * (row[2] + column[2]);
-      if (!(z > min_z && z <= max_height_)) {
+      const bool in_eye = eye_level && std::abs(z - model_.origin[2]) <= VerticalScan::half_height_m;
+      if (!(z > min_z && (z <= max_height_ || in_eye))) {
         continue;
       }
       const auto x = model_.origin[0] + d * (row[0] + column[0]);
@@ -197,12 +205,14 @@ std::vector<XYZ> DepthProjection::obstacles(const DepthView & image, DepthFilter
           }
         }
         if (!obstacle) {continue;}
-        if (scan && x > model_.origin[0]) {
+        if (scan && (!eye_level || in_eye) && x > model_.origin[0]) {
           const auto dx = x - model_.origin[0], dy = y - model_.origin[1];
           auto & nearest = scan->mm[scan_bin(dx, dy)];
           const auto mm = std::max(1., std::floor(1000. * std::hypot(dx, dy)));
           if (mm < 65536 && (!nearest || mm < nearest)) {nearest = static_cast<uint16_t>(mm);}
         }
+        // Preserve the complete collision cloud even when guidance uses one band.
+        if (z > max_height_) {continue;}
         voxels.insert({static_cast<int>(std::floor(x / VOXEL_M)),
           static_cast<int>(std::floor(y / VOXEL_M)), static_cast<int>(std::floor(z / VOXEL_M))});
       }
@@ -310,9 +320,9 @@ Sight DepthProjection::visible(
 
   // Project a vertical strip in vehicle coordinates. Reproject every height to
   // account for camera pitch/roll. Three adjacent columns must each have support.
-  constexpr int levels = 9;
-  constexpr int middle = levels / 2;
-  constexpr double spacing = .005;
+  constexpr int middle = VerticalScan::half_levels;
+  constexpr int levels = 2 * middle + 1;
+  constexpr double spacing = VerticalScan::spacing_m;
   const auto & [right, down, forward] = model_.axes;
   std::array<unsigned, 3> valid{}, run{};
   unsigned longest = 0;
@@ -416,7 +426,7 @@ std::vector<ArcPose> GapPlanner::arc(double steering) const
 
 double GapPlanner::clearance(
   const std::vector<ArcPose> & poses, const std::vector<XYZ> & obstacles,
-  const Visibility & visible, Rejection & rejection) const
+  const Visibility & visible, std::span<const double> heights, Rejection & rejection) const
 {
   double clear = 0.;
   for (const auto & [distance, x, y, c, s] : poses) {
@@ -439,14 +449,12 @@ double GapPlanner::clearance(
     const auto front_x = x + c * front_;
     const auto front_y = y + s * front_;
     for (const auto side : {-half_width_, 0., half_width_}) {
-      for (const auto height : {std::min(.05, settings_.body_height / 2),
-        std::min(.15, settings_.body_height)})
-      {
+      for (const auto height : heights) {
         const XYZ point{front_x - s * side, front_y + c * side, height};
         const auto sight = visible(point[0], point[1], point[2]);
         if (!sight) {
           rejection = {sight.limit, point, sight.missing};
-          rejection.missing.upper = height == std::min(.15, settings_.body_height);
+          rejection.missing.upper = heights.size() == 2 && height == heights.back();
           return clear;
         }
       }
@@ -471,14 +479,14 @@ struct GapPlanner::CorridorLine
   int side;
 };
 
-auto GapPlanner::corridor_line(const std::vector<XYZ> & obstacles) const
+auto GapPlanner::corridor_line(const std::vector<XYZ> & obstacles, bool eye_level) const
 -> std::optional<CorridorLine>
 {
   using Walls = std::array<std::optional<double>, 2>;
   std::array<Walls, CENTER_SLICE_COUNT> slices{};
   for (const auto & [x, y, z] : obstacles) {
-    if (x < CENTER_FIRST_X_M || z <= GROUND_TOLERANCE_M ||
-      z > settings_.body_height + VERTICAL_PADDING_M)
+    if (x < CENTER_FIRST_X_M || (!eye_level &&
+      (z <= GROUND_TOLERANCE_M || z > settings_.body_height + VERTICAL_PADDING_M)))
     {
       continue;
     }
@@ -577,7 +585,7 @@ std::optional<double> GapPlanner::lateral_at(double angle, double forward, doubl
 
 Plan GapPlanner::plan(
   const std::vector<XYZ> & obstacles, const Visibility & visible, double speed, double steering,
-  std::optional<double> recent_width, std::optional<XY> camera_xy) const
+  std::optional<double> recent_width, std::optional<XY> camera_xy, const VerticalScan * scan) const
 {
   Plan result;
   result.steering = steering;
@@ -588,11 +596,15 @@ Plan GapPlanner::plan(
       collision_points.push_back(point);
     }
   }
+  const bool eye_level = scan && scan->eye_origin.has_value();
+  const std::array heights{eye_level ? (*scan->eye_origin)[2] : std::min(.05, settings_.body_height / 2),
+    std::min(.15, settings_.body_height)};
+  const auto probes = std::span(heights).first(eye_level ? 1 : 2);
   std::array<double, 21> distances{};
   using Gap = std::array<std::size_t, 2>;
   std::vector<Gap> gaps;
   for (std::size_t i = 0; i < arcs_.size(); ++i) {
-    const auto distance = clearance(arcs_[i], collision_points, visible, result.rejected[i]);
+    const auto distance = clearance(arcs_[i], collision_points, visible, probes, result.rejected[i]);
     distances[i] = distance;
     if (distance <= result.required) {
       continue;
@@ -611,10 +623,24 @@ Plan GapPlanner::plan(
     return result;
   }
 
-  const auto foreground = camera_xy ? foreground_boundaries(obstacles, *camera_xy) : std::vector<XYZ>{};
-  const auto & boundary_points = camera_xy ? foreground : obstacles;
-  result.boundary_foreground_rejected = obstacles.size() - boundary_points.size();
-  const auto corridor = corridor_line(boundary_points);
+  std::vector<XYZ> foreground;
+  if (eye_level) {
+    // Use the same nearest returns as visibility and the live scan. Reusing
+    // the full-height voxels here would let a low wall bias the steering.
+    const auto & origin = *scan->eye_origin;
+    recent_width.reset();
+    for (std::size_t i = 0; i < scan->mm.size(); ++i) {
+      if (!scan->mm[i]) {continue;}
+      const auto angle = (static_cast<double>(i) - 180.) * std::numbers::pi / 360.;
+      const auto range = scan->mm[i] * .001;
+      foreground.push_back({origin[0] + range * std::cos(angle),
+        origin[1] + range * std::sin(angle), origin[2]});
+    }
+  } else {
+    if (camera_xy) {foreground = foreground_boundaries(obstacles, *camera_xy);}
+    result.boundary_foreground_rejected = camera_xy ? obstacles.size() - foreground.size() : 0;
+  }
+  const auto corridor = corridor_line(eye_level || camera_xy ? foreground : obstacles, eye_level);
   std::array<std::optional<double>, 21> center_errors;
   std::optional<XY> target;
   std::string mode;

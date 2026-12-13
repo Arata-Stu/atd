@@ -25,3 +25,9 @@ test('band rejection shows minimum column count and contiguous gap size',()=>{
   const d=missingDetails([[10,'gap',0,320,290,6,3]]);
   assert.match(d.straight,/下段.*高さ帯の連続欠測.*最小有効 6\/9.*最長欠測 3段/);
 });
+
+test('eye-level probe is labelled independently of the lower and upper bands',()=>{
+  const d=missingDetails([[10,'coverage',0,320,240,4,3]],true);
+  assert.match(d.straight,/目線.*観測不足/);
+  assert.doesNotMatch(d.straight,/下段|上段/);
+});

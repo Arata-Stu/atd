@@ -38,6 +38,9 @@ def depth_filter(item):
             and vertical['supported'] + vertical['sparse'] + vertical['gaps'] <= vertical['bands'] <= 21*35*6
             and vertical['valid'] <= vertical['samples'] == vertical['bands'] * 27):
         result['vertical'] = {k: vertical[k] for k in keys}
+        eye, half = vertical.get('eye_m'), vertical.get('half_height_m')
+        if finite(eye) and finite(half) and 0 < half < eye:
+            result['vertical'].update(eye_m=eye, half_height_m=half)
     plane = item.get('floor')
     if plane is not None:
         keys = ('height_m', 'delta_m', 'forward', 'left', 'rms_m', 'support')

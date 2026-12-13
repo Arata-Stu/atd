@@ -102,6 +102,13 @@ class EntryTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.args()[-6:], ['ros2', 'launch', 'atd_bringup', 'ftg.launch.py', speed, throttle])
 
+    def test_ftg_eye_preview_without_vehicle_output(self):
+        result = self.invoke('bringup.sh', '--dry-run', 'ftg-eye')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.args()[-3:], ['ftg.launch.py', 'ftg_eye_level:=true', 'ftg_depth_preview:=true'])
+        for arg in ('ftg_target_speed_mps:=0.5', 'ftg_throttle_max:=0.1', 'ftg_eye_level:=false'):
+            self.assertNotEqual(self.invoke('bringup.sh', '--dry-run', 'ftg-eye', arg).returncode, 0)
+
     def test_ftg_single_frame_scan_evaluation(self):
         result = self.invoke('bringup.sh', '--dry-run', 'ftg-scan')
         self.assertEqual(result.returncode, 0, result.stderr)

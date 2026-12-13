@@ -20,6 +20,7 @@
 | `autonomous` | 低速・前進限定の自動走行。プロポ／DualSenseの切替操作を選択 | `atd_bringup autonomous.launch.py` |
 | `ftg` | 地図なしFTGの実機センサー評価。車両はプロポで手動操作 | `atd_bringup ftg.launch.py` |
 | `ftg-depth` | FTG評価にDepth可視化を追加。Jetsonから走行指令を出さない | `atd_bringup ftg.launch.py` |
+| `ftg-eye` | 光学中心と同じ高さの帯で進路を選び、全高で干渉確認。Depth可視化あり、車両出力なし | `atd_bringup ftg.launch.py` |
 | `ftg-scan` | 1フレームの高さ集約スキャンとDepth可視化を評価。車両出力なし | `atd_bringup ftg.launch.py` |
 | `ftg-drive` | 目標車速とスロットル上限を指定する、地図なし FTG の低速前進 | `atd_bringup ftg.launch.py` |
 | `ftg-drive-depth` | FTG低速走行にDepth可視化を追加。速度とスロットル上限の両方が必要 | `atd_bringup ftg.launch.py` |
@@ -101,6 +102,18 @@ Jetson で `./scripts/build.sh --packages-up-to atd_bringup` を実行し、Note
 `ftg-depth ftg_vertical_scan:=true` と同じ構成。近傍フィルタ・床推定を自動で有効にする。通常の起動設定と `ftg_depth_filter:=true` 単独の動作は変わらない。高さ集約は可視化とは独立した試験設定で、`ftg-drive` と `ftg-drive-depth` でも明示すれば経路判定に適用される。
 
 「ライブ → 走行モニター → FTG → 2D スキャン」で Jetson の判定に使った最近障害物と高さ帯の有効率・補完回数・除外理由を確認する。車速待ちでは計画用スキャンがなく、間引き画像の参考表示になる。空白は走行可能な領域とは限らない。平坦な床、箱や細い障害物、広い欠測のそれぞれで確認する。[判定条件と診断](../ros2_ws/src/atd_ftg/README.md#単一フレームの高さ方向集約)
+
+### 目線の高さで FTG を評価する
+
+Jetson の「自動走行 → FTG評価＋目線スキャン」または次のコマンドを使う。Jetson のビルドと Notebook の Web 更新は上の高さ集約スキャンと同じ。
+
+```bash
+./scripts/bringup.sh ftg-eye
+```
+
+`ftg-depth ftg_eye_level:=true` と同じ構成。前方の視認確認と方位別の最近点、通路中央の推定を、光学中心の上下20 mmに限定する。取付角がある場合も車体座標で水平な帯を使う。低い障害物の実測点は車体干渉判定に残る。帯の外の欠測だけでは経路を棄却しないため、低い物体そのものが欠測すると見逃す可能性がある。目標の評価用で、Pico に走行指令は出さない。
+
+同じ場所で `ftg-scan` と切り替え、「ライブ → 走行モニター → FTG」の通過候補数と高さ帯の有効率を比較する。「床断面」の紫色の帯で確認位置を、「2D スキャン」で目線の高さの最近点を、「FTG」で全高の干渉点を確認する。車速待ちの間は計画前なので目線帯の判定は表示されない。[判定の詳細](../ros2_ws/src/atd_ftg/README.md#目線スキャン)
 
 ### FTG の低速走行
 

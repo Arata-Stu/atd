@@ -1,5 +1,7 @@
 """Jetson内のFTG表示用スナップショットをライブAPIへ渡す。"""
+from collections import deque
 import json
+import threading
 
 
 TTL_S = .8
@@ -14,6 +16,25 @@ def finite(value):
 
 def xy(point):
     return isinstance(point, list) and len(point) == 2 and all(map(finite, point))
+
+
+def diagnostics(data):
+    item = data.get('diagnostics')
+    if not isinstance(item, dict):
+        return None
+    issue, required = item.get('issue'), item.get('required_m')
+    passed, rejected = item.get('passed'), item.get('rejected')
+    if (not isinstance(issue, str) or len(issue) > 160 or not finite(required) or required < 0
+            or type(passed) is not int or not 0 <= passed <= 21 or not isinstance(rejected, list)
+            or passed + len(rejected) != (0 if data.get('state') == 'waiting_input' else 21)):
+        return None
+    for row in rejected:
+        if row == ['horizon']:
+            continue
+        if (not isinstance(row, list) or len(row) != 4 or not all(map(finite, row[1:]))
+                or row[0] not in ('missing', 'outside', 'occluded', 'obstacle')):
+            return None
+    return dict(issue=issue, required_m=required, passed=passed, rejected=rejected)
 
 
 def observation(raw, gid):
@@ -41,7 +62,7 @@ def observation(raw, gid):
         return None
     cells = [index * 8 + bit for index, byte in enumerate(grid) if byte for bit in range(8) if byte & (1 << bit)]
     return dict(publisher_gid=gid, stamp_s=stamp * 1e-9, frame=frame, state=state, grid=GRID,
-                occupied=cells, trajectory=trajectory, center_target=center,
+                occupied=cells, trajectory=trajectory, center_target=center, diagnostics=diagnostics(data),
                 **{key: data[key] for key in MEASUREMENTS})
 
 
@@ -54,3 +75,73 @@ def live_preview(sample, gid, now):
         return None
     current = {key: value for key, value in sample.items() if key not in ('publisher_gid', 'age_s', 'stale')}
     return dict(current, remaining_s=remaining)
+
+
+def _packet(raw):
+    try:
+        data = json.loads(raw) if len(raw) <= 8192 else None
+    except (ValueError, RecursionError):
+        return None
+    if isinstance(data, dict) and type(data.get('stamp_ns')) is int and 0 < data['stamp_ns'] < 1 << 63:
+        return data
+
+
+class FtgEvents:
+    """Match a zero target to its exact ROS timestamp, independent of the 5 Hz preview."""
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.recent = deque(maxlen=40)
+        self.planner_gid = None
+        self.tracking = False
+        self.loss = self.matched = self.key = None
+
+    def decision(self, raw, gid):
+        data = _packet(raw)
+        if not gid or not data or data.get('state') not in ('blocked', 'waiting_input', 'tracking_gap'):
+            return
+        with self.lock:
+            if gid != self.planner_gid:
+                self.planner_gid = gid
+                self.recent.clear()
+                self.loss = self.matched = None
+                self.tracking = False
+            if data['state'] == 'tracking_gap':
+                self.tracking = True
+                return
+            detail = diagnostics(data)
+            clear = data.get('clearance_m', 0)
+            if detail is None or not finite(clear) or data.get('target_speed_mps') != 0:
+                return
+            stamp = data['stamp_ns']
+            event = dict(stamp_s=stamp * 1e-9, state=data['state'], clearance_m=clear, diagnostics=detail)
+            self.recent.append((stamp, event))
+            if self.tracking:
+                self.loss = event
+            self.tracking = False
+            if self.key and self.key[1] == stamp:
+                self.matched = event
+
+    def drive(self, raw, gid):
+        data = _packet(raw)
+        if not gid or not data:
+            return None
+        stop, plan = data.get('stop_ns'), data.get('zero_plan_ns')
+        if (type(stop) is not int or type(plan) is not int or not 0 <= plan <= stop <= data['stamp_ns']
+                or any(not isinstance(data.get(k), str) or len(data[k]) > 512 for k in ('message', 'stop_reason'))):
+            return None
+        with self.lock:
+            if self.key != (gid, plan):
+                self.key = gid, plan
+                self.matched = next((event for stamp, event in reversed(self.recent) if stamp == plan), None)
+        return dict(publisher_gid=gid, stamp_s=data['stamp_ns'] * 1e-9, message=data['message'],
+                    stop_s=stop * 1e-9, stop_reason=data['stop_reason'], zero_plan_ns=plan)
+
+    def snapshot(self, planner_gid, drive_gid, sample, now):
+        drive = live_preview(sample, drive_gid, now)
+        with self.lock:
+            trusted = planner_gid and planner_gid == self.planner_gid
+            if drive:
+                key = drive_gid, drive.pop('zero_plan_ns')
+                drive['decision'] = self.matched if trusted and key == self.key else None
+                drive['decision_missing'] = bool(key[1] and drive['decision'] is None)
+            return dict(drive=drive, loss=self.loss if trusted and self.loss and self.loss['stamp_s'] <= now else None)

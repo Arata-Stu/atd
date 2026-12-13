@@ -12,6 +12,41 @@ namespace
 {
 constexpr int PREVIEW_ROWS = 24, PREVIEW_COLUMNS = 34;
 constexpr double PREVIEW_CELL_M = .1, PREVIEW_X_MIN_M = -.4, PREVIEW_Y_MIN_M = -1.7;
+constexpr std::array names{"clear", "obstacle", "missing", "outside", "occluded", "horizon"};
+}
+
+std::string diagnostics_json(const Plan & plan)
+{
+  std::ostringstream out;
+  out.imbue(std::locale::classic());
+  out << "{\"issue\":" << std::quoted(plan.input_issue) << ",\"required_m\":" << plan.required <<
+    ",\"passed\":" << plan.passed << ",\"rejected\":[";
+  const char * separator = "";
+  for (const auto & [limit, point] : plan.rejected) {
+    if (limit == Limit::none) {continue;}
+    out << separator << "[\"" << names[static_cast<size_t>(limit)] << "\"";
+    if (limit != Limit::horizon) {
+      out << ',' << point[0] << ',' << point[1] << ',' << point[2];
+    }
+    out << ']';
+    separator = ",";
+  }
+  out << "]}";
+  return std::move(out).str();
+}
+
+std::string decision_summary(const Plan & plan)
+{
+  if (!plan.input_issue.empty()) {return plan.input_issue;}
+  std::array<unsigned, names.size()> counts{};
+  for (const auto & rejection : plan.rejected) {++counts[static_cast<size_t>(rejection.limit)];}
+  std::ostringstream out;
+  out.imbue(std::locale::classic());
+  out << "通過 " << plan.passed << "/" << plan.rejected.size() <<
+    " 車体干渉 " << counts[1] << " Depth欠測 " << counts[2] << " 視野外 " << counts[3] <<
+    " 奥行き不足 " << counts[4] << " 探索距離不足 " << counts[5] << std::fixed <<
+    std::setprecision(3) << " 通過可能 " << plan.clearance << " m / 必要 " << plan.required << " m";
+  return std::move(out).str();
 }
 
 std::string preview_json(
@@ -33,7 +68,8 @@ std::string preview_json(
     ",\"frame\":" << std::quoted(frame) <<
     ",\"state\":\"" << plan.state << "\",\"input_speed_mps\":" << speed <<
     ",\"target_speed_mps\":" << plan.speed << ",\"steering_rad\":" << plan.steering <<
-    ",\"clearance_m\":" << plan.clearance << ",\"occupied\":\"";
+    ",\"clearance_m\":" << plan.clearance << ",\"diagnostics\":" << diagnostics_json(plan) <<
+    ",\"occupied\":\"";
   constexpr char hex[] = "0123456789abcdef";
   for (const auto byte : grid) {
     report << hex[byte >> 4] << hex[byte & 15];

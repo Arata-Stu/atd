@@ -15,7 +15,9 @@ export interface LiveStatus {
   rpm_imu_velocity?: (LiveVelocity & {stream_id: string; remaining_s: number}) | null;
   localization?: Localization | null; planning?: LivePlan | null; control?: LiveControl | null; speed_control?: LiveSpeed | null;
   auto_drive?: AutoObservation | null;
-  ftg?: {available: boolean; current: FtgSample | null} | null;
+  ftg?: {available: boolean; current: FtgSample | null; loss?: FtgEvent | null;
+    drive_available?: boolean; drive?: {message: string; remaining_s: number; stop_s: number;
+      stop_reason: string; decision: FtgEvent | null; decision_missing?: boolean} | null} | null;
   realsense?: RealSenseStatus | null;
   jetson_overview?: JetsonOverviewSample | null;
   gazebo?: {
@@ -26,7 +28,16 @@ export interface LiveStatus {
   topics?: unknown[]; parameter_nodes?: string[]; availability?: unknown;
 }
 
+export type FtgLimit = 'obstacle' | 'missing' | 'outside' | 'occluded' | 'horizon';
+export interface FtgDiagnostics {
+  issue: string; required_m: number; passed: number;
+  rejected: (['horizon'] | [Exclude<FtgLimit, 'horizon'>, number, number, number])[];
+}
+export interface FtgEvent {
+  state: 'waiting_input' | 'blocked'; stamp_s: number; clearance_m: number; diagnostics: FtgDiagnostics;
+}
 export interface FtgSample {
+  diagnostics?: FtgDiagnostics | null;
   frame: string; stamp_s: number; remaining_s: number;
   state: 'waiting_input' | 'blocked' | 'tracking_gap';
   input_speed_mps: number; target_speed_mps: number; steering_rad: number; clearance_m: number;

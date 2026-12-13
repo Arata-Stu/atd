@@ -50,13 +50,30 @@ struct CameraModel
   bool operator==(const CameraModel &) const = default;
 };
 
+enum class Limit {none, obstacle, missing, outside, occluded, horizon};
+
+// Boolean visibility callbacks remain usable by standalone planner clients.
+struct Sight
+{
+  Sight(bool clear) : limit(clear ? Limit::none : Limit::occluded) {}
+  Sight(Limit reason) : limit(reason) {}
+  operator bool() const {return limit == Limit::none;}
+  Limit limit;
+};
+
+struct Rejection
+{
+  Limit limit = Limit::none;
+  XYZ point{};
+};
+
 class DepthProjection
 {
 public:
   DepthProjection(CameraModel model, double body_height, bool allow_far_clip);
 
   std::vector<XYZ> obstacles(const DepthView & image) const;
-  bool visible(const DepthView & image, double x, double y, double z) const;
+  Sight visible(const DepthView & image, double x, double y, double z) const;
   const XYZ & origin() const {return model_.origin;}
 
 private:
@@ -100,6 +117,10 @@ struct Plan
   double steering = 0.;
   double speed = 0.;
   double clearance = 0.;
+  double required = 0.;
+  std::string input_issue;
+  std::array<Rejection, 21> rejected{};  // left and right in the same order as angles_
+  std::size_t passed = 0;
   std::vector<XY> gaps;
   std::string center_mode = "gap_only";
   std::optional<std::size_t> boundary_foreground_rejected;
@@ -114,7 +135,7 @@ class GapPlanner
 public:
   explicit GapPlanner(Settings settings);
 
-  using Visibility = std::function<bool(double, double, double)>;
+  using Visibility = std::function<Sight(double, double, double)>;
   Plan plan(
     const std::vector<XYZ> & obstacles, const Visibility & visible, double speed, double steering,
     std::optional<double> recent_width = std::nullopt,
@@ -129,7 +150,7 @@ private:
   std::optional<CorridorLine> corridor_line(const std::vector<XYZ> & obstacles) const;
   double clearance(
     const std::vector<ArcPose> & arc, const std::vector<XYZ> & obstacles,
-    const Visibility & visible) const;
+    const Visibility & visible, Rejection & rejection) const;
   std::optional<double> lateral_at(double angle, double forward, double clearance) const;
 
   Settings settings_;

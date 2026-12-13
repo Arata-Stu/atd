@@ -11,7 +11,7 @@ rclcpp_components_register_node(atd_ftg_component
 
 if(BUILD_TESTING)
   enable_testing()
-  add_executable(test_ftg test/test_ftg.cpp src/planner.cpp)
+  add_executable(test_ftg test/test_ftg.cpp src/planner.cpp src/preview.cpp)
   target_include_directories(test_ftg PRIVATE include)
   target_compile_features(test_ftg PRIVATE cxx_std_20)
   add_test(NAME ftg_core COMMAND test_ftg)

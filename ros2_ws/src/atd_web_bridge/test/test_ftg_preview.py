@@ -23,3 +23,42 @@ def test_preview_preserves_base_frame_cells_and_expires_stale_geometry():
     assert live_preview(dict(sample, age_s=1.), 'writer', 51.2) is None
     assert observation(json.dumps(dict(payload, trajectory=[[float('nan'), .3]])), 'writer') is None
     assert observation(json.dumps(dict(payload, occupied='GG' * 102)), 'writer') is None
+
+
+def test_zero_command_matched_across_recovery_and_expiry():
+    from atd_web_bridge.ftg_preview import FtgEvents
+    events = FtgEvents()
+    stamp = 1_797_183_319_060_373_087
+    detail = dict(issue='', required_m=.04, passed=0, rejected=[['missing', .4, .1, .15]] * 21)
+    packet = dict(stamp_ns=stamp, state='blocked', target_speed_mps=0, diagnostics=detail)
+    good = dict(packet, state='tracking_gap', target_speed_mps=.759)
+    events.decision(json.dumps(dict(good, stamp_ns=stamp-50_000_000)), 'plan')
+    events.decision(json.dumps(packet), 'plan')
+    events.decision(json.dumps(dict(good, stamp_ns=stamp+50_000_000)), 'plan')
+    status = dict(message='操作権待ち', stamp_ns=stamp+200_000_000, stop_ns=stamp+2_000_000,
+                  stop_reason='目標ゼロ', zero_plan_ns=stamp)
+    sample = dict(events.drive(json.dumps(status), 'drive'), age_s=0, stale=False)
+    now = stamp * 1e-9 + .3
+    view = events.snapshot('plan', 'drive', sample, now)
+    assert view['drive']['decision'] == view['loss']
+    assert view['loss']['diagnostics'] == detail
+    assert events.snapshot('other', 'drive', sample, now)['drive']['decision'] is None
+    assert events.snapshot('plan', 'other', sample, now)['drive'] is None
+    assert events.snapshot('plan', 'drive', sample, now+1)['drive'] is None
+    # A delayed status with an adjacent ns must never be used for the stop.
+    events.decision(json.dumps(dict(packet, stamp_ns=stamp+1)), 'plan')
+    for i in range(50):
+        events.decision(json.dumps(dict(packet, stamp_ns=stamp+2+i)), 'plan')
+    assert events.snapshot('plan', 'drive', sample, now)['drive']['decision'] == view['loss']
+    newer = dict(events.drive(json.dumps(dict(status, zero_plan_ns=stamp+100)), 'drive'), age_s=0, stale=False)
+    assert events.snapshot('plan', 'drive', newer, now)['drive']['decision'] is None
+    events.decision(json.dumps(dict(packet, stamp_ns=stamp+100)), 'plan')
+    assert events.snapshot('plan', 'drive', newer, now)['drive']['decision']['diagnostics'] == detail
+
+
+def test_diagnostic_input_and_invalid_points():
+    from atd_web_bridge.ftg_preview import diagnostics
+    waiting = dict(issue='TF 未取得', required_m=0, passed=0, rejected=[])
+    assert diagnostics(dict(state='waiting_input', diagnostics=waiting)) == waiting
+    for point in (['missing', .3, float('nan'), .5], ['unknown'], ['outside', 1], None):
+        assert diagnostics(dict(state='blocked', diagnostics=dict(waiting, rejected=[point]*21))) is None

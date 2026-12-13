@@ -33,7 +33,7 @@ from .speed_control import SpeedWindow
 from .rpm_calibration import RpmCalibration
 from .realsense import ingress_sample, remaining_s as ingress_remaining_s
 from .jetson_overview import JetsonLoadWindow, recent_joy, recent_recording
-from .ftg_preview import live_preview, observation as ftg_observation
+from .ftg_preview import FtgEvents, live_preview, observation as ftg_observation
 from .drive_monitor import (
     CDC0_TIMEOUT_S, CDC1_DEFAULT_TIMEOUT_S, calibration_input, drive_monitor,
     joy_sample, publisher_gid, receive_feedback,
@@ -126,6 +126,8 @@ class BridgeNode(ObservationNode):
             'control_topic': '/control/status',
             'speed_control_topic': '/control/speed_status',
             'auto_drive_topic': '/vehicle/auto_drive/status',
+            'ftg_decision_topic': '/depth_ftg/status',
+            'ftg_drive_topic': '/atd_ftg_drive/status',
             'ftg_preview_topic': '/depth_ftg/preview',
             'odometry_topic': '/localization/odometry', 'pose_topic': '/localization/pose',
             'rpm_imu_odometry_topic': '/localization/rpm_imu/odom',
@@ -207,8 +209,12 @@ class BridgeNode(ObservationNode):
         from diagnostic_msgs.msg import DiagnosticArray
         latest = QoSProfile(depth=1, reliability=ReliabilityPolicy.BEST_EFFORT)
         self.subscribe(DiagnosticArray, 'realsense_diagnostics_topic', self.receive_realsense, latest)
+        self.ftg_events = FtgEvents()
         self.subscribe(String, 'ftg_preview_topic', self.receive_ftg_preview, latest)
         if self.identity['environment'] == 'jetson':
+            self.subscribe(String, 'ftg_decision_topic',
+                           lambda m, info: self.ftg_events.decision(m.data, publisher_gid(info)), latest)
+            self.subscribe(String, 'ftg_drive_topic', self.receive_ftg_drive, latest)
             self.subscribe(DiagnosticArray, 'jetson_diagnostics_topic', self.receive_jetson_load, latest)
         self.subscribe(DriveCommand, 'teleop_command_topic',
                        lambda m, info: self.cache.put('manual_joy', joy_sample(m, info)), latest)
@@ -566,12 +572,20 @@ class BridgeNode(ObservationNode):
         if sample is not None:
             self.cache.put('ftg_preview', sample)
 
+    def receive_ftg_drive(self, message, info):
+        sample = self.ftg_events.drive(message.data, publisher_gid(info))
+        if sample is not None:
+            self.cache.put('ftg_drive', sample)
+
     def ftg_status(self, now):
         count, gid = self.observation_source('ftg_preview_topic', '/depth_ftg')
         if count == 0:
             return None
         current = live_preview(self.cache.get('ftg_preview'), gid, now) if gid else None
-        return dict(available=bool(gid), current=current)
+        planner = self.observation_gid('ftg_decision_topic', '/depth_ftg')
+        drive = self.observation_gid('ftg_drive_topic', '/atd_ftg_drive')
+        detail = self.ftg_events.snapshot(planner, drive, self.cache.get('ftg_drive'), now)
+        return dict(available=bool(gid), current=current, drive_available=bool(drive), **detail)
 
     def jetson_overview(self, now, auto):
         freshness = self.cache.fresh_s

@@ -1,4 +1,5 @@
 #include "atd_ftg/planner.hpp"
+#include "atd_ftg/preview.hpp"
 
 #include <algorithm>
 #include <bit>
@@ -77,6 +78,38 @@ void depth_encoding_and_unknown()
     "unknown image must not command movement");
   check(camera.axes == Axes{{{0., -1., 0.}, {0., 0., -1.}, {1., 0., 0.}}},
     "ROS optical TF must use right/down/forward convention");
+}
+
+void diagnostics()
+{
+  const auto camera = model(radians(75));
+  const DepthProjection projection(camera, BODY_HEIGHT_M, false);
+  std::vector<float> image(camera.width * camera.height, 0.f);
+  const auto input = depth(camera, image);
+  const auto inspect = [&](double x, double y, double z) {
+      return projection.visible(input, x, y, z);
+    };
+  check(inspect(1., 0., .1).limit == Limit::missing, "invalid depth");
+  check(inspect(1., 5., .1).limit == Limit::outside, "outside the field of view");
+  const GapPlanner planner({});
+  const auto blocked = planner.plan({}, inspect, 0., 0.);
+  check(blocked.state == "blocked" && blocked.passed == 0 && blocked.required == .04,
+    "no viable candidates");
+  check(blocked.rejected[10].limit == Limit::missing && blocked.rejected[10].point[0] > .4,
+    "missing depth includes the tested point");
+  check(blocked.rejected.front().limit == Limit::outside ||
+    blocked.rejected.back().limit == Limit::outside, "extreme steering may leave the image first");
+  std::fill(image.begin(), image.end(), .25f);
+  check(inspect(1., 0., .1).limit == Limit::occluded, "finite foreground depth");
+  const auto collision = planner.plan({{.15, 0., .05}}, ALWAYS_VISIBLE, 0., 0.);
+  check(collision.rejected[10].limit == Limit::obstacle &&
+    collision.rejected[10].point[0] == .15, "first collision");
+  const auto valid = planner.plan({}, ALWAYS_VISIBLE, 0., 0.);
+  check(valid.passed == 21 && diagnostics_json(valid).find("\"rejected\":[]") != std::string::npos,
+    "no false rejection at horizon");
+  const auto preview = preview_json("base_link", 1, planner, blocked, {}, 0.);
+  check(preview.find("\"missing\"") != std::string::npos && preview.size() < 8192,
+    "preview contains bounded reasons");
 }
 
 void forward_depth_centres()
@@ -207,6 +240,7 @@ void foreground_and_clearance()
 int main()
 {
   depth_encoding_and_unknown();
+  diagnostics();
   forward_depth_centres();
   corridor_fallback();
   foreground_and_clearance();

@@ -5,6 +5,8 @@
 
 #include "geometry_msgs/msg/twist_stamped.hpp"
 #include "nav_msgs/msg/odometry.hpp"
+#include "std_msgs/msg/string.hpp"
+#include <nlohmann/json.hpp>
 #include "rclcpp/rclcpp.hpp"
 #include "rclcpp_components/register_node_macro.hpp"
 
@@ -68,6 +70,7 @@ public:
       [this](Odometry::ConstSharedPtr message, const rclcpp::MessageInfo & info) {
         velocity_ = observation(message->header.stamp, message->child_frame_id, message->twist.twist, info);
       }, verified);
+    status_ = create_publisher<std_msgs::msg::String>("~/status", rclcpp::SensorDataQoS().keep_last(1));
     timer_ = create_wall_timer(std::chrono::milliseconds(20), [this]() {tick();});
   }
 
@@ -94,13 +97,18 @@ private:
     return gid;
   }
 
-  const char * stop(const char * reason, bool moving)
+  const char * stop(const char * reason, bool moving, int64_t zero_plan = 0)
   {
     if (moving) {board_->stop_forward();} else {board_->disarm();}
     handover_.reset();
     armed_ = false;
     speed_->reset();
-    return reason;
+    last_stop_ = reason;
+    stop_ns_ = wall_ns();
+    zero_plan_ns_ = zero_plan;
+    RCLCPP_WARN(get_logger(), "FTG 出力停止要求 %s (plan_ns=%lld)", reason,
+      static_cast<long long>(plan_.stamp));
+    return last_stop_.c_str();
   }
 
   const char * step(int64_t wall, int64_t steady)
@@ -146,16 +154,20 @@ private:
       return stop("車速が FTG の許可範囲外のため停止を要求しました", moving);
     }
     const char * missing = nullptr;
+    int64_t zero_plan = 0;
     if (!rpm_gid) {missing = "RPM＋IMU 車速の配信元を確認できません";}
     else if (!velocity_.stamp) {missing = "RPM＋IMU 車速が未受信または無効です。初回 RPM パルスとジャイロを確認してください";}
     else if (!rpm_fresh || velocity_.stamp <= host_since_) {missing = "切替後の新しい RPM＋IMU 車速を確認できません";}
     else if (!plan_gid) {missing = "FTG 目標の配信元を確認できません";}
     else if (!plan_.fresh(plan_gid, wall, steady) || plan_.stamp <= host_since_) {
       missing = "切替後の新しい FTG 目標を確認できません";
-    } else if (plan_.linear <= 0.) {missing = "FTG 目標速度が 0 以下です。進路と Depth・TF の状態を確認してください";}
+    } else if (plan_.linear <= 0.) {
+      missing = "FTG 目標速度が 0 以下です";
+      zero_plan = plan_.stamp;
+    }
     if (missing) {
       if (!armed_ && wall - host_since_ < 500000000) {return "切替後の進路と車速を待機中";}
-      return stop(missing, moving);
+      return stop(missing, moving, zero_plan);
     }
     const auto angle = std::atan(wheelbase_ * plan_.angular / plan_.linear);
     if (!(steering_.x.front() <= angle && angle <= steering_.x.back())) {
@@ -187,13 +199,23 @@ private:
     return "FTG 低速走行中";
   }
 
+  void publish_status(int64_t steady)
+  {
+    if (steady - last_status_ < 200000000 || !status_->get_subscription_count()) {return;}
+    last_status_ = steady;
+    std_msgs::msg::String message;
+    message.data = nlohmann::json{{"stamp_ns", wall_ns()}, {"message", reported_},
+      {"stop_ns", stop_ns_}, {"stop_reason", last_stop_}, {"zero_plan_ns", zero_plan_ns_}}.dump();
+    status_->publish(message);
+  }
+
   void tick()
   {
     const auto wall = wall_ns(), steady = steady_ns();
     try {
       if (const auto message = step(wall, steady); message && reported_ != message) {
         reported_ = message;
-        RCLCPP_INFO(get_logger(), "%s", message);
+        if (reported_ != last_stop_) {RCLCPP_INFO(get_logger(), "%s", message);}
       }
     } catch (const std::exception & error) {
       board_->close();
@@ -202,10 +224,18 @@ private:
       host_since_ = 0;
       speed_->reset();
       next_open_ = steady + 1000000000;
+      reported_ = last_stop_ = std::string("FTG 出力解除 ") + error.what();
+      stop_ns_ = wall;
+      zero_plan_ns_ = 0;
       RCLCPP_ERROR(get_logger(), "FTG 出力を解除しました: %s", error.what());
     }
     previous_wall_ = wall;
     previous_steady_ = steady;
+    try {
+      publish_status(steady);
+    } catch (const std::exception & error) {
+      RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 5000, "FTG 状態送信失敗 %s", error.what());
+    }
   }
 
   std::optional<AutoBoard> board_;
@@ -214,6 +244,9 @@ private:
   Observation plan_, velocity_;
   std::optional<Gid> armed_plan_, armed_rpm_;
   std::string port_, serial_, reported_;
+  std::string last_stop_;
+  int64_t stop_ns_{}, zero_plan_ns_{}, last_status_{};
+  rclcpp::Publisher<std_msgs::msg::String>::SharedPtr status_;
   double wheelbase_{};
   FtgHandover handover_;
   bool armed_{};

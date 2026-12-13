@@ -182,22 +182,22 @@ std::vector<XYZ> DepthProjection::obstacles(const DepthView & image) const
   return points;
 }
 
-bool DepthProjection::visible(const DepthView & image, double x, double y, double z) const
+Sight DepthProjection::visible(const DepthView & image, double x, double y, double z) const
 {
   const XYZ offset{x - model_.origin[0], y - model_.origin[1], z - model_.origin[2]};
   const auto & [right, down, forward] = model_.axes;
   const auto d = dot(forward, offset);
   if (d < NEAR_M) {
-    return false;
+    return Limit::outside;
   }
   const auto u = std::nearbyint(model_.cx + model_.fx * dot(right, offset) / d);
   const auto v = std::nearbyint(model_.cy + model_.fy * dot(down, offset) / d);
   if (!(0 <= u && u < model_.width && 0 <= v && v < model_.height)) {
-    return false;
+    return Limit::outside;
   }
   const auto measured = image.at(static_cast<uint32_t>(u), static_cast<uint32_t>(v));
-  if (measured == INF && !allow_far_clip_) {
-    return false;
+  if (!(measured > 0.) || (measured == INF && !allow_far_clip_)) {
+    return Limit::missing;
   }
   return d + VOXEL_M <= std::min(measured, FAR_M);
 }
@@ -257,7 +257,7 @@ std::vector<ArcPose> GapPlanner::arc(double steering) const
 
 double GapPlanner::clearance(
   const std::vector<ArcPose> & poses, const std::vector<XYZ> & obstacles,
-  const Visibility & visible) const
+  const Visibility & visible, Rejection & rejection) const
 {
   double clear = 0.;
   for (const auto & [distance, x, y, c, s] : poses) {
@@ -270,6 +270,7 @@ double GapPlanner::clearance(
         longitudinal <= front_ + FOOTPRINT_PADDING_M &&
         std::abs(-s * dx + c * dy) <= half_width_ + FOOTPRINT_PADDING_M)
       {
+        rejection = {Limit::obstacle, {ox, oy, oz}};
         return clear;
       }
     }
@@ -282,13 +283,17 @@ double GapPlanner::clearance(
       for (const auto height : {std::min(.05, settings_.body_height / 2),
         std::min(.15, settings_.body_height)})
       {
-        if (!visible(front_x - s * side, front_y + c * side, height)) {
+        const XYZ point{front_x - s * side, front_y + c * side, height};
+        const auto sight = visible(point[0], point[1], point[2]);
+        if (!sight) {
+          rejection = {sight.limit, point};
           return clear;
         }
       }
     }
     clear = distance;
   }
+  rejection.limit = Limit::horizon;
   return clear;
 }
 
@@ -416,7 +421,7 @@ Plan GapPlanner::plan(
 {
   Plan result;
   result.steering = steering;
-  const auto required = stopping_distance(speed);
+  result.required = stopping_distance(speed);
   std::vector<XYZ> collision_points;
   for (const auto & point : obstacles) {
     if (point[0] <= LOOKAHEAD_M + .4) {
@@ -427,11 +432,13 @@ Plan GapPlanner::plan(
   using Gap = std::array<std::size_t, 2>;
   std::vector<Gap> gaps;
   for (std::size_t i = 0; i < arcs_.size(); ++i) {
-    const auto distance = clearance(arcs_[i], collision_points, visible);
+    const auto distance = clearance(arcs_[i], collision_points, visible, result.rejected[i]);
     distances[i] = distance;
-    if (distance <= required) {
+    if (distance <= result.required) {
       continue;
     }
+    result.rejected[i] = {};
+    ++result.passed;
     if (!gaps.empty() && gaps.back()[1] + 1 == i) {
       gaps.back()[1] = i;
     } else {

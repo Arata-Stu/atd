@@ -141,6 +141,16 @@ private:
     message.twist.linear.x = plan.speed;
     message.twist.angular.z = plan.speed * std::tan(plan.steering) / planner_->settings().wheelbase;
     target_->publish(message);
+    // Record the decision before the preview is downsampled. Do not log every cycle.
+    if (plan.speed <= 0.) {
+      const auto now = std::chrono::steady_clock::now();
+      if (had_route_ || now - last_warning_ >= std::chrono::seconds(1)) {
+        last_warning_ = now;
+        RCLCPP_WARN(get_logger(), "FTG 目標ゼロ [%s] %s (plan_ns=%lld)", plan.state.c_str(),
+          decision_summary(plan).c_str(), static_cast<long long>(stamp_ns(stamp)));
+      }
+    }
+    had_route_ = plan.speed > 0.;
     publish_preview(stamp, plan, obstacles, speed);
     if (status_->get_subscription_count() + status_->get_intra_process_subscription_count() == 0) {
       return;
@@ -151,7 +161,7 @@ private:
     report << std::setprecision(std::numeric_limits<double>::max_digits10) <<
       "{\"state\":\"" << plan.state << "\",\"stamp_ns\":" << stamp_ns(stamp) <<
       ",\"steering_rad\":" << plan.steering << ",\"target_speed_mps\":" << plan.speed <<
-      ",\"obstacle_voxels\":" << obstacles.size();
+      ",\"obstacle_voxels\":" << obstacles.size() << ",\"diagnostics\":" << diagnostics_json(plan);
     if (plan.state != "waiting_input") {
       report << ",\"clearance_m\":" << plan.clearance << ",\"gaps\":[";
       const char * separator = "";
@@ -204,23 +214,35 @@ private:
   void update()
   {
     const auto now = get_clock()->now();
-    if (!depth_ || !calibration_ || !odometry_ ||
-      depth_->header.frame_id.empty() || depth_->header.frame_id != calibration_->header.frame_id ||
-      depth_->width != calibration_->width || depth_->height != calibration_->height ||
-      odometry_->child_frame_id != base_ ||
-      !fresh(depth_->header.stamp, now.nanoseconds()) || !fresh(odometry_->header.stamp, now.nanoseconds()))
+    auto wait = [&](const char * issue) {
+        last_planned_.reset();
+        Plan plan;
+        plan.input_issue = issue;
+        publish(now, plan);
+      };
+    const char * issue = nullptr;
+    if (!depth_) {issue = "Depth 未受信";}
+    else if (!calibration_) {issue = "CameraInfo 未受信";}
+    else if (!odometry_) {issue = "車速未受信（RPM＋IMU 使用時は初回パルスとジャイロを確認）";}
+    else if (depth_->header.frame_id.empty() || depth_->header.frame_id != calibration_->header.frame_id ||
+      depth_->width != calibration_->width || depth_->height != calibration_->height)
     {
-      last_planned_.reset();
+      issue = "Depth と CameraInfo のフレームまたは解像度が不一致";
+    } else if (odometry_->child_frame_id != base_) {
+      issue = "車速の車体フレームが不一致";
+    } else if (!fresh(depth_->header.stamp, now.nanoseconds())) {
+      issue = "Depth の時刻が無効または 150 ms 超過";
+    } else if (!fresh(odometry_->header.stamp, now.nanoseconds())) {
+      issue = "車速の時刻が無効または 150 ms 超過";
+    }
+    if (issue) {
       steering_ = 0.;
-      publish(now);
-      return;
+      return wait(issue);
     }
     const auto speed = odometry_->twist.twist.linear.x;
     const auto yaw_rate = odometry_->twist.twist.angular.z;
     if (!std::isfinite(speed) || !std::isfinite(yaw_rate) || speed < -.01) {
-      last_planned_.reset();
-      publish(now);
-      return;
+      return wait("車速・ヨーレートが無効または後退を検出");
     }
     if (depth_ == last_planned_) {
       return;
@@ -259,10 +281,10 @@ private:
       publish(depth_->header.stamp, plan, obstacles, std::max(speed, 0.));
     } catch (const tf2::TransformException & error) {
       RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 5000, "%s", error.what());
-      publish(now);
+      wait("カメラから車体への TF を取得できません");
     } catch (const std::invalid_argument & error) {
       RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 5000, "%s", error.what());
-      publish(now);
+      wait("Depth データ形式またはカメラ設定が無効");
     }
   }
 
@@ -270,7 +292,7 @@ private:
   tf2_ros::TransformListener listener_;
   std::string base_;
   double rear_axle_height_;
-  bool allow_far_clip_, show_obstacles_;
+  bool allow_far_clip_, show_obstacles_, had_route_{};
   double steering_ = 0.;
   std::optional<GapPlanner> planner_;
   RecentCorridorWidth corridor_width_;
@@ -285,7 +307,7 @@ private:
   rclcpp::Publisher<Twist>::SharedPtr target_;
   rclcpp::Publisher<Status>::SharedPtr status_;
   rclcpp::Publisher<Status>::SharedPtr preview_;
-  std::chrono::steady_clock::time_point last_preview_{};
+  std::chrono::steady_clock::time_point last_preview_{}, last_warning_{};
   rclcpp::TimerBase::SharedPtr timer_;
 };
 }  // namespace atd_ftg

@@ -119,6 +119,7 @@ function LiveSession({notify, capture, onCapture, target, selectTarget}: LivePro
   const [camera, setCamera] = useState<RealSenseStatus | null>(null);
   const [cameraExpired, setCameraExpired] = useState(true);
   const [ftgFrame, setFtgFrame] = useState<FtgSample | null>(null);
+  const [ftgDriveExpired, setFtgDriveExpired] = useState(true);
   const [ftgExpired, setFtgExpired] = useState(true);
   const [mapError, setMapError] = useState(''), [mapReload, setMapReload] = useState(0);
   const [instanceId, setInstanceId] = useState('');
@@ -141,6 +142,7 @@ function LiveSession({notify, capture, onCapture, target, selectTarget}: LivePro
   }, [notify, details]);
   useEffect(() => {
     if (!enabled && !gazebo) return; let cancelled = false; let timer: ReturnType<typeof setTimeout>, expiry: ReturnType<typeof setTimeout>, planExpiry: ReturnType<typeof setTimeout> | undefined, controlExpiry: ReturnType<typeof setTimeout> | undefined, speedExpiry: ReturnType<typeof setTimeout> | undefined;
+    let ftgDriveExpiry: ReturnType<typeof setTimeout> | undefined;
     let gtExpiry: ReturnType<typeof setTimeout> | undefined, cameraExpiry: ReturnType<typeof setTimeout> | undefined, ftgExpiry: ReturnType<typeof setTimeout> | undefined, rpmImuExpiry: ReturnType<typeof setTimeout> | undefined;
     async function poll() {
       let delay = 750;
@@ -211,8 +213,9 @@ function LiveSession({notify, capture, onCapture, target, selectTarget}: LivePro
           if (sample && sample.state !== 'waiting_input') {
             setFtgFrame(previous => previous?.stamp_s === sample.stamp_s && previous.state === sample.state ? previous : sample);
           }
-          clearTimeout(ftgExpiry);
+          clearTimeout(ftgExpiry); clearTimeout(ftgDriveExpiry);
           ftgExpiry = expireAfter(sample?.remaining_s, setFtgExpired);
+          ftgDriveExpiry = expireAfter(value.ftg?.drive?.remaining_s, setFtgDriveExpired);
         }
         clearTimeout(rpmImuExpiry);
         if (!gazebo) {
@@ -257,7 +260,7 @@ function LiveSession({notify, capture, onCapture, target, selectTarget}: LivePro
       }
       if (!cancelled) timer = setTimeout(poll, delay);
     }
-    void poll(); return () => { cancelled = true; clearTimeout(timer); clearTimeout(expiry); clearTimeout(planExpiry); clearTimeout(controlExpiry); clearTimeout(speedExpiry); clearTimeout(gtExpiry); clearTimeout(cameraExpiry); clearTimeout(ftgExpiry); clearTimeout(rpmImuExpiry); };
+    void poll(); return () => { cancelled = true; clearTimeout(timer); clearTimeout(expiry); clearTimeout(planExpiry); clearTimeout(controlExpiry); clearTimeout(speedExpiry); clearTimeout(gtExpiry); clearTimeout(cameraExpiry); clearTimeout(ftgExpiry); clearTimeout(ftgDriveExpiry); clearTimeout(rpmImuExpiry); };
   }, [enabled, target, gazebo]);
   useEffect(() => {
     let cancelled = false;
@@ -422,7 +425,7 @@ function LiveSession({notify, capture, onCapture, target, selectTarget}: LivePro
     {!gazebo && details && <RealSenseMonitor data={camera} expired={cameraExpired || !status?.connected} enabled={enabled}/>}
     {!details && gazebo && <GazeboDrivePanel data={status?.gazebo} enabled={enabled} captureMap={captureMap}/>}
     {!details && !gazebo && monitor === 'ftg' && <FtgPreview data={status?.ftg} connected={!!status?.connected}
-      frame={ftgFrame} expired={ftgExpired} enabled={enabled}/>}
+      driveExpired={ftgDriveExpired} frame={ftgFrame} expired={ftgExpired} enabled={enabled}/>}
     {!details && !gazebo && monitor === 'vehicle' && <section className="content-card live-vehicle-only">{velocityPlot}</section>}
     {!details && !gazebo && monitor === 'map' && <AutoDrivePanel data={status?.auto_drive} connected={!!status?.connected} enabled={enabled}
       requestStartedAt={requestTiming?.startedAt ?? 0} capture={capture} receivedAtMs={requestTiming?.receivedAtMs}

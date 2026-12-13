@@ -105,12 +105,14 @@ class TeleopRouteTests(unittest.TestCase):
 
     def prepare_live(self):
         node = self.node
+        node.ftg_events = self.bridge.FtgEvents()
         node.auto_drive = self.bridge.AutoDriveWindow()
         node.jetson_load = self.bridge.JetsonLoadWindow(node.cache.fresh_s)
         node.speed_window = self.bridge.SpeedWindow(node.cache)
         node.settings = {key + '_topic': '/' + key for key in
                          ('localization', 'planning', 'control', 'speed_control', 'auto_drive', 'odometry', 'pose', 'velocity',
-                          'rpm_imu_odometry', 'jetson_diagnostics', 'joy_status', 'joy_drive_status', 'pico_status', 'ftg_preview')}
+                          'rpm_imu_odometry', 'jetson_diagnostics', 'joy_status', 'joy_drive_status', 'pico_status', 'ftg_preview',
+                          'ftg_drive', 'ftg_decision')}
         node.settings['joy_node'] = '/atd_joy_node'
         node.count_publishers = lambda _: 0
         node.get_clock = Mock()

@@ -30,4 +30,8 @@ D455 の Depth を有効にし、カメラの optical frame から後輪軸中�
 
 制御目標は平坦路面を前提とする。Depth またはオドメトリが未受信・150 ms超、TFが使えない場合や候補がない場合はゼロ速度を配信する。D455 の欠測値は未知として扱う。
 
+`~/status` と `~/preview` の `diagnostics` には入力待ち理由 `issue`、必要停止距離 `required_m`、通過候補数 `passed`、各除外候補の初回の判定 `rejected` を含める。入力待ちでは候補を評価しない。候補ごとに、車体余裕込みの干渉 `obstacle`、Depth 欠測 `missing`、視野外・近すぎる位置 `outside`、奥まで見通せない位置 `occluded` を `[理由, x, y, z]` で記録する。x は前方、y は左方、z は床からの高さ（m）。探索距離自体が不足する場合は `["horizon"]`。欠測・視野外・奥行き不足では確認を試みた位置を記録する。
+
+Jetson の bridge は `/depth_ftg/status` の直近40件のゼロ目標を一時保持し、`/atd_ftg_drive/status` の `zero_plan_ns` と同じ `stamp_ns` の判定を停止理由と一緒に保持する。プレビューの間に起きた経路消失も記録対象となる。ログは `plan_ns` で照合できる。目標ゼロへの遷移時に理由を出し、継続中の同様の警告は1秒間隔に抑える。表示のための画像・IMUの追加購読は行わない。
+
 起動時パラメータ `wheelbase`、`vehicle_length`、`vehicle_width`、`rear_axle_to_rear`、`rear_axle_height`、`body_height` は m、`steering_limit` は rad、`speed_limit` は m/s、`speed_tau` は s、`deceleration` は m/s²。既定値は Gazebo の仮定値。実車では実測した寸法と減速特性を指定する。Jetson の `ftg-drive` は専用の車両インターフェースが FTG の目標と RPM＋IMU 車速を購読し、操作権の確認後に低速前進を行う。[起動と校正の手順](../../../docs/bringup.md#ftg-の低速走行)

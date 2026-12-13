@@ -1,11 +1,12 @@
-import { memo } from 'react';
-import type { FtgSample, LiveStatus } from './workspace_types';
+import { memo, useState } from 'react';
+import { breakdown, explain, limits } from './ftg_diagnostics';
+import type { FtgEvent, FtgSample, LiveStatus } from './workspace_types';
 import { clockText } from './live_timing';
 import './ftg_preview.css';
 
 const labels = {waiting_input:'入力待ち', blocked:'通過可能な進路なし', tracking_gap:'進路を選択'};
 
-const TopView = memo(function TopView({data}: {data: FtgSample}) {
+const TopView = memo(function TopView({data, event}: {data: FtgSample; event?: FtgEvent}) {
   const {grid, occupied, trajectory, center_target} = data;
   const scale = 100, left = 32, top = 24;
   const width = grid.columns * grid.cell_m * scale, height = grid.rows * grid.cell_m * scale;
@@ -29,43 +30,99 @@ const TopView = memo(function TopView({data}: {data: FtgSample}) {
     </g>)}
     <text x={left - 5} y={top - 7} textAnchor="end">m</text>
     <text x={x(0)} y={top - 8} textAnchor="middle">前方 ↑</text>
-    <path className="ftg-obstacles" d={cells}/>
+    {!event && <><path className="ftg-obstacles" d={cells}/>
     {trajectory.length > 0 && <polyline className="ftg-route" points={route}/>}
     {center_target && <circle className="ftg-center" cx={x(center_target[1])} cy={y(center_target[0])} r={5}/>}
+    </>}
+    {(event || data).diagnostics?.rejected.map((row, index) => {
+      if (row[0] === 'horizon') return null;
+      const [kind, front, side, z] = row;
+      const px = x(side), py = y(front);
+      if (px < left || px > left + width || py < top || py > top + height) return null;
+      return <g key={index} transform={`translate(${px} ${py})`}>
+        <title>{limits[kind].label} · 前 {front.toFixed(2)} m · 左 {side.toFixed(2)} m · 高さ {z.toFixed(2)} m</title>
+        <circle r={4} fill={limits[kind].color} stroke="white" strokeWidth={.8}/>
+        <path d="M-1.6 -1.6L1.6 1.6M-1.6 1.6L1.6 -1.6" stroke="white" strokeWidth={1}/>
+      </g>;
+    })}
     <path className="ftg-axle" d={`M${x(0)},${y(.08)}l-6,12h12z`}/>
     <text x={left} y={top + height + 13}>左</text>
     <text x={left + width} y={top + height + 13} textAnchor="end">右</text>
   </svg>;
 });
 
-export function FtgPreview({data, frame, connected, enabled, expired}: {
-  data?: LiveStatus['ftg']; frame: FtgSample | null; connected: boolean; enabled: boolean; expired: boolean;
+export function FtgPreview({data, frame, connected, enabled, expired, driveExpired}: {
+  data?: LiveStatus['ftg']; frame: FtgSample | null; connected: boolean; enabled: boolean;
+  expired: boolean; driveExpired: boolean;
 }) {
-  const current = connected && enabled && !expired && data?.available ? data.current : null;
+  const [view, setView] = useState<'live'|'stop'|'loss'>('live');
+  const live = connected && enabled && data?.available;
+  const current = live && !expired ? data.current : null;
+  const drive = live && !driveExpired ? data.drive : null;
+  const loss = live && current ? data.loss : null;
+  const stop = drive?.decision;
+  const event = (view === 'stop' ? stop : view === 'loss' ? loss : null) ?? undefined;
   const state = current ? labels[current.state] : !enabled ? '表示停止' : !connected ? 'Jetson 未接続' :
     data?.available ? '新しいFTGデータを待っています' : data ? 'FTGの配信元を特定できません' : 'FTGの配信を待っています';
   const historical = frame && (!current || current.state === 'waiting_input');
+  const visual = event ? current ?? frame : historical ? frame : current;
+  const reading = event ?? current;
+  const diag = reading?.diagnostics;
+  const reasons = breakdown(diag);
+  const waiting = reading?.state === 'waiting_input';
+  const showCounts = diag && !waiting;
+  const active = event ? view : 'live';
   return <section className="content-card ftg-preview" aria-label="地図なしFTGモニター">
-    <div className="card-heading"><h3>FTG 局所経路</h3><span role="status">{state}{historical && ' · 最終フレーム'}</span></div>
+    <div className="card-heading"><h3>FTG 局所経路</h3><span role="status">現在 · {state}</span></div>
+    <div className="ftg-drive-line">
+      <div><b>走行側</b> {drive?.message || (!enabled ? '表示停止' : !connected ? '未接続' :
+        data?.drive_available ? '状態の更新待ち' : '走行状態の配信なし')}</div>
+      {!!drive?.stop_s && <div className="ftg-stop"><b>前回の出力停止要求</b> {clockText(drive.stop_s)}　{drive.stop_reason}
+        {stop && <>　{explain(stop.diagnostics)}</>}
+        {drive.decision_missing && '　同じ時刻の判定は未取得'}</div>}
+    </div>
     <div className="ftg-body">
       <div className="ftg-top-view">
-        {frame ? <TopView data={frame}/> :
-          <p>{current ? 'Depth・カメラTF・車速入力を確認してください。' : state}</p>}
+        <div className="ftg-tabs" aria-label="判定時点">
+          <button aria-pressed={active === 'live'} onClick={() => setView('live')}>ライブ</button>
+          {stop && <button aria-pressed={active === 'stop'} onClick={() => setView('stop')}>出力停止時</button>}
+          {loss && <button aria-pressed={active === 'loss'} onClick={() => setView('loss')}>直近の経路消失</button>}
+        </div>
+        {visual && !(event && waiting) ? <TopView data={visual} event={event}/> :
+          <p>{diag?.issue || state}</p>}
+        <p className="ftg-map-note">{event ? '過去の判定 · ' + clockText(event.stamp_s) + (waiting ? ' · 計画なし' : ' · 除外点のみ') :
+          historical ? '最終フレーム · ' + clockText(frame.stamp_s) + ' · 現在の経路は未確認' :
+          current && !waiting ? '車体基準 · ' + clockText(current.stamp_s) : ''}</p>
       </div>
       <div className="ftg-details">
-        <dl>
-          <div><dt>入力車速</dt><dd>{frame ? frame.input_speed_mps.toFixed(2) : '—'} <small>m/s</small></dd></div>
-          <div><dt>計画速度</dt><dd>{frame ? frame.target_speed_mps.toFixed(2) : '—'} <small>m/s</small></dd></div>
-          <div><dt>計画操舵角</dt><dd>{frame ? (frame.steering_rad * 180 / Math.PI).toFixed(1) : '—'} <small>°</small></dd></div>
-          <div><dt>通過可能距離</dt><dd>{frame ? frame.clearance_m.toFixed(2) : '—'} <small>m</small></dd></div>
-        </dl>
-        <div className="ftg-legend">
+        {reading && <div className={'ftg-reason ' + reading.state}>
+          <b>{event ? '記録 · ' : ''}{labels[reading.state]}</b>
+          <div>{showCounts ? diag.passed + ' / 21 候補が通過可能' : explain(diag)}</div>
+        </div>}
+        {reasons.length > 0 && <div className="ftg-causes">
+          <b>各候補の最初の除外理由</b>
+          {reasons.map(r => <div key={r.key} title={r.hint}>
+            <i style={{background:r.color}}/>{r.label}
+            <span><i style={{background:r.color, width:(100*r.count/21)+'%'}}/></span><strong>{r.count}</strong>
+          </div>)}
+          <p>{reasons[0].hint}</p>
+        </div>}
+        {reading && !waiting && <dl>
+          {!event && current && <>
+            <div><dt>入力車速</dt><dd>{current.input_speed_mps.toFixed(2)} <small>m/s</small></dd></div>
+            <div><dt>計画速度</dt><dd>{current.target_speed_mps.toFixed(2)} <small>m/s</small></dd></div>
+            <div><dt>計画操舵角</dt><dd>{(current.steering_rad * 180 / Math.PI).toFixed(1)} <small>°</small></dd></div>
+          </>}
+          <div><dt>{reading.state === 'blocked' ? '最長通過可能距離' : '通過可能距離'}</dt><dd>{reading.clearance_m.toFixed(3)} <small>m</small></dd></div>
+          {diag && <div><dt>必要停止距離</dt><dd>{diag.required_m.toFixed(3)} <small>m</small></dd></div>}
+        </dl>}
+        {!event && <div className="ftg-legend">
           <span><i className="ftg-legend-obstacle"/>障害物・壁の観測点</span>
           <span><i className="ftg-legend-route"/>選択経路</span>
           <span><i className="ftg-legend-center"/>中央の目標点</span>
-        </div>
-        <p className="small-note">{frame ? `${frame.frame} · ` : ''}車体基準 · 左操舵が正
-          {frame && <><br/>計測時刻 {clockText(frame.stamp_s)}</>}</p>
+        </div>}
+        {reasons.length > 0 && <p className="small-note">× は最初の干渉点・視認できなかった確認点。重なった点は同じ位置に表示します。</p>}
+        {loss && !event && <p className="ftg-loss">直近の経路消失　{clockText(loss.stamp_s)}<br/>{explain(loss.diagnostics)}</p>}
       </div>
     </div>
   </section>;

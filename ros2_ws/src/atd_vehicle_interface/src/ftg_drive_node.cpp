@@ -123,10 +123,13 @@ private:
       host_since_ = 0;
       armed_ = false;
       speed_->reset();
-      if (sample && sample->host) {return "再開するには操作権スイッチをプロポ側へ戻してください";}
-      if (sample && sample->report.fault) {return "Pico が異常を報告しています。電源と受信状態を確認してください";}
-      if (sample && sample->report.path == 1 && sample->report.rc_mode >= 1700) {
-        return "Pico が操作権の切替を確認中";
+      if (handover_.at_center()) {return "操作権スイッチ中央。プロポ側を確認済み、FTG 出力は待機中";}
+      if (handover_.confirming()) {return "Pico が操作権の切替を確認中";}
+      if (sample && sample->report.fault && !FtgHandover::middle_path(sample->report)) {
+        return "Pico が異常を報告しています。電源と受信状態を確認してください";
+      }
+      if (sample && (sample->host || sample->report.rc_mode > 1300)) {
+        return "再開するには操作権スイッチをプロポ側へ戻してください";
       }
       return "プロポ手動側で停車し、操作権を HOST に切り替えてください";
     }

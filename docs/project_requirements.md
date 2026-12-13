@@ -314,7 +314,7 @@ bringup 実行中の可視化は今回の要件に含むが、アプリからの
 | --- | --- |
 | 対象ボード | JPBB Rev6 の RP2040 版 Raspberry Pi Pico。Pico 2 等への対応を意味しない |
 | 手動操作 | Pico が S.BUS から操舵・ESC のパルスを生成し、プロポ／HOST の最終選択も実行。Jetson／USB がなくても手動処理を継続できる設計 |
-| チャンネル既定値 | CH1＝操舵、CH2＝ESC、CH5＝2位置の操作権。操作権はビルド時に設定。直進 PWM は基板の RAM・Flash 設定を使う |
+| チャンネル既定値 | CH1＝操舵、CH2＝ESC、CH5＝標準車両の3段式操作権スイッチ。低側はプロポ、中央は操作権未確定、高側は HOST 許可。操作権チャンネルはビルド時に設定。直進 PWM は基板の RAM・Flash 設定を使う |
 | USB CDC0 / if00 | JPB1 制御・状態。状態は20 Hz、選択済み3chの µs 相当値と出力・操作権・異常を配信。制御 C フレームを受けてから状態配信を開始 |
 | USB CDC1 / if02 | `INFO` 応答の版表記は `v0.3.0-cal`。JPC1 は校正用。`STREAM ON` で JPX1 の100 Hz監視を開始し、全16chの raw 値・受信状態・時刻・基板状態・RPM 生情報を取得する。Jetson は既存の50 Hzファームウェアも受理する。読み取り専用の `LED` で現在の表示状態とその理由を確認できる |
 | Pico 本体 LED（GP25） | 待機、USB 認識、S.BUS 受信済み・制御開始待ち、プロポ制御、USB 制御、異常の6状態を点滅で表示する。[点滅パターンと診断値](../ros2_ws/src/atd_vehicle_interface/firmware/pico_rev6/LED_SIGNALS.md) |

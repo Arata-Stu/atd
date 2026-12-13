@@ -15,7 +15,7 @@ using namespace atd_vehicle_interface;
 
 namespace
 {
-constexpr int kRc = 172, kHost = 1811;
+constexpr int kRc = 172, kCenter = 992, kHost = 1811;
 constexpr int64_t kMs = 1000000;
 
 BoardSample report(int ms)
@@ -33,31 +33,39 @@ void command(uint32_t seq, double throttle)
   assert(fixture_command(frame.c_str()));
 }
 
-void check_switch(int offset)
+void check_switch(int offset, int dwell)
 {
   fixture_init();
   fixture_receiver(992, 992);
   FtgHandover gate;
-  fixture_step(250 + offset, kRc, 1);
+  fixture_step(250, kRc, 1);
   const auto manual = report(250);
   assert(manual.report.path == 1);
   assert(!gate.update(manual, manual.stamp));
 
   // Status arrives every 50 ms. The switch pulse precedes the path change.
-  fixture_step(50 - offset, kHost, 1);
   int ms = 300;
   int pending = 0;
   for (;; ms += 50) {
-    assert(ms <= 450);
+    assert(ms <= 450 + dwell);
+    for (int t = ms - 50; t < ms; ++t) {
+      const int elapsed = t - 250 - offset;
+      fixture_step(1, elapsed < 0 ? kRc : elapsed < dwell ? kCenter : kHost, 1);
+    }
     const auto sample = report(ms);
     if (sample.host) {
       assert(sample.report.path == 0 && pending > 0);
       assert(gate.update(sample, sample.stamp));
       break;
     }
-    if (sample.report.rc_mode >= 1700) {++pending;}
-    assert(sample.report.path == 1 && !gate.update(sample, sample.stamp));
-    fixture_step(50, kHost, 1);
+    assert(!gate.update(sample, sample.stamp));
+    assert(sample.report.path == 1 || FtgHandover::middle_path(sample.report));
+    if (sample.report.rc_mode >= 1700) {
+      assert(gate.confirming());
+      ++pending;
+    } else if (sample.report.rc_mode > 1300) {
+      assert(gate.at_center());
+    }
   }
 
   command(1, 0.);
@@ -75,8 +83,18 @@ void check_switch(int offset)
       if (i == 19) {assert(active.report.esc == 1450);}
     }
   }
-  fixture_step(20, kRc, 1);
-  assert(!gate.update(report(ms + 470), (ms + 470) * kMs));
+  if (dwell == 0) {
+    fixture_step(20, kRc, 1);
+    assert(!gate.update(report(ms + 470), (ms + 470) * kMs));
+    return;
+  }
+  // Going back one notch must not enable automatic restart.
+  for (int elapsed = 50; elapsed <= 400; elapsed += 50) {
+    fixture_step(50, elapsed <= 200 ? kCenter : kHost, 1);
+    const auto sample = report(ms + 450 + elapsed);
+    if (elapsed == 400) {assert(sample.host);}
+    assert(!gate.update(sample, sample.stamp));
+  }
 }
 
 void check_invalidation()
@@ -87,6 +105,28 @@ void check_invalidation()
   const BoardSample host{{3, 1500, 1500, 2000, 1500, 1500, 6000, 1, 0, 0}, 0, true};
   FtgHandover gate;
   assert(!gate.update(host, 0));
+  const BoardSample center{{2, 1500, 1500, 1500, 1500, 1500, 6000, 0, 3, 8}, 0, false};
+  assert(!gate.update(center, 0) && !gate.at_center());
+  assert(!gate.update(host, 150 * kMs));
+  auto cancel_center = [&](const std::optional<BoardSample> & bad) {
+      assert(!gate.update(manual, 0));
+      assert(!gate.update(center, 50 * kMs) && gate.at_center());
+      assert(!gate.update(bad, 100 * kMs) && !gate.at_center());
+      assert(!gate.update(host, 150 * kMs));
+    };
+  cancel_center(std::nullopt);
+  auto bad = center;
+  bad.report.fault |= 4;
+  cancel_center(bad);
+  bad = center;
+  bad.report.esc = 1450;
+  cancel_center(bad);
+  bad = center;
+  bad.report.rc_throttle = 0;
+  cancel_center(bad);
+  bad = center;
+  bad.report.vbec_mv = 0;
+  cancel_center(bad);
   auto begin = [&]() {
       assert(!gate.update(manual, 0));
       assert(!gate.update(pending, 50 * kMs));
@@ -125,6 +165,8 @@ void check_invalidation()
 
 int main()
 {
-  for (int offset = 0; offset < 50; ++offset) {check_switch(offset);}
+  for (int dwell : {0, 10, 50, 90, 100, 110, 200, 1000, 3000}) {
+    for (int offset = 0; offset < 50; ++offset) {check_switch(offset, dwell);}
+  }
   check_invalidation();
 }

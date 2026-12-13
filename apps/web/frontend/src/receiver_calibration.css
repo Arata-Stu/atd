@@ -42,3 +42,13 @@
 .receiver-board [role=status] { overflow-wrap: anywhere; }
 .receiver-board [role=status]:empty { display: none; }
 .receiver-confirm { display: grid; gap: 8px; padding: 12px; background: #fff; border: 1px solid #d7e4db; border-radius: 8px; }
+.receiver-trace { display: grid; gap: 8px; padding: 12px 0; border-block: 1px solid #d7e4db; }
+.receiver-trace progress { width: 100%; accent-color: #06765a; }
+.receiver-trace [role=alert] { color: #963318; }
+.trace-axis { display: grid; gap: 7px; padding: 12px; background: white; border: 1px solid #d7e4db; border-radius: 8px; }
+.trace-plot { display: grid; grid-template-columns: 4ch 1fr auto; gap: 0 6px; }
+.trace-plot svg { grid-row: 1 / 3; grid-column: 2 / 4; width: 100%; height: 96px; background: #f6f9f7; }
+.trace-plot small:nth-child(2) { grid-row: 2; align-self: end; }
+.trace-time { grid-column: 2 / 4; display: flex; justify-content: space-between; }
+.trace-apply { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 4px; }
+.trace-apply .button { padding: 5px 9px; font-size: 12px; }

@@ -10,7 +10,7 @@ import sys
 import threading
 import time
 import uuid
-from collections import Counter
+from collections import Counter, deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from rclpy.parameter import Parameter
@@ -215,6 +215,13 @@ class BridgeNode(ObservationNode):
         self.subscribe(JoyDriveStatus, 'joy_drive_status_topic',
                        lambda m, info: receive_feedback(self.cache, m, info), latest)
         self.subscribe(String, 'pico_status_topic', self.pico_status)
+        # 入力画面の閲覧中だけ、状態配信 (10 Hz) の間の Pico サンプルも保持する。
+        self.rc_until = 0.
+        self.rc_sub = None
+        self.rc_source = None
+        self.rc_rows = deque(maxlen=128)
+        self.rc_lock = threading.Lock()
+        self.create_timer(.25, self.rc_monitor)
         self.subscribe(String, 'rc_status_topic', self.rc_status)
         self.subscribe(String, 'vehicle_status_topic', self.vehicle_status)
         self.subscribe(String, 'recording_status_topic', self.recording_status)
@@ -292,6 +299,30 @@ class BridgeNode(ObservationNode):
                 self.cache.put('teleop_status', value)
         except (ValueError, yaml.YAMLError):
             self.get_logger().warning('Invalid teleop/status YAML')
+
+    def rc_monitor(self):
+        if time.monotonic() < self.rc_until:
+            if self.rc_sub is None:
+                from atd_interfaces.msg import PicoTelemetry
+                self.rc_sub = self.create_subscription(
+                    PicoTelemetry, '/vehicle/pico/telemetry', self.rc_sample, qos_profile_sensor_data)
+        elif self.rc_sub is not None:
+            self.destroy_subscription(self.rc_sub)
+            self.rc_sub = None
+            with self.rc_lock:
+                self.rc_rows.clear()
+                self.rc_source = None
+
+    def rc_sample(self, msg):
+        source = (msg.serial, msg.instance_id)
+        valid = msg.rc_valid and msg.sbus_fresh and not (msg.sbus_flags & 12)
+        with self.rc_lock:
+            if source != self.rc_source or not valid:
+                self.rc_rows.clear()
+                self.rc_source = source
+            if valid:
+                self.rc_rows.append((msg.board_us, msg.sequence_number, msg.sbus_frames,
+                                     int(msg.channels[0]), int(msg.channels[1])))
 
     def pico_status(self, message, info):
         try:
@@ -747,7 +778,13 @@ class BridgeNode(ObservationNode):
             if path in ('/teleop/reload', '/teleop/configure') and method == 'POST':
                 return self.configure_teleop(path, body)
             if path == '/propo/status' and method == 'GET':
-                return self.cache.propo_status()
+                result = self.cache.propo_status()
+                self.rc_until = time.monotonic() + 3.
+                board = result.get('board') or {}
+                with self.rc_lock:
+                    same = self.rc_source == (board.get('serial'), board.get('instance_id'))
+                    result['rc_samples'] = list(self.rc_rows) if same and result['rc_valid'] else []
+                return result
             if path == '/propo/calibration' and method == 'POST':
                 from .pico_settings import change_settings
                 return change_settings(self, body)

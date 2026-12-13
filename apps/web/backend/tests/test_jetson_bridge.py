@@ -1,14 +1,49 @@
 import io
 import json
 import subprocess
+import sys
 import unittest
 from unittest.mock import patch
 
-from atd_api.jetson_bridge import BridgeUnavailable, REMOTE, request
+from atd_api.jetson_bridge import BridgeUnavailable, REMOTE, _PropoSession, request
 
 
 class JetsonAdapterTests(unittest.TestCase):
     connection = {'host': 'jetson.local', 'user': 'atd', 'port': 22, 'bridge_port': 8790}
+
+    def test_propo_reader_reuses_only_same_ssh_target_and_checks_each_reply(self):
+        worker = """
+import sys,json
+for line in sys.stdin:
+    nonce = line.strip()
+    print(json.dumps(dict(identity=dict(schema='atd.web_bridge.v1', environment='jetson', instance_id='test'),
+        request_id='wrong' if nonce=='bad' else nonce, data=dict(sample=nonce))), flush=True)
+"""
+        session = _PropoSession()
+        self.addCleanup(session.close)
+        spawn = subprocess.Popen
+        with patch('atd_api.jetson_bridge.subprocess.Popen',
+                   side_effect=lambda args, **kw: spawn([sys.executable, '-u', '-c', worker], **kw)) as mock:
+            for nonce in ('a', 'b'):
+                self.assertEqual(session.read(['ssh', 'one'], 8790, nonce)['sample'], nonce)
+            self.assertEqual(mock.call_count, 1)
+            session.read(['ssh', 'one'], 8791, 'c')
+            session.read(['ssh', 'two'], 8791, 'd')
+            self.assertEqual(mock.call_count, 3)
+            with self.assertRaises(BridgeUnavailable):
+                session.read(['ssh', 'two'], 8791, 'bad')
+            self.assertIsNone(session.process)
+            self.assertEqual(mock.call_count, 3)
+
+    def test_calibration_never_uses_the_observation_session(self):
+        with patch('atd_api.jetson_bridge._propo.read') as read, \
+                patch('atd_api.jetson_bridge.subprocess.run', side_effect=subprocess.TimeoutExpired('ssh', 14)) as run:
+            request(self.connection, '/propo/status')
+            self.assertIn('StrictHostKeyChecking=yes', read.call_args.args[0])
+            with self.assertRaises(BridgeUnavailable):
+                request(self.connection, '/propo/calibration', 'POST', {'action': 'apply'})
+            self.assertEqual(read.call_count, 1)
+            self.assertEqual(run.call_count, 1)
 
     def test_strict_ssh_and_identity_checked_without_dds(self):
         def run(argv, **kwargs):

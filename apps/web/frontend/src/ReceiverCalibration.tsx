@@ -6,6 +6,7 @@ import {
 } from './receiver_calibration';
 import type { Axis, CalibrationAction, PicoCalibration, ReceiverProfile } from './receiver_calibration';
 import type { PropoState } from './propo_profile';
+import { ReceiverTrace } from './ReceiverTrace';
 import './receiver_calibration.css';
 
 const storageKey = receiverDefaults.schema;
@@ -23,6 +24,7 @@ const confirmation = {
 };
 
 interface ReceiverProps {
+  current: boolean; sampleFresh: (at: number) => boolean; samples?: number[][];
   board: PropoState['board']; channels?: number[]; bridgeId?: string; receivedAt: number;
 }
 
@@ -34,7 +36,7 @@ function restoreDraft(): ReceiverProfile {
   return receiverDefaults;
 }
 
-function PicoSettings({board, bridgeId, receivedAt, draft, source}: ReceiverProps & {
+function PicoSettings({board, bridgeId, receivedAt, draft, source, current: fresh, sampleFresh}: ReceiverProps & {
   draft: ReceiverProfile; source: string;
 }) {
   const [review, setReview] = useState<{action: CalibrationAction; key: string}>();
@@ -44,7 +46,7 @@ function PicoSettings({board, bridgeId, receivedAt, draft, source}: ReceiverProp
   }>();
   const [message, setMessage] = useState('');
   const current = validCalibration(board?.calibration) ? board.calibration : null;
-  const blocked = calibrationWriteIssue(board, bridgeId);
+  const blocked = calibrationWriteIssue(board, bridgeId) || (!fresh ? '新しい受信値を待っています。' : '');
   const key = JSON.stringify([source, current?.revision, current?.generation, draft]);
   const busy = sending || !!expected;
   const can = (action: CalibrationAction) => !!current && !blocked && !busy &&
@@ -55,14 +57,14 @@ function PicoSettings({board, bridgeId, receivedAt, draft, source}: ReceiverProp
 
   // 成功応答と、それ以降に同じ基板から届いたステータスを照合する。
   useEffect(() => {
-    if (!expected || !current || expected.source !== source || receivedAt <= expected.after) return;
+    if (!fresh || !expected || !current || expected.source !== source || receivedAt <= expected.after) return;
     const value = expected.calibration;
     if (current.revision === value.revision && current.generation === value.generation &&
         current.dirty === value.dirty && sameReceiver(current.profile, value.profile)) {
       setMessage(actions[expected.action] + '　完了。基板から再取得した設定と一致しました。');
       setExpected(undefined);
     }
-  }, [expected, current, source, receivedAt]);
+  }, [expected, current, source, receivedAt, fresh]);
   useEffect(() => {
     if (!expected) return;
     const timer = setTimeout(() => {
@@ -73,7 +75,7 @@ function PicoSettings({board, bridgeId, receivedAt, draft, source}: ReceiverProp
   }, [expected]);
 
   async function submit() {
-    if (!review || review.key !== key || !can(review.action) || !board || !current) return;
+    if (!sampleFresh(Date.now()) || !review || review.key !== key || !can(review.action) || !board || !current) return;
     const {action} = review;
     setSending(true); setReview(undefined); setMessage('');
     try {
@@ -117,7 +119,9 @@ function PicoSettings({board, bridgeId, receivedAt, draft, source}: ReceiverProp
 }
 
 export function ReceiverCalibration(props: ReceiverProps) {
-  const {board, bridgeId, channels} = props;
+  const {board, bridgeId, channels, current: fresh, sampleFresh} = props;
+  const canCapture = fresh && !!channels;
+  const capture = (action: () => void) => { if (sampleFresh(Date.now())) action(); };
   const [draft, setDraft] = useState(restoreDraft);
   const [target, setTarget] = useState({steering: draft.servo_neutral_us, throttle: 1500});
   const [message, setMessage] = useState('');
@@ -174,7 +178,7 @@ export function ReceiverCalibration(props: ReceiverProps) {
     <p>プロポのトリム・サブトリムを 0、EPA を 100% にして、無操作時と両端の S.BUS raw を取得します。中立付近の揺れは不感帯で吸収します。</p>
     <p className="small-note">取得中もプロポ操作は有効です。端点取得前にモーターとサーボの駆動を切り離してください。低い EPA で端点を登録すると、その入力でフル出力になります。</p>
     <div className="receiver-heading"><h4>ブラウザの下書き</h4>
-      <button type="button" className="button" disabled={!active || !!matches} onClick={() => active && change(active)}>基板設定を取り込む</button>
+      <button type="button" className="button" disabled={!active || !!matches || !fresh} onClick={() => capture(() => active && change(active))}>基板設定を取り込む</button>
     </div>
     {!current && active && <p className="inline-note">旧版の基板情報です。不感帯は 0、出力端点は 1000／2000 µs として取り込みます。</p>}
     <div className="receiver-grid">{axes.map((axis, index) => {
@@ -187,17 +191,17 @@ export function ReceiverCalibration(props: ReceiverProps) {
       const prefix = axis === 'steering' ? 'servo' : 'esc';
       const output = pwmLimits(draft, axis);
       return <fieldset key={axis}><legend>{label[axis]}</legend>
-        <div className="receiver-readout">現在の raw <strong>{raw ?? '—'}</strong> → 下書きの出力 <strong>{pulse ?? '—'} µs</strong></div>
+        <div className="receiver-readout">{raw !== undefined && !fresh ? '前回の raw' : '現在の raw'} <strong>{raw ?? '—'}</strong> → 下書きの出力 <strong>{pulse ?? '—'} µs</strong></div>
         <div className="receiver-history">
           <small>{recent.length === 5 ? '直近5回の範囲 ' + recent[0] + '〜' + recent[4] + ' ／ 中央値 ' + recent[2] : '受信待ち ' + recent.length + ' / 5'}</small>
-          <button type="button" className="text-button" disabled={recent.length !== 5}
-            aria-label={label[axis] + ' 中央値を中立に設定'} onClick={() => edit(axis, 1, recent[2])}>中央値を中立に設定</button>
+          <button type="button" className="text-button" disabled={!canCapture || recent.length !== 5}
+            aria-label={label[axis] + ' 中央値を中立に設定'} onClick={() => capture(() => edit(axis, 1, recent[2]))}>中央値を中立に設定</button>
         </div>
         <div className="receiver-points">{names.map((name, i) => <div key={name}>
           <label>{name} raw<input aria-label={label[axis] + ' ' + name + ' raw'} type="number" min={0} max={2047}
             value={Number.isFinite(draft[axis][i]) ? draft[axis][i] : ''} onChange={e => edit(axis, i, e.target.valueAsNumber)}/></label>
-          <button type="button" className="text-button" disabled={raw === undefined}
-            aria-label={label[axis] + ' ' + name + 'を取得'} onClick={() => raw !== undefined && edit(axis, i, raw)}>現在値を取得</button>
+          <button type="button" className="text-button" disabled={!canCapture || raw === undefined}
+            aria-label={label[axis] + ' ' + name + 'を取得'} onClick={() => capture(() => raw !== undefined && edit(axis, i, raw))}>現在値を取得</button>
         </div>)}</div>
         <div className="receiver-band">
           <label>不感帯 ± raw<input type="number" min={0} max={255} aria-label={label[axis] + ' 不感帯'}
@@ -217,6 +221,8 @@ export function ReceiverCalibration(props: ReceiverProps) {
           <p className="inline-note">入力の幅が狭く、一部の PWM に届かない場合があります。端点と EPA を確認してください。</p>}
       </fieldset>;
     })}</div>
+    <ReceiverTrace source={source} telemetry={channels ? board?.telemetry : null} samples={props.samples}
+      canCapture={canCapture} sampleFresh={sampleFresh} edit={edit}/>
     {issue && <p role="alert" className="inline-note">{issue}</p>}
     <p className="small-note">直進 PWM は 1500 µs を基準に設定します。補正が +16 µs なら 1516 µs です。プロポ側のトリムと重ねないでください。ESC の中立は 1500 µs 固定です。</p>
     <h4>同じ PWM を出すための入力</h4>

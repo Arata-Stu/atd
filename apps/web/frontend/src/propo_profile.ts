@@ -18,6 +18,7 @@ export interface PropoProfile {
 export interface PropoIdentity { instance_id?: string; hostname?: string }
 interface Freshness { age_s?: number; stale?: boolean }
 export interface PicoTelemetry extends Freshness {
+  board_us?: number; sequence?: number;
   channels: number[]; authority_channel?: number; servo_neutral_us?: number; instance_id?: string; serial?: string; stamp?: number;
   rc_valid?: boolean; sbus_flags?: number; sbus_fresh?: boolean; sbus_age_ms?: number;
   vbec_mv?: number; power_ready?: boolean; active_path?: number; fault_bits?: number;
@@ -31,6 +32,8 @@ export interface PicoUsbQuality {
   board_p95_ms?: number; board_max_ms?: number; host_p95_ms?: number; host_max_ms?: number;
 }
 export interface PropoState {
+  // Jetson が保持する [基板時刻 µs, 連番, S.BUS 受信数, CH1, CH2]。旧版は状態配信のみ。
+  rc_samples?: number[][];
   connected: boolean; identity?: PropoIdentity; message?: string; ready?: boolean; input_current?: boolean;
   board: (Freshness & { connected: boolean; streaming: boolean; serial?: string; path?: string;
     instance_id?: string; reason?: string; telemetry_timeout_s?: number; authority_channel?: number; servo_neutral_us?: number;
@@ -137,6 +140,14 @@ export function propoConnectionMatches(profile: PropoIdentity | null, status: Pr
 
 export function propoResponseFresh(state: PropoState | null, receivedAt: number, now: number): boolean {
   return !!state?.connected && receivedAt > 0 && now >= receivedAt && now - receivedAt <= 3000;
+}
+
+// ブラウザの更新待ちと Jetson が判定した受信停止を区別する。操作の許可には使わない。
+export const PROPO_DISPLAY_MS = 1200;
+export function propoDisplay(state: PropoState | null, receivedAt: number, now: number) {
+  const available = now >= receivedAt && now - receivedAt <= PROPO_DISPLAY_MS;
+  const telemetry = available && propoTelemetryFresh(state, receivedAt, receivedAt);
+  return {telemetry, rc: telemetry && propoRcValid(state, receivedAt, receivedAt)};
 }
 
 export function propoInputFresh(state: PropoState | null, receivedAt: number, now: number): boolean {

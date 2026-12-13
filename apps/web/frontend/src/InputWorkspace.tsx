@@ -226,6 +226,6 @@ function LiveInput({notify, onDirty}: InputProps) {
     {!profile && <p className="small-note">配置設定を読み込めません。右上の「Jetson 接続設定」とJetsonのbridgeを確認してください。</p>}<p className="small-note">ここでは物理入力から標準軸・ボタンへの配置を編集します。走行モード等の車両動作の割当とは別です。</p></div></section></div>
     <TeleopSettingsPanel normalized={normalized ?? null} inputReady={fresh && !!status?.ready} inputReceivedAt={inputReceivedAt} notify={notify} onDirty={setTeleopDirty}/>
     </div>
-    <div role="tabpanel" id="input-panel-propo" aria-labelledby="input-tab-propo" style={{ display: device === 'propo' ? undefined : 'none' }}><PropoSettingsPanel notify={notify} onDirty={setPropoDirty}/></div>
+    <div role="tabpanel" id="input-panel-propo" aria-labelledby="input-tab-propo" style={{ display: device === 'propo' ? undefined : 'none' }}><PropoSettingsPanel active={device === 'propo'} notify={notify} onDirty={setPropoDirty}/></div>
   </>;
 }

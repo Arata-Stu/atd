@@ -1,11 +1,15 @@
 """HTTP adapters for the Jetson (via SSH) and Notebook Gazebo bridges."""
 from __future__ import annotations
 
+import atexit
 import http.client
 import json
 import re
 import shlex
+import socket
 import subprocess
+import threading
+import time
 import uuid
 
 
@@ -76,6 +80,103 @@ sys.stdout.write(result.decode())
 '''
 
 
+# この接続で要求できるのはプロポ状態の GET のみ。毎回異なる nonce で新たに読む。
+PROPO_READER = r'''
+import http.client, json, sys
+port = int(sys.argv[1])
+for line in sys.stdin:
+    nonce = line.strip()
+    conn = http.client.HTTPConnection('127.0.0.1', port, timeout=3)
+    try:
+        conn.request('GET', '/propo/status', headers={'X-ATD-Request': nonce})
+        data = conn.getresponse().read(2097153)
+        if len(data) > 2097152:
+            raise ValueError('Bridge response too large')
+        print(json.dumps(json.loads(data), ensure_ascii=False, separators=(',', ':')), flush=True)
+    finally:
+        conn.close()
+'''
+
+
+class _PropoSession:
+    """監視中だけ SSH と Jetson の Python を再利用し、応答や設定変更はキャッシュしない。"""
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.process = None
+        self.timer = None
+
+    def _close(self):
+        if self.timer:
+            self.timer.cancel()
+            self.timer = None
+        if self.process is not None:
+            self.reader.close()
+            self.channel.close()
+            try:
+                self.process.wait(timeout=.3)
+            except subprocess.TimeoutExpired:
+                self.process.kill()
+                self.process.wait()
+            self.process = None
+
+    def close(self):
+        with self.lock:
+            self._close()
+
+    def _expire(self):
+        with self.lock:
+            if self.timer is not threading.current_thread():
+                return
+            remaining = self.deadline - time.monotonic()
+            if remaining <= 0:
+                self._close()
+            else:
+                self._schedule(remaining)
+
+    def _schedule(self, seconds):
+        self.timer = threading.Timer(seconds, self._expire)
+        self.timer.daemon = True
+        self.timer.start()
+
+    def read(self, command, port, nonce):
+        target = (*command, 'python3 -u -c ' + shlex.quote(PROPO_READER) + ' ' + str(port))
+        with self.lock:
+            try:
+                if self.process is None or self.process.poll() is not None or self.target != target:
+                    self._close()
+                    channel, peer = socket.socketpair()
+                    try:
+                        with peer:
+                            self.process = subprocess.Popen(target, stdin=peer, stdout=peer)
+                    except OSError:
+                        channel.close()
+                        raise
+                    self.target = target
+                    self.channel = channel
+                    self.reader = channel.makefile('rb')
+                    channel.settimeout(7)
+                self.channel.sendall((nonce + '\n').encode())
+                raw = self.reader.readline(2097153)
+                if not raw.endswith(b'\n'):
+                    raise BridgeUnavailable('プロポ監視の SSH 接続が切れたか、応答が大きすぎます')
+                result = bridge_response(raw, nonce, 'Jetson', environment='jetson')
+                self.channel.settimeout(3)
+                self.deadline = time.monotonic() + 15
+                if self.timer is None:
+                    self._schedule(15)
+                return result
+            except (OSError, BridgeUnavailable) as exc:
+                self._close()
+                if isinstance(exc, BridgeUnavailable):
+                    raise
+                raise BridgeUnavailable('プロポ監視の SSH 接続を確認してください') from exc
+
+
+_propo = _PropoSession()
+atexit.register(_propo.close)
+
+
 def request(connection: dict, path: str, method: str = 'GET', body: dict | None = None) -> dict:
     host, user = connection.get('host', ''), connection.get('user', '')
     if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9.-]{0,252}', str(host)):
@@ -94,8 +195,10 @@ def request(connection: dict, path: str, method: str = 'GET', body: dict | None 
         command.append('-C')
     command.extend(['-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes',
                     '-o', 'ConnectTimeout=5', '-o', 'ServerAliveInterval=5',
-                    '-o', 'ServerAliveCountMax=1', '-p', str(port), f'{user}@{host}',
-                    'python3 -c ' + shlex.quote(REMOTE)])
+                    '-o', 'ServerAliveCountMax=1', '-p', str(port), f'{user}@{host}'])
+    if path == '/propo/status' and method == 'GET' and body is None:
+        return _propo.read(command, bridge_port, nonce)
+    command.append('python3 -c ' + shlex.quote(REMOTE))
     try:
         result = subprocess.run(command, input=json.dumps(dict(port=bridge_port, path=path,
             method=method, body=body or {}, nonce=nonce)), capture_output=True, text=True, timeout=14)

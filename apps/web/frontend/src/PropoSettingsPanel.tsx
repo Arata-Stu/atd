@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { ReceiverCalibration } from './ReceiverCalibration';
 import { api } from './api';
 import { Field, Icon, Tag } from './workspace_ui';
-import { PROPO_CHANNELS, PROPO_DISPLAY_COUNTS, PROPO_ROLES, picoConnectionText, picoFaultText, picoPathText, propoAvailableChannels, propoConnectionMatches, propoDisplayCount, propoInputFresh, propoPosition, propoProfileIssue, propoPulseUs, propoRcValid, propoReasonText, propoResponseFresh, propoRoleInputCurrent, propoSourceMatches, propoTelemetryFresh, propoVisibleChannelCount, samePropoProfile } from './propo_profile';
+import { PROPO_CHANNELS, PROPO_DISPLAY_COUNTS, PROPO_ROLES, picoConnectionText, picoFaultText, picoPathText, propoAvailableChannels, propoConnectionMatches, propoDisplay, propoDisplayCount, propoInputFresh, propoPosition, propoProfileIssue, propoPulseUs, propoRcValid, propoReasonText, propoResponseFresh, propoRoleInputCurrent, propoSourceMatches, propoTelemetryFresh, propoVisibleChannelCount, samePropoProfile } from './propo_profile';
 import type { PicoTelemetry, PropoBinding, PropoDisplayCount, PropoIdentity, PropoPosition, PropoProfile, PropoProfileResult, PropoRole, PropoState } from './propo_profile';
 
 const ROLE_LABELS: Record<PropoRole, string> = {
@@ -58,7 +58,8 @@ function PicoUsbMonitor({board, streaming}: {board: PropoState['board']; streami
   </section>;
 }
 
-export function PropoSettingsPanel({ notify, onDirty }: {
+export function PropoSettingsPanel({ notify, onDirty, active = true }: {
+  active?: boolean;
   notify: (message: string, error?: boolean) => void; onDirty: (value: boolean) => void;
 }) {
   const [profile, setProfile] = useState<PropoProfile | null>(null), [persisted, setPersisted] = useState<PropoProfile | null>(null);
@@ -68,6 +69,7 @@ export function PropoSettingsPanel({ notify, onDirty }: {
     telemetry: PicoTelemetry; receivedAt: number; bridgeId: string; boardId: string; serial?: string; path?: string;
   }>();
   const [observedProfile, setObservedProfile] = useState<{profile: PropoProfile; bridgeId: string}>();
+  const [requestedAt, setRequestedAt] = useState(0);
   const [receivedAt, setReceivedAt] = useState(0), [now, setNow] = useState(Date.now());
   const [error, setError] = useState(''), [statusError, setStatusError] = useState('');
   const [bindingInvalid, setBindingInvalid] = useState(false);
@@ -82,9 +84,10 @@ export function PropoSettingsPanel({ notify, onDirty }: {
   const matching = !bindingInvalid && propoConnectionMatches(identity, status?.identity);
   const responseFresh = propoResponseFresh(status, receivedAt, now);
   const inputFresh = propoInputFresh(status, receivedAt, now);
-  const telemetryFresh = propoTelemetryFresh(status, receivedAt, now), validRc = propoRcValid(status, receivedAt, now);
+  const {telemetry: telemetryFresh, rc: validRc} = propoDisplay(status, receivedAt, now);
+  const sampleFresh = (at: number) => propoTelemetryFresh(status, requestedAt, at);
   const sourceMatches = propoSourceMatches(status);
-  const roleInputCurrent = propoRoleInputCurrent(status, receivedAt, now);
+  const roleInputCurrent = propoRoleInputCurrent(status, requestedAt, now);
   const configuring = matching && inputFresh && status?.input?.configuring === true;
   const board = responseFresh ? status?.board : null, telemetry = telemetryFresh ? board?.telemetry : null;
   const connectionNote = picoConnectionText(board?.reason);
@@ -128,17 +131,25 @@ export function PropoSettingsPanel({ notify, onDirty }: {
   }, [preferredCount]);
   useEffect(() => {
     mounted.current = true;
+    return () => { mounted.current = false; ++profileEpoch.current; };
+  }, []);
+  useEffect(() => {
+    if (!active) {
+      setStatus(null);
+      setPrevious(undefined);
+      return;
+    }
     let cancelled = false, timer: ReturnType<typeof setTimeout>;
     const clock = setInterval(() => setNow(Date.now()), 100);
     async function poll() {
-      const requestEpoch = statusEpoch.current;
+      const requestEpoch = statusEpoch.current, started = Date.now();
       try {
         const result = await api<PropoState>('propo/status');
         if (!cancelled && !mutationPending.current && requestEpoch === statusEpoch.current) {
           if (targetIdentity.current && ((lastConnected.current !== null && lastConnected.current !== result.connected)
               || !propoConnectionMatches(targetIdentity.current, result.identity))) setBindingInvalid(true);
           lastConnected.current = result.connected;
-          setStatus(result); setReceivedAt(Date.now()); setNow(Date.now()); setStatusError('');
+          setStatus(result); setRequestedAt(started); setReceivedAt(Date.now()); setNow(Date.now()); setStatusError('');
         }
       } catch (e) {
         if (!cancelled && !mutationPending.current && requestEpoch === statusEpoch.current) {
@@ -147,11 +158,11 @@ export function PropoSettingsPanel({ notify, onDirty }: {
           setStatus(null); setStatusError((e as Error).message);
         }
       }
-      if (!cancelled) timer = setTimeout(poll, 200);
+      if (!cancelled) timer = setTimeout(poll, lastConnected.current ? 100 : 800);
     }
     void poll();
-    return () => { cancelled = true; mounted.current = false; ++profileEpoch.current; clearTimeout(timer); clearInterval(clock); };
-  }, []);
+    return () => { cancelled = true; clearTimeout(timer); clearInterval(clock); };
+  }, [active]);
 
   async function readProfile() {
     const requestEpoch = ++profileEpoch.current;
@@ -204,7 +215,7 @@ export function PropoSettingsPanel({ notify, onDirty }: {
     ? statusError || status?.message || 'Jetson の監視接続を待っています。右上の「Jetson 接続設定」と、Jetson の入力起動を確認してください。'
     : '';
   const needsProfileRefresh = !!profile && (bindingInvalid || responseFresh && !matching);
-  const signalStatus = last ? '前回の受信値' : validRc ? 'プロポ信号は有効'
+  const signalStatus = !responseFresh ? 'Jetson 未接続' : last ? '更新停止・前回の受信値' : validRc ? 'プロポ信号は有効'
     : telemetryFresh ? 'プロポ信号は無効' : '新しい信号なし';
   const canResume = configuring && applied && !dirty && !busy && roleInputCurrent;
 
@@ -221,7 +232,8 @@ export function PropoSettingsPanel({ notify, onDirty }: {
         <div className="controller-state"><span className={'connection-indicator ' + (validRc ? 'online' : '')}><i/>{signalStatus}</span></div>
       </div>
       <PicoUsbMonitor board={board ?? null} streaming={telemetryFresh}/>
-      <ReceiverCalibration board={telemetryFresh ? board ?? null : null} channels={validRc ? rawChannels : undefined}
+      <ReceiverCalibration sampleFresh={sampleFresh} current={sampleFresh(now)} samples={status?.rc_samples}
+        board={telemetryFresh ? board ?? null : null} channels={validRc ? rawChannels : undefined}
         bridgeId={bridgeId} receivedAt={receivedAt}/>
       <div className="propo-monitor-options"><label>表示チャンネル数<select aria-label="プロポ 表示チャンネル数" value={visibleCount} onChange={e => setPreferredCount(propoDisplayCount(e.target.value))}>{PROPO_DISPLAY_COUNTS.map(count => <option key={count} value={count} disabled={count < minimumCount}>{count}ch</option>)}</select></label><small>{visibleCount > preferredCount ? `割り当て済みのチャンネルを含むため ${visibleCount}ch まで表示しています。` : '表示の選択はこの Notebook に保存します。'}</small></div>
       <div className="mapping-scroll"><table className="mapping-table propo-channel-table" data-previous={!!last}><thead><tr><th>入力</th><th>既定換算（{last ? '前回値' : 'µs'}）</th><th>S.BUS raw{last ? '（前回値）' : ''}</th><th>配置</th></tr></thead><tbody>
@@ -272,7 +284,7 @@ export function PropoSettingsPanel({ notify, onDirty }: {
           {PROPO_ROLES.map(role => {
             const binding = profile.roles[role];
             if (!binding) return null;
-            const value = binding.channel && validRc ? rawChannels?.[binding.channel - 1] ?? null : null;
+            const value = binding.channel && propoRcValid(status, requestedAt, now) ? rawChannels?.[binding.channel - 1] ?? null : null;
             const position = propoPosition(binding, value);
             const actual = roleInputCurrent && matching ? status?.input?.roles?.[role] : null;
             return <tr key={role}><td><strong>{ROLE_LABELS[role]}</strong><small>{ROLE_DESCRIPTIONS[role]}</small></td>

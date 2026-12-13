@@ -1,5 +1,6 @@
 """Pico/propo の観測鮮度と設定仲介。ROS/USB/SSHは実行しない。"""
 import copy
+from collections import deque
 import importlib
 from pathlib import Path
 import sys
@@ -160,6 +161,35 @@ class PropoRouteTests(unittest.TestCase):
 
     def dispatch(self, path, method='GET', body=None):
         return self.node.dispatch(path, method, {'instance_id': 'bridge-instance', **(body or {})})
+
+    def test_trace_is_bounded_and_never_spans_invalid_rc_or_another_board(self):
+        node = self.node
+        node.observation_lock = threading.Lock()
+        node.rc_lock = threading.Lock()
+        node.rc_rows = deque(maxlen=128)
+        node.rc_source = None
+        node.cache.put('pico_status', board_sample())
+        msg = types.SimpleNamespace(serial='PICO1', instance_id='usb-session', rc_valid=True,
+                                    sbus_fresh=True, sbus_flags=0, channels=[992, 1002])
+        for i in range(140):
+            msg.board_us, msg.sequence_number, msg.sbus_frames = i * 10000, i, i + 5
+            node.rc_sample(msg)
+        rows = self.dispatch('/propo/status')['rc_samples']
+        self.assertEqual(len(rows), 128)
+        self.assertEqual(rows[-1], (1390000, 139, 144, 992, 1002))
+        msg.sbus_flags = 8
+        node.rc_sample(msg)
+        self.assertEqual(self.dispatch('/propo/status')['rc_samples'], [])
+        msg.sbus_flags = 0
+        msg.instance_id = 'other'
+        node.rc_sample(msg)
+        self.assertEqual(self.dispatch('/propo/status')['rc_samples'], [])
+        node.rc_until = 0
+        node.rc_sub = object()
+        node.destroy_subscription = Mock()
+        node.rc_monitor()
+        node.destroy_subscription.assert_called_once()
+        self.assertFalse(node.rc_rows)
 
     def status(self, **changes):
         value = {'configuring': True, 'profile_valid': True, 'ready': False,

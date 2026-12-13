@@ -19,6 +19,26 @@ def xy(point):
     return isinstance(point, list) and len(point) == 2 and all(map(finite, point))
 
 
+def depth_filter(item):
+    counts = ('missing', 'recovered', 'foreground', 'valid3', 'valid5', 'floor_removed', 'floor_added')
+    if not isinstance(item, dict) or any(type(item.get(k)) is not int or not 0 <= item[k] <= 10_000_000
+                                         for k in counts):
+        return None
+    n = item['missing']
+    if (n > 21 * 35 * 6 or item['recovered'] + item['foreground'] > n
+            or item['valid3'] > 8*n or item['valid5'] > 24*n or item['valid3'] > item['valid5']):
+        return None
+    result = {k: item[k] for k in counts}
+    plane = item.get('floor')
+    if plane is not None:
+        keys = ('height_m', 'delta_m', 'forward', 'left', 'rms_m', 'support')
+        if (not isinstance(plane, dict) or not all(finite(plane.get(k)) for k in keys)
+                or not 0 <= plane['support'] <= 1 or plane['height_m'] <= 0 or plane['rms_m'] < 0):
+            return None
+        result['floor'] = {k: plane[k] for k in keys}
+    return result
+
+
 def diagnostics(data):
     item = data.get('diagnostics')
     if not isinstance(item, dict):
@@ -35,7 +55,10 @@ def diagnostics(data):
         if (not isinstance(row, list) or len(row) != 4 or not all(map(finite, row[1:]))
                 or row[0] not in ('missing', 'outside', 'occluded', 'obstacle')):
             return None
-    return dict(issue=issue, required_m=required, passed=passed, rejected=rejected)
+    result = dict(issue=issue, required_m=required, passed=passed, rejected=rejected)
+    if filtered := depth_filter(item.get('depth_filter')):
+        result['depth_filter'] = filtered
+    return result
 
 
 def depth_sample(data, stamp):

@@ -3,7 +3,7 @@ import { breakdown, explain, limits } from './ftg_diagnostics';
 import type { FtgEvent, FtgSample, LiveStatus } from './workspace_types';
 import { clockText } from './live_timing';
 import {analyse} from './ftg_depth';
-import {DepthInfo, DepthViewer, modes} from './FtgDepth';
+import {DepthFilterInfo, DepthInfo, DepthViewer, modes} from './FtgDepth';
 import './ftg_preview.css';
 
 const labels = {waiting_input:'入力待ち', blocked:'通過可能な進路なし', tracking_gap:'進路を選択'};
@@ -112,6 +112,7 @@ export function FtgPreview({data, frame, depthFrame, connected, enabled, expired
           current && !waiting ? '車体基準 · ' + clockText(current.stamp_s) : ''}</p>
       </div>
       <div className="ftg-details">
+        {diag?.depth_filter && <DepthFilterInfo stats={diag.depth_filter}/>}
         {panel !== 'plan' && d && analysis && <>
           {oldDepth && <div className="ftg-reason">最終観測 · {depthTime} の表示を保持中</div>}
           <DepthInfo d={d} analysis={analysis} mode={panel}/>

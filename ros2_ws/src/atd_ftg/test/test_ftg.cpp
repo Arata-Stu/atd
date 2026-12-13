@@ -117,6 +117,102 @@ void diagnostics()
     "preview contains bounded reasons");
 }
 
+void masked_depth()
+{
+  auto camera = model(radians(87));
+  camera.cx = 212.;
+  camera.cy = 120.;
+  const DepthProjection projection(camera, BODY_HEIGHT_M, false);
+  std::vector<float> image(camera.width * camera.height, 2.f);
+  const auto input = depth(camera, image);
+  const auto centre = 120 * camera.width + 212;
+  DepthFilter filter;
+  const auto probe = [&]() {return projection.visible(input, 1., 0., .12, &filter);};
+  image[centre] = 0.f;
+  check(!projection.visible(input, 1., 0., .12) && probe() && filter.missing == 1 &&
+    filter.recovered == 1 && filter.valid3 == 8 && filter.valid5 == 24,
+    "only opt-in may recover an isolated hole");
+  image[centre+1] = 0.f;
+  check(probe().limit == Limit::missing, "a contiguous hole remains unknown");
+  image[centre+1] = 1.8f;
+  check(probe().limit == Limit::missing, "inconsistent opposing depths");
+  image[centre+1] = 2.f;
+  image[centre+2] = 4.f;
+  check(probe().limit == Limit::missing, "background at box edge cannot fill a hole");
+  image[centre+2] = .5f;
+  check(probe().limit == Limit::occluded && filter.foreground == 1, "single near pixel veto");
+  image[centre+2] = 2.f;
+  image[centre] = .5f;
+  check(!probe() && filter.missing == 5, "measured foreground is never smoothed away");
+  image[centre] = NAN;
+  check(probe(), "isolated NaN");
+  image[centre-212] = 0.f;
+  check(!projection.visible(input, 1., .82 * camera.cx / camera.fx, .12, &filter),
+    "truncated kernel at the image boundary");
+  std::fill(image.begin(), image.end(), 0.f);
+  check(!probe() && !projection.estimate_floor(input), "broad dropout must stay unknown");
+  auto plan = GapPlanner({}).plan({}, [&](double x, double y, double z) {
+      return projection.visible(input, x, y, z, &filter);
+    }, 0., 0.);
+  plan.depth_filter = filter;
+  check(plan.speed == 0. && diagnostics_json(plan).find("\"recovered\":2") != std::string::npos,
+    "missing depth stops and exports actual probe counts");
+}
+
+void fitted_floor()
+{
+  const auto camera = model(radians(87));
+  const DepthProjection projection(camera, BODY_HEIGHT_M, false);
+  std::vector<float> pixels(camera.width * camera.height);
+  const auto input = depth(camera, pixels);
+  const auto generate = [&](double height, double a, double b) {
+      for (uint32_t v = 0; v < camera.height; ++v) {
+        for (uint32_t u = 0; u < camera.width; ++u) {
+          const auto den = (v-camera.cy)/camera.fy + a + b*(camera.cx-u)/camera.fx;
+          pixels[v*camera.width+u] = den > 0. ? (camera.origin[2]-height)/den : 0.;
+        }
+      }
+    };
+  generate(.015, 0., 0.);
+  DepthFilter filter;
+  filter.floor = projection.estimate_floor(input);
+  check(filter.floor && std::abs(filter.floor->height_delta + .015) < .0001 &&
+    filter.floor->support > .99, "floor height and support");
+  const auto raw = projection.obstacles(input);
+  const auto clean = projection.obstacles(input, &filter);
+  const auto in_lane = [](const XYZ & p) {return std::abs(p[1]) < .15 && p[0] < 1.5;};
+  check(std::ranges::any_of(raw, in_lane) && !std::ranges::any_of(clean, in_lane) &&
+    filter.floor_removed > 0, "remove supported floor in the lane");
+  pixels[121*camera.width+211] = .20f;
+  const auto thin = projection.obstacles(input, &filter);
+  check(std::ranges::any_of(thin, in_lane) &&
+    GapPlanner({}).plan(thin, ALWAYS_VISIBLE, 0., 0.).speed == 0.,
+    "an odd-row odd-column obstacle remains in the collision test");
+  generate(-.008, .012, -.006);
+  for (uint32_t v = 0; v < camera.height; ++v) {
+    for (uint32_t u = 0; u < camera.width; ++u) {
+      if (u % 13 == 0) {pixels[v*camera.width+u] = 0.f;}
+      else if (v > 80 && u > 178 && u < 246) {pixels[v*camera.width+u] = .67f;}
+    }
+  }
+  filter.floor = projection.estimate_floor(input);
+  check(filter.floor && std::abs(filter.floor->forward-.012) < .001 &&
+    std::abs(filter.floor->left+.006) < .001 && std::abs(filter.floor->camera_height-.128) < .001,
+    "RANSAC recovers tilted floor despite a box and holes");
+  check(std::ranges::any_of(projection.obstacles(input, &filter), in_lane), "retain box");
+  generate(-.015, 0., 0.);
+  filter.floor = projection.estimate_floor(input);
+  pixels[199 * camera.width + 211] = .32f;
+  check(filter.floor && std::ranges::any_of(projection.obstacles(input, &filter), in_lane) &&
+    filter.floor_added > 0, "low point above a negatively shifted floor remains an obstacle");
+  generate(.045, 0., 0.);
+  check(!projection.estimate_floor(input), "reject high platform");
+  generate(.005, .08, 0.);
+  check(!projection.estimate_floor(input), "reject excessive slope");
+  std::fill(pixels.begin(), pixels.end(), .5f);
+  check(!projection.estimate_floor(input), "wall is not a floor");
+}
+
 void forward_depth_centres()
 {
   const auto camera = model(radians(75));
@@ -145,6 +241,49 @@ void forward_depth_centres()
       result.center_error && *result.center_error < .04 &&
       (offset ? result.steering * offset < 0. : result.steering == 0.),
       "valid two-wall image must steer toward centre with forward-only depth");
+  }
+}
+
+void filter_comparison()
+{
+  const CameraModel c{640, 480, 350., 350., 319.5, 239.5, {.19, 0., .123},
+    optical_axes({-.5, .5, -.5, .5})};
+  const DepthProjection projection(c, BODY_HEIGHT_M, false);
+  const GapPlanner planner({});
+  std::vector<uint16_t> frame(c.width * c.height);
+  const DepthView input(c.width, c.height, c.width * 2, DepthEncoding::UInt16Millimetres,
+    std::endian::native == std::endian::big,
+    {reinterpret_cast<const uint8_t *>(frame.data()), frame.size() * 2});
+  const auto plan = [&](DepthFilter * f) {
+      if (f) {f->floor = projection.estimate_floor(input);}
+      const auto points = projection.obstacles(input, f);
+      return planner.plan(points, [&](double x, double y, double z) {
+          return projection.visible(input, x, y, z, f);
+        }, .3, 0.);
+    };
+  for (int scene = 0; scene < 4; ++scene) {
+    for (uint32_t v = 0; v < c.height; ++v) {
+      for (uint32_t u = 0; u < c.width; ++u) {
+        // Floor at +15 mm, then a box, an odd-column pole or a broad dropout.
+        double d = v > c.cy ? std::min(2.5, .108 * c.fy / (v - c.cy)) : 2.5;
+        if (scene == 1 && u > 180 && u < 460 && v > 110) {d = std::min(d, .33);}
+        if (scene == 2 && u == 319 && v > 110) {d = std::min(d, .33);}
+        if (scene == 3 && v > 180 && v < 390) {d = 0.;}
+        frame[v * c.width + u] = std::lround(d * 1000);
+      }
+    }
+    DepthFilter filter;
+    auto result = plan(&filter);
+    if (scene == 0) {
+      check(plan(nullptr).passed == 0 && result.passed > 0, "floor-only scene recovers progress");
+      result.depth_filter = filter;
+      const auto payload = preview_json("base_link", 1, planner, result, {}, .3,
+        depth_json(input, c, 1, .036, .17));
+      check(payload.size() < 65536 && payload.find("\"height_m\":") != std::string::npos,
+        "full-size depth preview and filter diagnostics must fit bridge packet");
+    } else {
+      check(result.passed == 0 && result.speed == 0., "no route through box, pole or unknown band");
+    }
   }
 }
 
@@ -246,7 +385,10 @@ int main()
 {
   depth_encoding_and_unknown();
   diagnostics();
+  masked_depth();
+  fitted_floor();
   forward_depth_centres();
+  filter_comparison();
   corridor_fallback();
   foreground_and_clearance();
 }

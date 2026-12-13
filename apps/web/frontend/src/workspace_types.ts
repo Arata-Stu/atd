@@ -29,7 +29,13 @@ export interface LiveStatus {
 }
 
 export type FtgLimit = 'obstacle' | 'missing' | 'outside' | 'occluded' | 'horizon';
+export interface FtgDepthFilter {
+  missing:number; recovered:number; foreground:number; valid3:number; valid5:number;
+  floor_removed:number; floor_added:number;
+  floor?: {height_m:number; delta_m:number; forward:number; left:number; rms_m:number; support:number};
+}
 export interface FtgDiagnostics {
+  depth_filter?: FtgDepthFilter;
   issue: string; required_m: number; passed: number;
   rejected: (['horizon'] | [Exclude<FtgLimit, 'horizon'>, number, number, number])[];
 }

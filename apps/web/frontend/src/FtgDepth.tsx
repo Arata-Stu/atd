@@ -1,5 +1,5 @@
 import {useEffect, useRef, useState} from 'react';
-import type {FtgSample} from './workspace_types';
+import type {FtgDepthFilter, FtgSample} from './workspace_types';
 import {project, type DepthFrame, type DepthAnalysis, type XYZ} from './ftg_depth';
 import {limits} from './ftg_diagnostics';
 
@@ -73,6 +73,13 @@ function render(canvas:HTMLCanvasElement, {sample,d,analysis,mode}:Scene, view:t
       if(q && p[2]>=-.2 && p[2]<=.4) dot(q,1.6,'#86cddb');
     }
     if(floor) line(floorPoint(floor.from,floor.at(floor.from,oy)),floorPoint(floor.to,floor.at(floor.to,oy)),gold,2.6);
+    const plane=sample.diagnostics?.depth_filter?.floor;
+    if(plane) {
+      const at=(x:number)=>floorPoint(x,plane.forward*(x-ox)-plane.delta_m);
+      ctx.setLineDash([7,4]);
+      line(at(.3),at(1.95),'white',2);
+      ctx.setLineDash([]);
+    }
     dot(floorPoint(ox,oz),4,gold);
     text('カメラ',floorPoint(ox+.035,oz+.025),gold);
   } else {
@@ -155,7 +162,7 @@ export function DepthViewer(props:Scene) {
       <button aria-label="拡大" onClick={()=>set(v=>({...v,zoom:Math.min(5,v.zoom*1.3)}))}>＋</button>
       <button onClick={()=>set(initial)}>視点リセット</button>
     </div>}
-    <p>{legends[mode]}</p>
+    <p>{legends[mode]}{mode==='floor' && sample.diagnostics?.depth_filter?.floor && ' · 白破線 Jetson 推定床'}</p>
   </div>;
 }
 
@@ -171,7 +178,7 @@ export function DepthInfo({d,analysis,mode}:Omit<Scene,'sample'>) {
       <div><dt>設定後輪軸高</dt><dd>{mm(d.rear_axle_m)}</dd></div>
     </dl>
     {mode==='scan' && <p>床上 12 mm 超〜{mm(d.body_m+.025)}、方位 0.5° 刻み。表示用に間引いた Depth から計算。</p>}
-    <b>床面の推定 · 参考値</b>
+    <b>床面の推定 · 表示用の間引き画像</b>
     {floor ? <><dl>
       <div><dt>光学中心直下の床ずれ</dt><dd>{floor.offset>0?'+':''}{mm(floor.offset)}</dd></div>
       <div><dt>床からの推定高</dt><dd>{mm(d.origin[2]-floor.offset)}</dd></div>
@@ -181,9 +188,33 @@ export function DepthInfo({d,analysis,mode}:Omit<Scene,'sample'>) {
         <div key={x}><dt>前方 {x} m の推定床高</dt><dd>{mm(floor.at(x,d.origin[1]))}</dd></div>)}
     </dl>
     {Math.max(floor.at(floor.from,d.origin[1]),floor.at(floor.to,d.origin[1]))>.012 &&
-      <p className="depth-height-alert">推定床の一部が +12 mm を超えています。床を障害物として拾う可能性があります。</p>}
+      <p className="depth-height-alert">推定床の一部が標準判定の +12 mm を超えています。</p>}
     <p>前方 {floor.from.toFixed(2)}〜{floor.to.toFixed(2)} m の範囲から推定。直下は外挿値。正のずれは床が設定より上に見える状態です。</p></> :
       <p>推定保留 · 平らな床の広がりや点数が不足、または傾斜・ばらつきが大きい状態です。</p>}
     <p>平坦な床で停車して確認してください。机や段差を床と誤認する場合があります。校正値には反映しません。</p>
+  </div>;
+}
+
+export function DepthFilterInfo({stats:f}:{stats:FtgDepthFilter}) {
+  const p=f.floor;
+  const rate=(n:number,size:number)=>(100*n/(size*f.missing)).toFixed(0)+'%';
+  return <div className="depth-info">
+    <b>Jetson の経路判定 · Depth フィルタ</b>
+    <dl>
+      <div><dt>孤立欠測を通過 / 欠測照会</dt><dd>{f.recovered} / {f.missing}</dd></div>
+      {f.missing>0 && <>
+        <div><dt>近傍に手前の点 / 保留</dt><dd>{f.foreground} / {f.missing-f.foreground-f.recovered}</dd></div>
+        <div><dt>有効率 3×3 / 5×5</dt><dd>{rate(f.valid3,9)} / {rate(f.valid5,25)}</dd></div>
+      </>}
+      <div><dt>床面 RANSAC</dt><dd>{p?'採用':'保留 · 固定閾値'}</dd></div>
+      {p && <>
+        <div><dt>推定光学中心高</dt><dd>{mm(p.height_m)}</dd></div>
+        <div><dt>推定高 − 設定高</dt><dd>{p.delta_m>0?'+':''}{mm(p.delta_m)}</dd></div>
+        <div><dt>前方 / 左への傾斜</dt><dd>{angle(p.forward)} / {angle(p.left)}</dd></div>
+        <div><dt>支持率 / 残差 RMS</dt><dd>{(100*p.support).toFixed(1)}% / {(1000*p.rms_m).toFixed(1)} mm</dd></div>
+        <div><dt>障害物から除外 / 追加</dt><dd>{f.floor_removed} / {f.floor_added} 点</dd></div>
+      </>}
+    </dl>
+    <p>欠測は全経路の照会回数。有効率は欠測中心を含む元画像の近傍平均。床面補正はこのフレームだけに適用します。</p>
   </div>;
 }

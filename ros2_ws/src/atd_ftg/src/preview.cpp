@@ -32,7 +32,21 @@ std::string diagnostics_json(const Plan & plan)
     out << ']';
     separator = ",";
   }
-  out << "]}";
+  out << ']';
+  if (plan.depth_filter) {
+    const auto & f = *plan.depth_filter;
+    out << ",\"depth_filter\":{\"missing\":" << f.missing << ",\"recovered\":" << f.recovered <<
+      ",\"foreground\":" << f.foreground << ",\"valid3\":" << f.valid3 << ",\"valid5\":" << f.valid5 <<
+      ",\"floor_removed\":" << f.floor_removed << ",\"floor_added\":" << f.floor_added;
+    if (f.floor) {
+      const auto & p = *f.floor;
+      out << ",\"floor\":{\"height_m\":" << p.camera_height << ",\"delta_m\":" << p.height_delta <<
+        ",\"forward\":" << p.forward << ",\"left\":" << p.left << ",\"rms_m\":" << p.rms <<
+        ",\"support\":" << p.support << '}';
+    }
+    out << '}';
+  }
+  out << '}';
   return std::move(out).str();
 }
 
@@ -47,6 +61,11 @@ std::string decision_summary(const Plan & plan)
     " 車体干渉 " << counts[1] << " Depth欠測 " << counts[2] << " 視野外 " << counts[3] <<
     " 奥行き不足 " << counts[4] << " 探索距離不足 " << counts[5] << std::fixed <<
     std::setprecision(3) << " 通過可能 " << plan.clearance << " m / 必要 " << plan.required << " m";
+  if (plan.depth_filter) {
+    const auto & f = *plan.depth_filter;
+    out << " 孤立欠測の通過 " << f.recovered << "/" << f.missing <<
+      " 近傍遮蔽 " << f.foreground << (f.floor ? " 床推定あり" : " 床推定保留");
+  }
   return std::move(out).str();
 }
 

@@ -67,13 +67,31 @@ struct Rejection
   XYZ point{};
 };
 
+struct FloorPlane
+{
+  static constexpr double inlier_m = .006;
+  static constexpr double max_delta_m = .020;
+  // z = intercept + forward*x + left*y in the configured ground frame.
+  double intercept, forward, left, rms, support, camera_height, height_delta;
+  double at(double x, double y) const {return intercept + forward * x + left * y;}
+};
+
+struct DepthFilter
+{
+  std::optional<FloorPlane> floor;
+  std::size_t missing = 0, recovered = 0, foreground = 0, valid3 = 0, valid5 = 0;
+  std::size_t floor_removed = 0, floor_added = 0;
+};
+
 class DepthProjection
 {
 public:
   DepthProjection(CameraModel model, double body_height, bool allow_far_clip);
 
-  std::vector<XYZ> obstacles(const DepthView & image) const;
-  Sight visible(const DepthView & image, double x, double y, double z) const;
+  std::optional<FloorPlane> estimate_floor(const DepthView & image) const;
+  std::vector<XYZ> obstacles(const DepthView & image, DepthFilter * filter = nullptr) const;
+  Sight visible(
+    const DepthView & image, double x, double y, double z, DepthFilter * filter = nullptr) const;
   const XYZ & origin() const {return model_.origin;}
 
 private:
@@ -119,6 +137,7 @@ struct Plan
   double clearance = 0.;
   double required = 0.;
   std::string input_issue;
+  std::optional<DepthFilter> depth_filter;
   std::array<Rejection, 21> rejected{};  // left and right in the same order as angles_
   std::size_t passed = 0;
   std::vector<XY> gaps;

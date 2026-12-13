@@ -128,6 +128,9 @@ def setup_ftg(context):
                 if 'speed_tau' in defaults_used or 'deceleration' in defaults_used else '')
         actions.append(LogInfo(msg=f'FTG 標準車両の既定値を使用します。{values}。{note}'))
 
+    if value('ftg_depth_filter') == 'true':
+        parameters.append({'depth_filter': True})
+        actions.append(LogInfo(msg='FTG 試験設定を有効化。孤立欠測の近傍判定と床面推定を経路計画に使います。'))
     if value('ftg_depth_preview') == 'true':
         parameters.append({'depth_preview': True})
         actions.append(LogInfo(msg='FTG Depth 可視化有効。間引き画像を最大 5 Hz で観測用にコピーします。'))

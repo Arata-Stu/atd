@@ -629,6 +629,10 @@ class CompositionTests(unittest.TestCase):
                 debug = setup(dict(arguments, ftg_depth_preview='true'))[-1]
                 _, planner = debug.composable_node_descriptions
                 self.assertEqual(planner.parameters[-1], {'depth_preview': True})
+                self.assertEqual(arguments['ftg_depth_filter'], 'false')
+                filtered = setup(dict(arguments, ftg_depth_filter='true', ftg_depth_preview='true'))[-1]
+                self.assertEqual(filtered.composable_node_descriptions[-1].parameters[-2:],
+                                 [{'depth_filter': True}, {'depth_preview': True}])
                 self.assertEqual(ftg.extra_arguments, [{'use_intra_process_comms': True}])
                 self.assertEqual(dict(ftg.remappings), {
                     '~/depth': '/camera/camera/depth/image_rect_raw',

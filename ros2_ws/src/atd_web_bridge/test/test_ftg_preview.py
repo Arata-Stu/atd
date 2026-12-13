@@ -81,3 +81,20 @@ def test_optional_depth_keeps_the_exact_frame_and_rejects_bad_geometry():
     assert sample(depth)['depth'] is not None
     packet.update(stamp_ns=depth['stamp_ns']+151000000)
     assert sample(depth)['depth'] is None
+
+
+def test_depth_filter_diagnostics_are_optional_and_bounded():
+    from atd_web_bridge.ftg_preview import diagnostics
+    plane = dict(height_m=.118, delta_m=-.005, forward=.01, left=-.002, rms_m=.002, support=.85)
+    stats = dict(missing=3, recovered=1, foreground=1, valid3=20, valid5=60,
+                 floor_removed=123, floor_added=4, floor=plane)
+    detail = dict(issue='', required_m=.04, passed=21, rejected=[])
+
+    def parse(value):
+        return diagnostics(dict(state='tracking_gap', diagnostics=dict(detail, depth_filter=value)))
+
+    assert parse(stats)['depth_filter'] == stats
+    for bad in (dict(valid5=73), dict(valid3=-1), dict(recovered=3), dict(floor=dict(plane, rms_m=float('nan')))):
+        assert parse(dict(stats, **bad)) == detail
+    del stats['floor']
+    assert parse(stats)['depth_filter'] == stats

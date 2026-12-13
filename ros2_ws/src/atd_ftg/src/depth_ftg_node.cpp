@@ -74,6 +74,7 @@ public:
     base_ = declare_parameter("base_frame", std::string("base_link"), fixed);
     allow_far_clip_ = declare_parameter("allow_far_clip", false, fixed);
     depth_preview_ = declare_parameter("depth_preview", false, fixed);
+    depth_filter_ = declare_parameter("depth_filter", false, fixed);
     show_obstacles_ = declare_parameter("publish_obstacles", false, fixed);
     const auto frequency = declare_parameter("planning_hz", 20., fixed);
     if (!(std::isfinite(frequency) && frequency > 0. && frequency <= 1e9)) {
@@ -295,12 +296,16 @@ private:
         steering_ = std::clamp(std::atan(settings.wheelbase * yaw_rate / speed),
           -settings.steering_limit, settings.steering_limit);
       }
-      const auto obstacles = camera_->obstacles(image);
+      DepthFilter statistics;
+      auto * filter = depth_filter_ ? &statistics : nullptr;
+      if (filter) {filter->floor = camera_->estimate_floor(image);}
+      const auto obstacles = camera_->obstacles(image, filter);
       const auto & origin = camera_->origin();
       const auto depth_ns = stamp_ns(depth_->header.stamp);
-      const auto plan = planner_->plan(
-        obstacles, [&](double x, double y, double z) {return camera_->visible(image, x, y, z);},
+      auto plan = planner_->plan(
+        obstacles, [&](double x, double y, double z) {return camera_->visible(image, x, y, z, filter);},
         std::max(speed, 0.), steering_, corridor_width_.get(depth_ns), XY{origin[0], origin[1]});
+      if (filter) {plan.depth_filter = statistics;}
       steering_ = plan.steering;
       if (plan.corridor_width) {
         corridor_width_.observe(depth_ns, *plan.corridor_width);
@@ -320,7 +325,7 @@ private:
   tf2_ros::TransformListener listener_;
   std::string base_;
   double rear_axle_height_;
-  bool allow_far_clip_, show_obstacles_, depth_preview_, had_route_{};
+  bool allow_far_clip_, show_obstacles_, depth_preview_, depth_filter_, had_route_{};
   double steering_ = 0.;
   std::optional<GapPlanner> planner_;
   RecentCorridorWidth corridor_width_;

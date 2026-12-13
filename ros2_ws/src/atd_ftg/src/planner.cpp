@@ -136,12 +136,12 @@ DepthProjection::DepthProjection(CameraModel model, double body_height, bool all
     throw std::invalid_argument("整列済み Depth の CameraInfo または取付位置が不正です");
   }
   const auto & [right, down, forward] = model.axes;
-  for (uint32_t u = 0; u < model.width; u += 2) {
+  for (uint32_t u = 0; u < model.width; ++u) {
     const auto offset = u - model.cx;
     columns_.push_back({
       right[0] * offset / model.fx, right[1] * offset / model.fx, right[2] * offset / model.fx});
   }
-  for (uint32_t v = 0; v < model.height; v += 2) {
+  for (uint32_t v = 0; v < model.height; ++v) {
     const auto offset = v - model.cy;
     rows_.push_back({
       down[0] * offset / model.fy + forward[0], down[1] * offset / model.fy + forward[1],
@@ -149,19 +149,22 @@ DepthProjection::DepthProjection(CameraModel model, double body_height, bool all
   }
 }
 
-std::vector<XYZ> DepthProjection::obstacles(const DepthView & image) const
+std::vector<XYZ> DepthProjection::obstacles(const DepthView & image, DepthFilter * filter) const
 {
   std::set<std::array<int, 3>> voxels;
-  for (std::size_t v = 0; v < rows_.size(); ++v) {
+  // In filtered mode keep even one-pixel-wide returns, including odd rows/columns.
+  const auto stride = filter ? 1U : 2U;
+  const auto min_z = GROUND_TOLERANCE_M - (filter && filter->floor ? FloorPlane::max_delta_m : 0.);
+  for (std::size_t v = 0; v < rows_.size(); v += stride) {
     const auto & row = rows_[v];
-    for (std::size_t u = 0; u < columns_.size(); ++u) {
-      const auto d = image.at(u * 2, v * 2);
+    for (std::size_t u = 0; u < columns_.size(); u += stride) {
+      const auto d = image.at(u, v);
       if (!(d >= NEAR_M && d < FAR_M)) {
         continue;
       }
       const auto & column = columns_[u];
       const auto z = model_.origin[2] + d * (row[2] + column[2]);
-      if (!(z > GROUND_TOLERANCE_M && z <= max_height_)) {
+      if (!(z > min_z && z <= max_height_)) {
         continue;
       }
       const auto x = model_.origin[0] + d * (row[0] + column[0]);
@@ -169,6 +172,24 @@ std::vector<XYZ> DepthProjection::obstacles(const DepthView & image) const
       if (x >= -FAR_M && x < CENTER_FIRST_X_M + CENTER_SLICE_COUNT * CENTER_SLICE_M &&
         std::abs(y) <= LOOKAHEAD_M + .4)
       {
+        const bool raw_obstacle = z > GROUND_TOLERANCE_M;
+        bool obstacle = raw_obstacle;
+        if (filter && filter->floor && x >= .30 && x < 2.1 && std::abs(y) < .85) {
+          const auto floor = filter->floor->at(x, y);
+          // Only discard returns consistent with the plane. Never lift the
+          // original ground cutoff above 20 mm or change the roof clearance.
+          if (std::abs(floor) <= FloorPlane::max_delta_m) {
+            const auto relative = z - floor;
+            if (raw_obstacle && z <= .020 && std::abs(relative) <= FloorPlane::inlier_m) {
+              obstacle = false;
+              ++filter->floor_removed;
+            } else if (!raw_obstacle && relative > GROUND_TOLERANCE_M) {
+              obstacle = true;
+              ++filter->floor_added;
+            }
+          }
+        }
+        if (!obstacle) {continue;}
         voxels.insert({static_cast<int>(std::floor(x / VOXEL_M)),
           static_cast<int>(std::floor(y / VOXEL_M)), static_cast<int>(std::floor(z / VOXEL_M))});
       }
@@ -182,7 +203,8 @@ std::vector<XYZ> DepthProjection::obstacles(const DepthView & image) const
   return points;
 }
 
-Sight DepthProjection::visible(const DepthView & image, double x, double y, double z) const
+Sight DepthProjection::visible(
+  const DepthView & image, double x, double y, double z, DepthFilter * filter) const
 {
   const XYZ offset{x - model_.origin[0], y - model_.origin[1], z - model_.origin[2]};
   const auto & [right, down, forward] = model_.axes;
@@ -196,10 +218,52 @@ Sight DepthProjection::visible(const DepthView & image, double x, double y, doub
     return Limit::outside;
   }
   const auto measured = image.at(static_cast<uint32_t>(u), static_cast<uint32_t>(v));
-  if (!(measured > 0.) || (measured == INF && !allow_far_clip_)) {
+  const auto required = d + VOXEL_M;
+  if (measured > 0. && (measured != INF || allow_far_clip_)) {
+    return required <= std::min(measured, FAR_M);
+  }
+  if (!filter) {return Limit::missing;}
+  ++filter->missing;
+
+  // Evaluate masked box convolutions only at missing probes, on original pixels.
+  // On a plane inverse depth is affine, so opposite pairs predict the same centre.
+  unsigned inner = 0, valid = 0;
+  double nearest = INF, farthest = 0., sum = 0.;
+  std::array<double, 9> inverse{};
+  for (int j = -2; j <= 2; ++j) {
+    for (int i = -2; i <= 2; ++i) {
+      if (u + i < 0 || u + i >= model_.width || v + j < 0 || v + j >= model_.height) {continue;}
+      const auto z_m = image.at(static_cast<uint32_t>(u + i), static_cast<uint32_t>(v + j));
+      if (!positive_finite(z_m)) {continue;}
+      ++valid;
+      nearest = std::min(nearest, z_m);
+      farthest = std::max(farthest, z_m);
+      if (std::abs(i) <= 1 && std::abs(j) <= 1) {
+        ++inner;
+        inverse[(j + 1) * 3 + i + 1] = 1. / z_m;
+        sum += 1. / z_m;
+      }
+    }
+  }
+  filter->valid3 += inner;
+  filter->valid5 += valid;
+  if (nearest < required) {
+    ++filter->foreground;
+    return Limit::occluded;
+  }
+  if (inner != 8 || valid < 22 || farthest > 1.15 * nearest || farthest > FAR_M ||
+    u < 2 || v < 2 || u + 2 >= model_.width || v + 2 >= model_.height)
+  {
     return Limit::missing;
   }
-  return d + VOXEL_M <= std::min(measured, FAR_M);
+  const auto mean = sum / inner;
+  for (int i = 0; i < 4; ++i) {
+    if (std::abs((inverse[i] + inverse[8 - i]) * .5 - mean) > .015 * mean) {
+      return Limit::missing;
+    }
+  }
+  ++filter->recovered;
+  return true;
 }
 
 std::optional<double> RecentCorridorWidth::get(int64_t now_ns)

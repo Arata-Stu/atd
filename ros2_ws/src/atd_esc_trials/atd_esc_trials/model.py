@@ -71,3 +71,31 @@ def validate_steps(steps):
             raise ValueError(f'手順 {index}: {exc}') from exc
         normalized.append(step)
     return normalized
+
+
+# Jetson が生成する固定手順。旧 runner の validate_steps は checkpoint を拒否する。
+CALIBRATION_LINK_S = 2.5
+
+
+def calibration_pwm(limits):
+    if (not isinstance(limits, (list, tuple)) or len(limits) != 2 or any(type(v) is not int for v in limits)
+            or not 1000 <= limits[0] < 1500 < limits[1] <= 2000):
+        raise ValueError('Pico の ESC 端点を確認できません')
+    return 1500, *limits, 1500
+
+
+def calibration_steps():
+    return [
+        dict(action='neutral', duration_s=60., checkpoint=True),
+        dict(action='forward', level=1., duration_s=15., checkpoint=True),
+        dict(action='brake', level=1., duration_s=15., checkpoint=True),
+        dict(action='neutral', duration_s=.5),
+    ]
+
+
+def trial_steps(trial):
+    if trial.get('calibration') == 'tble-04sr':
+        if trial['steps'] != calibration_steps():
+            raise ValueError('校正の固定手順が変更されています')
+        return calibration_steps()
+    return validate_steps(trial['steps'])

@@ -7,20 +7,21 @@ from .planning import source_status
 
 
 CALCULATED = ('feedforward_raw', 'p_raw', 'i_raw', 'd_raw', 'calculated_raw')
+NORMALIZED = ('feedforward_throttle', 'p_throttle', 'i_throttle', 'd_throttle', 'calculated_throttle')
 SPEEDS = ('target_speed_mps', 'estimated_speed_mps', 'speed_error_mps')
 LINEAGE = ('map_id', 'map_sha256', 'hdmap_sha256', 'session_id', 'epoch', 'line')
 MANUAL_SOURCES = ('propo', 'host_joy', 'host', 'standby', 'fault', 'unknown')
 
 
 def _empty(status, reason):
-    return dict(status, **dict.fromkeys((*SPEEDS, *CALCULATED)), valid=False, reason=reason,
+    return dict(status, **dict.fromkeys((*SPEEDS, *CALCULATED, *NORMALIZED)), valid=False, reason=reason,
                 saturated=False, propo_raw=None, propo_age_s=None, propo_reason=reason, manual_source='unknown',
                 joy_throttle=None, joy_age_s=None, joy_enable_requested=None, joy_reason=reason, remaining_s=0.)
 
 
 def observation(message):
     status = source_status(message)
-    status.update(calibration_run_id=message.calibration_run_id, proposal_sha256=message.proposal_sha256)
+    status.update(normalized=getattr(message, 'normalized', False), calibration_run_id=message.calibration_run_id, proposal_sha256=message.proposal_sha256)
     for name in ('kp', 'ki', 'kd'):
         gain = getattr(message, name)
         status[name] = gain if math.isfinite(gain) and gain >= 0 else None
@@ -48,11 +49,14 @@ def observation(message):
         if source == 'host_joy':
             sample['manual_source'] = 'host'
     if message.valid:
-        if (all(math.isfinite(getattr(message, k)) for k in CALCULATED)
+        fields = (*CALCULATED, *NORMALIZED) if status['normalized'] else CALCULATED
+        if (all(math.isfinite(getattr(message, k)) for k in fields)
+                and (not status['normalized'] or
+                     (0 <= message.feedforward_throttle <= 1 and 0 <= message.calculated_throttle <= 1))
                 and 0 <= message.feedforward_raw <= 2047 and 0 <= message.calculated_raw <= 2047
                 and status['calibration_run_id'] and re.fullmatch('[0-9a-f]{64}', status['proposal_sha256'])
                 and all(status[k] is not None for k in ('kp', 'ki', 'kd'))):
-            sample.update({k: getattr(message, k) for k in CALCULATED},
+            sample.update({k: getattr(message, k) for k in fields},
                           valid=True, saturated=message.saturated)
         else:
             sample['reason'] = '速度制御の計算結果または校正表の出典が不正です'
@@ -86,7 +90,7 @@ class SpeedWindow:
 
     def receive(self, message):
         sample = observation(message)
-        source = tuple(sample[k] for k in (*LINEAGE, 'proposal_sha256', 'kp', 'ki', 'kd'))
+        source = tuple(sample[k] for k in (*LINEAGE, 'normalized', 'proposal_sha256', 'kp', 'ki', 'kd'))
         stamp = sample['stamp']
         with self.cache.lock:
             self.cache.put('speed_control', sample)
@@ -102,7 +106,7 @@ class SpeedWindow:
                 self.points.pop()
             self.points.append(dict(time_s=stamp, **{k: sample[k] for k in
                                     ('target_speed_mps', 'estimated_speed_mps', 'calculated_raw',
-                                     'propo_raw', 'joy_throttle', 'manual_source')}))
+                                     'normalized', 'calculated_throttle', 'propo_raw', 'joy_throttle', 'manual_source')}))
 
     def current(self, publishers, plan, ros_now):
         with self.cache.lock:

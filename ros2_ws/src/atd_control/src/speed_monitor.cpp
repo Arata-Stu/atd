@@ -605,6 +605,7 @@ private:
     if (tables_->table) {
       status->calibration_run_id = tables_->table->run_id;
       status->proposal_sha256 = tables_->table->proposal;
+      status->normalized = tables_->table->normalized();
     }
     if (observation) {
       const auto target = pid_.limit_target(plan_->target_speed_mps), speed = plan_->estimated_speed_mps;
@@ -620,11 +621,20 @@ private:
       status->propo_reason = status->joy_reason = "対応する速度観測を待っています";
     }
     if (result) {
-      status->feedforward_raw = result->feedforward;
-      status->p_raw = result->p;
-      status->i_raw = result->i;
-      status->d_raw = result->d;
-      status->calculated_raw = result->output;
+      const auto & table = *tables_->table;
+      if (status->normalized) {
+        status->feedforward_throttle = result->feedforward;
+        status->p_throttle = result->p;
+        status->i_throttle = result->i;
+        status->d_throttle = result->d;
+        status->calculated_throttle = result->output;
+      }
+      const double to_raw = table.direction / table.gain_scale();
+      status->feedforward_raw = table.raw_for(result->feedforward);
+      status->p_raw = result->p * to_raw;
+      status->i_raw = result->i * to_raw;
+      status->d_raw = result->d * to_raw;
+      status->calculated_raw = table.raw_for(result->output);
       status->saturated = result->saturated;
     }
     std::unique_ptr<Tuned> tuned;

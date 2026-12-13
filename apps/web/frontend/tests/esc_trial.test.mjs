@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {draftStep, EXAMPLE_STEPS, stepCommand, trialPlan} from '../src/esc_trial.ts';
+import {
+  canConfirmPoint, draftStep, escLimits, EXAMPLE_STEPS, highPoints, pwmMatches, stepCommand, stepPwms, trialPlan, trialPwm,
+} from '../src/esc_trial.ts';
 
 const rows = () => EXAMPLE_STEPS.map((s, i) => draftStep(i, s));
 
@@ -44,4 +46,41 @@ test('未入力、有限範囲外、空・過剰な手順を確定しない', ()
   assert.ok(trialPlan([]).issue);
   assert.ok(trialPlan(Array(129).fill(row)).issue);
   assert.equal(trialPlan([{...row, level: '1', duration: '0.02'}]).issue, '');
+});
+
+test('校正点の進行には端点設定と新しい一致報告と未確認の段階が必要', () => {
+  assert.deepEqual(highPoints([1000,2000]).map(p => p.pwm), [1500, 1000, 2000, 1500]);
+  assert.deepEqual(highPoints([1110,1921]).map(p => p.pwm), [1500, 1110, 1921, 1500]);
+  const trial = {calibration:'tble-04sr', step_index:1, status:'running', pwm_us:1110, throttle:1,
+    esc_limits_us:[1110,1921], requested_pwm_us:1110, pwm_observed:true, feedback_stale:false};
+  assert.equal(canConfirmPoint(trial), true);
+  for (const patch of [{confirmed_point:1}, {status:'cancel_requested'}, {pwm_us:1500}, {pwm_observed:false},
+    {feedback_stale:true}, {calibration:undefined}, {step_index:2}, {step_index:3}, {step_index:null},
+    {throttle:-1}, {requested_pwm_us:1000,pwm_us:1000}, {esc_limits_us:[1000,2000]}])
+    assert.equal(canConfirmPoint({...trial, ...patch}), false);
+  const neutral = {...trial, throttle:0, step_index:0, requested_pwm_us:1500, pwm_us:1500};
+  assert.equal(canConfirmPoint(neutral), true);
+  assert.equal(canConfirmPoint({...neutral,step_index:3}), false);
+  assert.equal(canConfirmPoint({...trial,step_index:2,throttle:-1,pwm_us:1921,requested_pwm_us:1921}), true);
+  for (const limits of [undefined,null,[],[1000],[1500,2000],[1000,1500],[999,2000],[1000,2001],
+    [1200,1700.1],[1000,'2000'],[1000,2000,1500]]) {
+    assert.equal(escLimits(limits), null);
+    assert.equal(canConfirmPoint({...neutral,esc_limits_us:limits}), false);
+    assert.equal(canConfirmPoint({...trial,esc_limits_us:limits}), false);
+    assert.deepEqual(highPoints(limits).map(p => p.pwm),[1500,null,null,1500]);
+  }
+});
+test('通常試験は前進端と制動端の異なる幅で算出し、停止確認中は直前の制動を維持する', () => {
+  assert.deepEqual(stepPwms(EXAMPLE_STEPS, null), Array(6).fill(null));
+  assert.deepEqual(stepPwms(EXAMPLE_STEPS, [1110,1921]), [1442,1563,1563,1500,1550,1500]);
+  for (const value of [null, undefined, NaN, Infinity, 1.0001, -1.0001]) assert.equal(trialPwm(value, [1000,2000]), null);
+  assert.equal(trialPwm(.1025, [1100,1900]), 1460); // Python round(102.5) = 102
+  assert.equal(trialPwm(-.1035, [1100,1900]), 1541);
+  assert.equal(trialPwm(-.1025, [1100,1900]), 1540);
+  assert.equal(trialPwm(.1035, [1100,1900]), 1459);
+  const match = {throttle:-.15, esc_limits_us:[1110,1921], requested_pwm_us:1563,
+    pwm_us:1563, pwm_observed:true, feedback_stale:false};
+  assert.equal(pwmMatches(match),true);
+  assert.equal(pwmMatches({...match,requested_pwm_us:1575,pwm_us:1575}),false);
+  assert.equal(pwmMatches({...match,esc_limits_us:null}),false);
 });

@@ -11,6 +11,7 @@ bool valid
 string reason
 string calibration_run_id
 string proposal_sha256
+# ゲイン設定は従来の CH2 カウント単位を維持。
 float64 kp
 float64 ki
 float64 kd
@@ -39,3 +40,11 @@ string joy_reason
 # Pico が示す経路 (propo, host, standby, fault)、または unknown。
 # host_joy は HOST 経路かつ有効な Joy 入力を観測。基板での採用・ESC 出力は別途確認する。
 string manual_source
+# v2 表で normalized=true の場合、valid 時の制御出力は下の正規化値（前進正）。
+# *_raw は比較用。FF と最終出力は表から逆引き、各 PID 寄与はゲインの換算率で戻す。
+bool normalized
+float64 feedforward_throttle
+float64 p_throttle
+float64 i_throttle
+float64 d_throttle
+float64 calculated_throttle

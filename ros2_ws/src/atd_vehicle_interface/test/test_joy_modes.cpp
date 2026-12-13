@@ -8,7 +8,7 @@ namespace
 {
 struct Calibration
 {
-  std::pair<double, double> commands(double steering, const auto &, double) const
+  std::pair<double, double> commands(double steering, const auto &, double, const auto &) const
   {
     return {steering, .2};
   }

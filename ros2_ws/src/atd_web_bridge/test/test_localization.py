@@ -110,6 +110,15 @@ def test_speed_comparison_keeps_real_channels_independent_and_expires_together()
     msg.has_propo, msg.propo_raw, msg.propo_age_s, msg.propo_reason = True, 1190, .016, ''
     msg.manual_source, msg.has_joy, msg.joy_throttle = 'propo', True, -.43
     msg.joy_age_s, msg.joy_enable_requested, msg.joy_reason = .081, False, ''
+    msg.normalized = True
+    msg.feedforward_throttle, msg.p_throttle, msg.i_throttle, msg.d_throttle = .11, .01, .02, -.01
+    msg.calculated_throttle = .13
+    normalized = speed_observation(msg)
+    assert normalized['normalized'] and normalized['calculated_throttle'] == .13
+    assert normalized['i_throttle'] == .02 and normalized['propo_raw'] == 1190
+    msg.calculated_throttle = float('nan')
+    assert not speed_observation(msg)['valid']
+    msg.normalized = False
     status = speed_observation(msg)
     plan = dict(status, valid=True, remaining_s=.35)
     cache.put('speed_control', status)

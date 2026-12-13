@@ -33,8 +33,8 @@ static rev6_sbus_frame_t receiver(rev6_mode_t mode) {
   for (unsigned channel = 0U; channel < 16U; ++channel) {
     frame.channels[channel] = REV6_SBUS_RAW_MID;
   }
-  frame.channels[REV6_SBUS_STEERING_CHANNEL] = REV6_SBUS_RAW_MIN;
-  frame.channels[REV6_SBUS_THROTTLE_CHANNEL] = REV6_SBUS_RAW_MAX;
+  frame.channels[REV6_SBUS_STEERING_CHANNEL] = REV6_STEERING_RAW_MIN;
+  frame.channels[REV6_SBUS_THROTTLE_CHANNEL] = REV6_THROTTLE_RAW_MAX;
   if (mode == REV6_MODE_UNKNOWN) {
     frame.channels[REV6_SBUS_MODE_CHANNEL] = REV6_SBUS_RAW_MID;
   } else {
@@ -130,7 +130,7 @@ static void remapped_switch_and_manual_neutral(void) {
   rev6_core_t core;
   rev6_core_init(&core);
   rev6_sbus_frame_t frame = receiver(REV6_MODE_RC);
-  frame.channels[REV6_SBUS_STEERING_CHANNEL] = REV6_SBUS_RAW_MID;
+  frame.channels[REV6_SBUS_STEERING_CHANNEL] = REV6_STEERING_RAW_MID;
   if (REV6_SBUS_MODE_CHANNEL != 2U && REV6_SBUS_STEERING_CHANNEL != 2U &&
       REV6_SBUS_THROTTLE_CHANNEL != 2U) {
     frame.channels[2] = REV6_SBUS_MODE_REVERSED ? REV6_SBUS_RAW_MIN : REV6_SBUS_RAW_MAX;
@@ -233,7 +233,7 @@ static void lost_frames_do_not_extend_freshness_and_failsafe_is_immediate(void) 
   rev6_sbus_frame_t rc = receiver(REV6_MODE_RC);
   run_receiver(&core, &rc, 0U, 100U, false);
   rc.frame_lost = true;
-  rc.channels[REV6_SBUS_STEERING_CHANNEL] = REV6_SBUS_RAW_MAX;
+  rc.channels[REV6_SBUS_STEERING_CHANNEL] = REV6_STEERING_RAW_MAX;
   rev6_core_note_sbus(&core, &rc, 140U);
   rev6_core_tick(&core, 150U, true, false);
   assert(out(&core)->sbus_fresh && out(&core)->active_path == 1U);
@@ -322,7 +322,7 @@ static void expired_receiver_stays_invalid_after_a_full_clock_cycle(void) {
   assert(!out(&core)->sbus_fresh && out(&core)->receiver_latched);
   assert(out(&core)->active_path == 3U && out(&core)->rx_us[0] == 0U);
   assert(out(&core)->servo_us == 1500U && out(&core)->esc_us == 1500U);
-  rc.channels[REV6_SBUS_STEERING_CHANNEL] = REV6_SBUS_RAW_MAX;
+  rc.channels[REV6_SBUS_STEERING_CHANNEL] = REV6_STEERING_RAW_MAX;
   run_receiver(&core, &rc, 110U, 150U, false);
   assert(out(&core)->sbus_fresh && out(&core)->active_path == 1U);
   assert(out(&core)->servo_us ==
@@ -396,7 +396,80 @@ static void timestamps_wrap_and_power_glitch_restarts_confirmation(void) {
   assert(!out(&core)->host_armed);
 }
 
+/* Exercise both paths through the actual control state machine, including
+ * saturation and odd raw spans. The HOST value is the final pulse request. */
+static void receiver_and_host_pwm_agree(const rev6_calibration_t *cal) {
+  rev6_core_t rc, pc;
+  rev6_core_init(&rc);
+  assert(rev6_core_configure(&rc, cal, false));
+  rev6_sbus_frame_t frame = receiver(REV6_MODE_RC);
+  run_receiver(&rc, &frame, 0U, 100U, false);
+  rev6_core_init(&pc);
+  assert(rev6_core_configure(&pc, cal, false));
+  rev6_core_tick(&pc, 0U, true, true);
+  rev6_core_tick(&pc, 100U, true, true);
+  jpbb_command_t cmd = host(0, 0, 0, 0);
+  assert(rev6_core_command(&pc, &cmd, 100U));
+  assert(out(&pc)->servo_us == 1500U && out(&pc)->esc_us == 1500U);
+  frame.channels[REV6_SBUS_STEERING_CHANNEL] = cal->steering[1];
+  frame.channels[REV6_SBUS_THROTTLE_CHANNEL] = cal->throttle[1];
+  rev6_core_note_sbus(&rc, &frame, 101U);
+  assert(out(&rc)->servo_us == cal->servo_neutral_us && out(&rc)->esc_us == 1500U);
+  for (unsigned raw = 0; raw <= 2047U; ++raw) {
+    frame.channels[REV6_SBUS_STEERING_CHANNEL] = raw;
+    frame.channels[REV6_SBUS_THROTTLE_CHANNEL] = raw;
+    rev6_core_note_sbus(&rc, &frame, 102U + raw);
+    const int steer = ((int)out(&rc)->servo_us - 1500) * 2;
+    const int delta = 1500 - (int)out(&rc)->esc_us;
+    const int span = delta > 0 ? 1500 - cal->esc_min_us : cal->esc_max_us - 1500;
+    const int drive = delta > 0 ? (delta * 1000 + span - 1) / span
+                                : (delta * 1000 - span + 1) / span;
+    cmd = host(steer, drive > 0 ? drive : 0, 0, drive < 0 ? -drive : 0);
+    assert(rev6_core_command(&pc, &cmd, 102U + raw));
+    assert(out(&rc)->active_path == 1 && out(&pc)->active_path == 2);
+    assert(out(&rc)->servo_us == out(&pc)->servo_us && out(&rc)->esc_us == out(&pc)->esc_us);
+    assert(out(&rc)->servo_us >= cal->servo_min_us && out(&rc)->servo_us <= cal->servo_max_us);
+    assert(out(&rc)->esc_us >= cal->esc_min_us && out(&rc)->esc_us <= cal->esc_max_us);
+    if (raw + cal->steering_deadband >= cal->steering[1] &&
+        raw <= (unsigned)cal->steering[1] + cal->steering_deadband) {
+      assert(out(&rc)->servo_us == cal->servo_neutral_us);
+    }
+    if (raw + cal->throttle_deadband >= cal->throttle[1] &&
+        raw <= (unsigned)cal->throttle[1] + cal->throttle_deadband) {
+      assert(out(&rc)->esc_us == 1500U);
+    }
+    if (cal->throttle_deadband && raw == 600U) {
+      assert(out(&rc)->esc_us == (REV6_SBUS_THROTTLE_REVERSED ? 1638U : 1296U));
+    }
+    if (cal->throttle_deadband && raw == 1440U) {
+      assert(out(&rc)->esc_us == (REV6_SBUS_THROTTLE_REVERSED ? 1295U : 1639U));
+    }
+  }
+  cmd = host(-1000, 1000, 0, 0);
+  assert(rev6_core_command(&pc, &cmd, 2150U));
+  assert(out(&pc)->servo_us == cal->servo_min_us && out(&pc)->esc_us == cal->esc_min_us);
+  cmd = host(1000, 0, 0, 1000);
+  assert(rev6_core_command(&pc, &cmd, 2151U));
+  assert(out(&pc)->servo_us == cal->servo_max_us && out(&pc)->esc_us == cal->esc_max_us);
+  cmd = cli(JPBB_COMMAND_STREAM, cal->servo_max_us, cal->esc_min_us - 1U);
+  assert(!rev6_core_command(&pc, &cmd, 2152U));
+  assert(!out(&pc)->host_armed && out(&pc)->esc_us == 1500U);
+  assert(!rev6_core_configure(&rc, cal, false));
+  rev6_core_tick(&rc, 2153U, false, true);
+  assert(rev6_core_configure(&rc, cal, false));
+  assert(out(&rc)->receiver_latched && !out(&rc)->sbus_fresh);
+  rev6_core_tick(&rc, 2154U, true, true);
+  rev6_core_tick(&rc, 2254U, true, true);
+  cmd = host(0, 0, 0, 0);
+  assert(!rev6_core_command(&rc, &cmd, 2254U));
+}
+
 int main(void) {
+  const rev6_calibration_t custom = {
+    {100, 1000, 1900}, {200, 1020, 1840}, 10, 20, 1110, 1516, 1870, 1091, 1777
+  };
+  receiver_and_host_pwm_agree(&rev6_factory_calibration);
+  receiver_and_host_pwm_agree(&custom);
   boot_power_confirmation_and_exact_neutral_arm();
   host_polarity_ranges_flags_and_duplicate_sequence();
   rc_regeneration_without_usb_and_mode_confirmation();

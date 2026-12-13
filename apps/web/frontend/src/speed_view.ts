@@ -1,5 +1,6 @@
 import type { LiveStatus } from './workspace_types';
 import type { LivePlan } from './planning_view';
+import type { ThrottleMetric } from './propo_profile';
 
 export interface SpeedGains { kp: number; ki: number; kd: number }
 export type ManualSource = 'propo' | 'host_joy' | 'host' | 'standby' | 'fault' | 'unknown';
@@ -14,11 +15,14 @@ export interface SpeedSample {
   valid: boolean; reason: string; target_speed_mps: number | null; estimated_speed_mps: number | null;
   calculated_raw: number | null; propo_raw: number | null; feedforward_raw: number | null;
   p_raw: number | null; i_raw: number | null; d_raw: number | null; saturated: boolean;
+  normalized?: boolean; calculated_throttle?: number | null; feedforward_throttle?: number | null;
+  p_throttle?: number | null; i_throttle?: number | null; d_throttle?: number | null;
   propo_age_s: number | null; propo_reason: string;
   manual_source: ManualSource; joy_throttle: number | null; joy_age_s: number | null;
   joy_enable_requested: boolean | null; joy_reason: string;
 }
 export interface SpeedPoint {time_s: number; segment?: number | null; target_speed_mps: number | null; estimated_speed_mps: number | null;
+  normalized?: boolean; calculated_throttle?: number | null;
   calculated_raw: number | null; propo_raw: number | null; manual_source: ManualSource; joy_throttle: number | null}
 export interface LiveSpeed extends SpeedSample, SpeedGains, Pick<LivePlan,
   'map_id' | 'map_sha256' | 'hdmap_sha256' | 'session_id' | 'epoch' | 'line' | 'stamp' | 'remaining_s' | 'stale'> {
@@ -31,14 +35,19 @@ const rawOrNull = (value: unknown) => finite(value) && value >= 0 && value <= 20
 const normalizedOrNull = (value: unknown) => finite(value) && value >= -1 && value <= 1 ? value : null;
 
 function comparisonPoint(time_s: number, sample: SpeedPoint | SpeedSample): SpeedPoint {
+  const throttle = normalizedOrNull(sample.calculated_throttle);
   return { time_s, target_speed_mps: finiteOrNull(sample.target_speed_mps), estimated_speed_mps: finiteOrNull(sample.estimated_speed_mps),
+    ...(sample.normalized === true ? {normalized:true, calculated_throttle:throttle !== null && throttle >= 0 ? throttle : null} : {}),
     calculated_raw: rawOrNull(sample.calculated_raw), propo_raw: Number.isInteger(sample.propo_raw) ? rawOrNull(sample.propo_raw) : null,
     joy_throttle: normalizedOrNull(sample.joy_throttle), manual_source: manualSource(sample.manual_source) };
 }
 
 export function speedPoint(time_s: number, sample: SpeedSample): SpeedPoint {
   const point = comparisonPoint(time_s, sample);
-  if (!sample.valid) point.calculated_raw = null;
+  if (!sample.valid) {
+    point.calculated_raw = null;
+    if (point.normalized) point.calculated_throttle = null;
+  }
   return point;
 }
 
@@ -66,7 +75,13 @@ export function liveSpeedHistory(row: LiveSpeed): SpeedPoint[] {
   return [...points, current];
 }
 
-export type SpeedMetric = 'target_speed_mps' | 'estimated_speed_mps' | 'calculated_raw' | 'propo_raw' | 'joy_throttle';
+export type SpeedMetric = 'target_speed_mps' | 'estimated_speed_mps' | ThrottleMetric;
+
+/** v2 では参考用 CH2 raw を Rev6 既定値で再変換せず、制御器の正規化値を使う。 */
+export function comparisonInput(key: ThrottleMetric, point?: SpeedPoint | null): [ThrottleMetric, number | null] {
+  if (key === 'calculated_raw' && point?.normalized) return ['calculated_throttle', point.calculated_throttle ?? null];
+  return [key, point?.[key] ?? null];
+}
 
 export function sourceIntervals(points: SpeedPoint[], start: number, end: number) {
   const intervals: {source: ManualSource; from: number; to: number; segment?: number | null}[] = [];

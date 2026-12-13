@@ -92,3 +92,36 @@ def test_map_drive_cap_still_uses_only_calibrated_forward_output():
     assert throttle == pytest.approx((992 - ff) * .001)
     with pytest.raises(ValueError):
         cal.commands(0., sample, max_speed_mps=10.01)
+
+
+def test_straight_trim_replaces_yaml_center_and_legacy_raw_preserves_pwm():
+    cal = AutoCalibration.from_document(profile(), FeedforwardTable.from_document(feedforward()))
+    msg = status(cal.table)
+    old, command = cal.commands(math.radians(10.5), msg, max_speed_mps=.7)
+    new, shorter = cal.commands(math.radians(10.5), msg, max_speed_mps=.7, straight_us=1516, forward_min_us=1100)
+    assert (new - old) * 500 == pytest.approx(6.)
+    assert command * 500 == pytest.approx(shorter * 400)
+    with pytest.raises(ValueError, match='前進端'):
+        cal.commands(0., msg, max_speed_mps=.7, forward_min_us=1450)
+    with pytest.raises(ValueError, match='直進補正後'):
+        cal.commands(math.radians(-18), msg, max_speed_mps=.7, straight_us=1800)
+
+
+def test_normalized_output_survives_endpoint_change_and_checks_identity_units_and_limit():
+    doc = feedforward() | dict(schema='atd.throttle_feedforward.v2', output_unit='normalized_throttle')
+    for p, output in zip(doc['points'], (.08, .24)):
+        p['throttle'] = output
+    table = FeedforwardTable.from_document(doc)
+    measurements = profile()
+    del measurements['forward_throttle']
+    cal = AutoCalibration.from_document(measurements, table)
+    data = dict(normalized=True, feedforward_throttle=.16, calculated_throttle=.24)
+    for endpoint in (1000, 1100):
+        turn, requested = cal.commands(0., status(table, **data), max_speed_mps=.5,
+                                       straight_us=1516, forward_min_us=endpoint)
+        assert turn * 500 == pytest.approx(16.)
+        assert requested == pytest.approx(.16)
+    for bad in [dict(normalized=False), dict(feedforward_throttle=.2), dict(calculated_throttle=.241),
+                dict(calculated_throttle=float('nan')), dict(calculated_throttle=None)]:
+        with pytest.raises(ValueError):
+            cal.commands(0., status(table, **(data | bad)), max_speed_mps=.7)

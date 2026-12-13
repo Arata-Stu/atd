@@ -27,10 +27,12 @@ common_flags=(-std=c11 -Wall -Wextra -Werror -g)
 if [[ "${JPBB_SANITIZE:-undefined}" != 0 ]]; then
   common_flags+=("-fsanitize=${JPBB_SANITIZE:-undefined}" -fno-sanitize-recover=all -fno-omit-frame-pointer)
 fi
-for module in core sbus transport led; do
+for module in core sbus transport led config; do
   sources=("$source_dir/tests/test_$module.c" "$source_dir/src/rev6_$module.c")
   if [[ "$module" == transport ]]; then
     sources+=("$source_dir/src/jpbb_protocol.c")
+  elif [[ "$module" == config ]]; then
+    sources+=("$source_dir/src/rev6_core.c" "$source_dir/src/rev6_transport.c" "$source_dir/src/jpbb_protocol.c")
   elif [[ "$module" == led ]]; then
     sources+=("$source_dir/src/rev6_core.c")
   fi
@@ -46,6 +48,13 @@ done
   -DREV6_MANUAL_SERVO_NEUTRAL_US=1515 \
   "$source_dir/tests/test_core.c" "$source_dir/src/rev6_core.c" -o "$out/test_core_remapped"
 "$out/test_core_remapped"
+"$compiler" "${common_flags[@]}" -I"$source_dir/include" \
+  -DREV6_STEERING_RAW_MIN=140 -DREV6_STEERING_RAW_MID=1002 -DREV6_STEERING_RAW_MAX=1840 \
+  -DREV6_THROTTLE_RAW_MIN=154 -DREV6_THROTTLE_RAW_MID=1006 -DREV6_THROTTLE_RAW_MAX=1860 \
+  -DREV6_MANUAL_SERVO_NEUTRAL_US=1516 \
+  "$source_dir/tests/test_core.c" "$source_dir/src/rev6_core.c" -o "$out/test_core_receiver"
+"$out/test_core_receiver"
+python3 -B "$source_dir/tests/test_receiver.py"
 # Portable JPB1 parser tests use the local Pico board adapter, without STM32 HAL.
 "$compiler" "${common_flags[@]}" -I"$source_dir/include" \
   "$source_dir/tests/test_protocol.c" "$source_dir/src/jpbb_protocol.c" \

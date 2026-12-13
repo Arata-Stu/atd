@@ -149,6 +149,12 @@ private:
     if (!(steering_.x.front() <= angle && angle <= steering_.x.back())) {
       return stop("FTG 舵角が実車校正範囲外のため停止を要求しました", moving);
     }
+    double steer;
+    try {
+      steer = steering_command(steering_, angle, *board_);
+    } catch (const std::invalid_argument & error) {
+      return stop(error.what(), moving);
+    }
     if (!armed_) {
       if (moving || !board_->arm()) {return stop("開始時の停車・Pico 中立を確認できません", moving);}
       armed_ = true;
@@ -157,7 +163,6 @@ private:
       return "Pico の HOST 中立出力を確認中";
     }
     if (sample->report.path != 2) {return "Pico の HOST 中立出力を確認中";}
-    const auto steer = (steering_.interpolate(angle, "FTG 舵角 [rad]") - 1500.) / 500.;
     const auto throttle = speed_->step(plan_.linear, velocity_.linear, std::min(.05, (steady - previous_steady_) * 1e-9));
     const auto send_wall = wall_ns(), send_steady = steady_ns();
     if (!plan_.fresh(plan_gid, send_wall, send_steady) || !velocity_.fresh(rpm_gid, send_wall, send_steady)) {

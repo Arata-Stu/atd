@@ -14,6 +14,55 @@ def document(decreasing=False):
                 points=[dict(speed_mps=v, throttle_raw=t) for v, t in zip((.5, 1., 2.), raw)])
 
 
+def normalized_document(decreasing=True):
+    doc = document(decreasing)
+    doc.update(schema='atd.throttle_feedforward.v2', output_unit='normalized_throttle')
+    for point, value in zip(doc['points'], (.1, .2, .4)):
+        point['throttle'] = value
+    return doc
+
+
+@pytest.mark.parametrize('decreasing', [True, False])
+def test_normalized_feedforward_pid_gain_scale_and_legacy_raw_references(decreasing):
+    table = FeedforwardTable.from_document(normalized_document(decreasing))
+    assert table.normalized and table.gain_scale == pytest.approx(.001)
+    assert table.interpolate(.75) == pytest.approx(.15)
+    assert table.interpolate(.4) is None and table.raw_for(.7) is None
+    assert table.forward_bounds(1.5) == pytest.approx((.1, .3))
+    assert table.forward_raw_bounds(1.5) == pytest.approx((1150, 1400) if decreasing else (1100, 1300))
+    controller = SpeedController(table, PIDConfig(40., 8., 1.), max_target_speed_mps=1.5)
+    row = controller.update(1, 1., .75)
+    assert row['normalized'] and row['feedforward_throttle'] == pytest.approx(.2)
+    assert row['p_throttle'] == pytest.approx(.01)
+    assert row['calculated_throttle'] == pytest.approx(.21)
+    assert row['p_raw'] == pytest.approx(-10 if decreasing else 10)
+    assert row['calculated_raw'] == pytest.approx(1195 if decreasing else 1210)
+    row = controller.update(100_000_001, 1., .85)
+    assert row['i_throttle'] == pytest.approx(.00016)
+    assert row['d_throttle'] == pytest.approx(-.001)
+    row = controller.update(200_000_001, 1.9, 0.)
+    assert row['saturated'] and row['forward_output_limited'] and row['calculated_throttle'] == pytest.approx(.3)
+    assert row['i_throttle'] == pytest.approx(.00016)
+
+
+@pytest.mark.parametrize('value', [None, True, -.1, 0, .1, .4, 1.01, float('nan')])
+def test_reject_unknown_or_non_monotonic_normalized_points(value):
+    doc = normalized_document()
+    doc['points'][1]['throttle'] = value
+    with pytest.raises(ValueError):
+        FeedforwardTable.from_document(doc)
+    with pytest.raises(ValueError):
+        FeedforwardTable.from_document(normalized_document() | dict(output_unit='sbus_raw_ch2'))
+
+
+def test_normalized_gain_conversion_rejects_underflow():
+    doc = normalized_document()
+    for point, output in zip(doc['points'], (1e-322, 2e-322, 3e-322)):
+        point['throttle'] = output
+    with pytest.raises(ValueError, match='ゲイン'):
+        FeedforwardTable.from_document(doc)
+
+
 def test_low_speed_limit_applies_to_ff_and_pid_and_preserves_invalid_targets():
     ctl = SpeedController(FeedforwardTable.from_document(document()), PIDConfig(kp=20., ki=5., kd=0.),
                           max_target_speed_mps=.75)

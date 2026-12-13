@@ -144,6 +144,11 @@ def save_propo_profile(request: Request, body: dict):
     return call(request, '/propo/profile', 'PUT', body)
 
 
+@router.post('/propo/calibration')
+def change_pico_settings(request: Request, body: dict):
+    return call(request, '/propo/calibration', 'POST', body)
+
+
 @router.post('/propo/reload')
 def reload_propo_profile(request: Request, body: dict):
     return call(request, '/propo/reload', 'POST', body)
@@ -214,3 +219,8 @@ def esc_cancel(request: Request, body: dict):
 @router.post('/esc/confirm-stopped')
 def esc_confirm_stopped(request: Request, body: dict):
     return call(request, '/esc/confirm-stopped', 'POST', body)
+
+
+@router.post('/esc/calibration-check')
+def esc_calibration_check(request: Request, body: dict):
+    return call(request, '/esc/calibration-check', 'POST', body)

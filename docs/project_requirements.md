@@ -40,8 +40,9 @@
 
 - 自動運転・DualSense 操作側の認識、自己位置推定、計画、制御と ROS 車両 I/O は Jetson 内で完結させる。プロポの基本的な手動操作は Pico 内で ESC・サーボ出力まで完結し、Jetson の稼働を必要としない。
 - 自動走行の自己位置推定・計画・操舵／速度制御は、新しい有効なステレオ観測ごとに更新する。現在の Gazebo 評価は 30 Hz、本番の D455 は 90 Hz を想定し、各段で同じ元画像時刻を引き継ぐ。実車の Pico は独立した 100 Hz でサーボ・ESC の PWM を出力する。
-- プロポと Bluetooth DualSense は、車両へのスロットル要求を共通の正規化値 [−1, +1] とし、中立 0 を 1500 µs、両端を 1000／2000 µs の PWM パルス幅に対応させる。現行 Rev6 の HOST 指令は前進側 +1 が 1000 µs、制動・後退側 −1 が 2000 µs である。実車での ESC の応答は校正・確認する。
-- 速度比較ではプロポ CH2 と計算スロットルを S.BUS raw、DualSense の `/teleop/command`（`source=joy`）を正規化スロットルで保持し、Pico が選択した操作経路と照合する。Notebook では元の単位に加え、Rev6 既定の正規化値または PWM 相当値に換算して重ねられる。
+- プロポと Bluetooth DualSense のスロットル中立は 1500 µs。Rev6 の HOST は前進 +1 と制動・後退 −1 を、Pico で設定した前進端／制動端（既定 1000／2000 µs）に対応させる。実車での ESC の応答は校正・確認する。
+- 受信機の CH1・CH2 の raw 3 点と不感帯、サーボ両端・直進 PWM、ESC 両端を Studio で設定する。USB CDC1 経由で RAM に適用し、明示したときだけ Flash に保存する。操作権判定は独立している。プロポ・DualSense・地図走行・FTG が同じ直進設定を参照する。[校正の順序](vehicle_calibration.md#収録前に-pwm-の基準を合わせる)
+- 速度比較ではプロポ CH2 と旧 FF の計算値を S.BUS raw、新 FF の計算値を正規化前進量、DualSense の `/teleop/command`（`source=joy`）を正規化スロットルで保持し、Pico が選択した操作経路と照合する。Notebook では元の単位に加え、Rev6 既定の正規化値または PWM 相当値に換算して重ねられる。
 - PC から遠隔で走行制御を与えない。走行制御に PC との通信を必須としない。
 - 実車の走行系は Jetson 内で、Gazebo・bag replay・解析は Notebook 内で完結させる。各ホストの ROS 2 / DDS の直接探索・通信はローカルに限定し、Jetson はプロセス間 DDS に UDPv4 ループバックを使う。Notebook の Gazebo–Isaac ROS 連携と bag replay は Fast DDS SHM を既定とし、探索は UDPv4 ループバックを使う。
 - ノート PC から自己位置等の情報を観測するため、Foxglove Bridge 等を利用する予定である。bridge を介して明示的に提供する情報の外部通信は許容する。
@@ -91,7 +92,7 @@
 - 受信機なしでの DualSense 手動走行は `joy-drive receiverless:=true` で明示的に選ぶ。起動後に S.BUS を検出していない Pico の HOST 許可と、DualSense の手動介入ボタンの保持を条件とする。[起動手順](bringup.md#受信機なしで-dualsense-を使う)
 - 入力取得・正規化と、操舵・スロットル・操作要求への役割割り当てを分ける。役割は設定で変更し、Jetson で入力・teleop を起動した後、Notebook の同じ入力画面から受信情報の監視と設定を行う。具体的な割り当ては初期値で固定しない。
 - 初回実装は `atd_interfaces` の運転要求・操作イベント型と `atd_teleop` を対象とする。正規化した要求は最終的な走行許可・PWM・実速度ではなく、出力許可判断、パルス幅変換、基板通信は後続実装で接続する。記録要求は `atd_recording` で実際の開始・停止へ接続する。
-- ESC・ステアリングサーボの制御に PCA は使わず、独自 firmware で対応する予定とする。
+- ESC・ステアリングサーボの制御は Pico 上の独自 firmware が担当する。
 - マイコンは Pico ベース、Jetson との接続は USB とする。ユーザー提供の Rev6 firmware を `atd_vehicle_interface/firmware/pico_rev6/` で Git 管理する。DualSense 手動走行、低速自動走行、ESC 手順試験は CDC0 / JPB1 を排他的に使用する。実際の CH 配置・端点、ESC／サーボへの適合、停止・再開条件の ATD への反映と実機確認は別途行う。実装と取り込み元は 3.10 節に記録する。
 
 ### 2.5. Isaac ROS CLI と Docker の導入方針
@@ -305,7 +306,7 @@ bringup 実行中の可視化は今回の要件に含むが、アプリからの
 
 ### 3.10. Rev6 Pico firmware の確認
 
-現在の ATD 同梱版は `v0.2.0-led-bench`。取り込み元は `/Users/at/project/tools/pcb/kart_bridge_board/firmware/releases/pico_rev6_v0.2.0_led_bench_2026-11-20/` の `source/firmware/`。Pico 用ソースと必要な JPB1 共通通信コードを `ros2_ws/src/atd_vehicle_interface/firmware/pico_rev6/` で管理する。ATD 側で操作権チャンネルと手動操舵の中立 PWM を設定できる。ビルドとテストは ATD の package 内の相対パスを使う。
+現在の ATD 同梱版は `v0.3.0-cal`。取り込み元は `/Users/at/project/tools/pcb/kart_bridge_board/firmware/releases/pico_rev6_v0.2.0_led_bench_2026-11-20/` の `source/firmware/`。Pico 用ソースと必要な JPB1 共通通信コードを `ros2_ws/src/atd_vehicle_interface/firmware/pico_rev6/` で管理する。ATD 側で操作権チャンネルをビルド時に、校正値を運用時に設定できる。ビルドとテストは ATD の package 内の相対パスを使う。
 
 小さいソース・テスト・説明を Git 管理し、SDK・toolchain・bytecode・生成バイナリは含めない。Pico SDK 2.3.1／TinyUSB の固定commitは維持し、SDK取得とARM buildはfirmwareの明示的なスクリプト操作に分ける。`firmware/COLCON_IGNORE` により通常のROS workspace探索でPico projectを別packageとして扱わず、colconからSDK取得・ARM build・書き込みを実行しない。ROS packageのinstallには小さい編集元だけを同梱する。
 
@@ -313,20 +314,24 @@ bringup 実行中の可視化は今回の要件に含むが、アプリからの
 | --- | --- |
 | 対象ボード | JPBB Rev6 の RP2040 版 Raspberry Pi Pico。Pico 2 等への対応を意味しない |
 | 手動操作 | Pico が S.BUS から操舵・ESC のパルスを生成し、プロポ／HOST の最終選択も実行。Jetson／USB がなくても手動処理を継続できる設計 |
-| チャンネル既定値 | CH1＝操舵、CH2＝ESC、CH5＝2位置の操作権。操作権と手動操舵の中立 PWM は Pico のビルドで設定し、Web UI に基板の設定値を表示する |
+| チャンネル既定値 | CH1＝操舵、CH2＝ESC、CH5＝2位置の操作権。操作権はビルド時に設定。直進 PWM は基板の RAM・Flash 設定を使う |
 | USB CDC0 / if00 | JPB1 制御・状態。状態は20 Hz、選択済み3chの µs 相当値と出力・操作権・異常を配信。制御 C フレームを受けてから状態配信を開始 |
-| USB CDC1 / if02 | `INFO` 応答の版表記は `v0.2.0-led`。`STREAM ON` で JPX1 の100 Hz監視を開始し、全16chの raw 値・受信状態・時刻・基板状態・RPM 生情報を取得する。Jetson は既存の50 Hzファームウェアも受理する。読み取り専用の `LED` で現在の表示状態とその理由を確認できる |
+| USB CDC1 / if02 | `INFO` 応答の版表記は `v0.3.0-cal`。JPC1 は校正用。`STREAM ON` で JPX1 の100 Hz監視を開始し、全16chの raw 値・受信状態・時刻・基板状態・RPM 生情報を取得する。Jetson は既存の50 Hzファームウェアも受理する。読み取り専用の `LED` で現在の表示状態とその理由を確認できる |
 | Pico 本体 LED（GP25） | 待機、USB 認識、S.BUS 受信済み・制御開始待ち、プロポ制御、USB 制御、異常の6状態を点滅で表示する。[点滅パターンと診断値](../ros2_ws/src/atd_vehicle_interface/firmware/pico_rev6/LED_SIGNALS.md) |
 | 入力品質 | 監視 raw は frame_lost 付きのフレームでも更新され得る。`sbus_fresh` だけでなく frame_lost / failsafe と受信の進行を検査し、同じ値の再配信を新しい押下として扱わない |
 | 制御値 | `JPB1,C` は操舵 −1000〜1000、前進／後退／brake 0〜1000 の正規化値を受け、Pico がパルス幅へ変換。µs を直接送る入口は別の `SET` / `STREAM` CLI。ESC 手順試験は JPB1 を使用し、Pico がパルス幅へ変換する |
 | 応答の意味 | C ごとの ACK はない。S の seq は基板の状態送信カウンタであり、送った指令の seq の echo ではない。状態受信を各指令の受理確認と混同しない |
 | 異常・復帰 | 正常 S.BUS 値の期限50 ms、HOST 指令200 ms、heartbeat500 ms。HOST 再開には現在の許可条件と新しい厳密中立要求が必要。JPB1 C は heartbeat も更新する。これらは参照実装の値であり、実機の停止・制動を検証したものではない |
 
-タミヤ製モータ・ESC の試験では、前進中の負入力を制動として扱う。制動中の停止確認・中立出力の後、再度の負入力で後退を要求する。後退中は正入力で前進へ移る。Notebook は固定の手順列を編集・予約し、Jetson 端末の確認後に Jetson が実行する。Studio には推定状態、指令と基板報告 PWM を記録・表示する。実 ESC の応答とパルス幅・時間の適合は実車での校正対象とする。[ESC 手順試験](bringup.md#タミヤ-esc-の手順試験)
+TBLE-04SR のハイポイント校正は、Studio の ESC 試験で予約し、Jetson が中立・前進最大・制動最大・中立の固定手順を実行する。DualSense は不要。各段の基板報告と使用者の LED 確認を分ける。PC から任意の PWM 値を逐次送信しない。[ESC 校正](bringup.md#esc-校正tble-04sr)
+
+Studio の車両校正では、収録時の対応表から正規化 FF v2 を別表として作成できる。v1 の読み込みを維持する。Jetson 次回起動用の車両校正 YAML と FF 表は保存先・版・稼働状態を検査し、旧ファイルをバックアップして配置する。保存操作は走行指令を発生させない。[FF と配置手順](vehicle_calibration.md#正規化-ff-表と-jetson-への配置)
+
+タミヤ製モータ・ESC の試験では、前進中の負入力を制動として扱う。制動中の停止確認・中立出力の後、再度の負入力で後退を要求する。後退中は正入力で前進へ移る。Notebook は固定の手順列を編集・予約し、Jetson の実行セッションが開始を許可し、UI または端末での確認後に Jetson が実行する。Studio には推定状態、指令と基板報告 PWM を記録・表示する。実 ESC の応答とパルス幅・時間の適合は実車での校正対象とする。[ESC 手順試験](bringup.md#タミヤ-esc-の手順試験)
 
 初回取り込み時のソースで制御・通信・LED のホストテストと GPIO 11 信号の照合が通過した。RP2040 向けに再ビルドした BIN・UF2 は配布版とバイト単位で一致した。CDC1 受信部は旧版と新版の `INFO` 応答を識別する。新版の実機書き込み・LED 実点灯・USB／S.BUS 入出力・PWM 波形・実走行は未検証。[ベンチ確認手順](../ros2_ws/src/atd_vehicle_interface/firmware/pico_rev6/BENCH_CHECK.md)
 
-ATD 側に `atd_vehicle_interface` の CDC1 受信・状態配信と、`atd_rc_input` の Jetson 側役割処理、Notebook のプロポ監視・設定 UI を追加した。受信 node は USB 属性・固有 serial・if02 を照合し、`INFO` / `STREAM ON` のみを送信する。JPX1 の CRC・範囲・seq・時刻と S.BUS の進行を検査し、受信時刻を保った typed telemetry と監視状態を配信する。Pico が複数ある場合は明示選択が必要。別 node の `atd_joy_drive` が有効な受信機・操作権スイッチの HOST 選択・新しい中立の Joy 入力を確認してから CDC0 に手動指令を送る。操作権スイッチを戻すと Pico が受信機の CH1／CH2 へ切り替える。[起動と切替](bringup.md#dualsense-で手動走行する)
+ATD 側に `atd_vehicle_interface` の CDC1 受信・状態配信と、`atd_rc_input` の Jetson 側役割処理、Notebook のプロポ監視・設定 UI を追加した。受信 node は USB 属性・固有 serial・if02 を照合し、`INFO` / `STREAM ON` と、対応版に限り JPC1 で校正要求を送信する。JPX1 の CRC・範囲・seq・時刻と S.BUS の進行を検査し、受信時刻を保った typed telemetry と監視状態を配信する。Pico が複数ある場合は明示選択が必要。別 node の `atd_joy_drive` が有効な受信機・操作権スイッチの HOST 選択・新しい中立の Joy 入力を確認してから CDC0 に手動指令を送る。操作権スイッチを戻すと Pico が受信機の CH1／CH2 へ切り替える。[起動と切替](bringup.md#dualsense-で手動走行する)
 
 UI はraw値（0〜2047）とPWM相当値（µs）、USB・S.BUS・操作経路・電源・異常・カウンタを表示する。既定はCH1〜CH6で、6／10／16ch表示を選択・Notebookのブラウザに保持する。役割が高いCHにあれば表示数を自動で広げる。受信・ROS・APIは全16chを保持し、10chへの変更で型定義を変えない。表示数は利用中の送受信機のch数を自動検出した結果ではない。PWM相当値は参照firmwareの既定値raw172／992／1811→1000／1500／2000µsを区間補間・整数丸め・端点制限した参考表示であり、ESC・サーボの実出力や波形の実測値ではない。役割閾値はraw単位を維持し、欠落・古い入力を中立値で埋めない。
 

@@ -135,4 +135,11 @@ Propo profile は `recording`・`record_mark`・`vgl_trigger`・`auxiliary_1`・
 
 `colcon test --packages-select atd_web_bridge` はキャッシュ鮮度・世代不一致・profile競合、操作割り当ての保存と反映の区別、設定 service の単発要求・timeout 後の状態失効を検証する。Pico は受信済み telemetry 自体の古さ、切断、S.BUS異常、役割 node との入力世代の不一致、固定 CH の編集拒否も検査する。service の単体テストには in-process fake を用い、ROS 通信は行わない。Notebook単体でROSをimportせずWebを起動できる。ROS build/install・DDS/service結合・Jetson/実機は未検証であり、単体テスト通過をこれらの検証済みとは扱わない。
 
+TBLE-04SR の[校正モード](../../../docs/bringup.md#esc-校正tble-04sr)では `POST /esc/prepare` に instance_id と `calibration=tble-04sr` を指定する。Jetson が固定手順を生成し、開始には `POST /esc/request-start` で駆動切り離し確認を要求する。`POST /esc/calibration-check` は試験 ID、instance_id、開始時の permit、step_index（監視のみは null、LED 確認時は現在の段階）を照合する。PWM 値は受け付けない。
+
 ESC 試験専用の起動では、`GET /esc/status`、`POST /esc/prepare`（接続中の instance_id と手順列）、`POST /esc/cancel`（試験 ID）を使う。prepare は Jetson の試験キューへ保存する。出力を開始する操作は Jetson の実行端末が担当する。[手順](../../../docs/bringup.md#タミヤ-esc-の手順試験)
+
+## Pico 校正と次回起動用の設定
+
+- `GET /propo/status` の `board.calibration` は Pico の現在の RAM 値と revision、Flash 世代、未保存の有無を含む。対応版では `POST /propo/calibration` で apply、save、restore、reset を要求できる。bridge と基板の識別情報、revision、受信鮮度、電源、操作経路を検査し、`/vehicle/pico/settings` 経由で実行する。任意のシリアルフレームや走行指令は受け付けない。
+- `GET /vehicle/drive-files` で現在の版を確認する。`POST /vehicle/drive-files` は接続 ID と版を検査し、次回起動用の車両 YAML と FF 表を設定済みの 2 パスへ保存する。走行中の反映やサービス起動は行わない。以前のファイルは同じ ID の `.bak` に保存する。通常の置換エラーと Jetson の電源断を区別する。[保存手順](../../../docs/vehicle_calibration.md#正規化-ff-表と-jetson-への配置)

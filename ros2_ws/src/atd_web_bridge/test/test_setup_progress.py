@@ -104,3 +104,18 @@ def test_checks_overlap_with_available_forward_speed_and_measured_raw(
         assert '実車の速度上限' in status['feedforward']['detail'] and '実車の上限' in status['auto_drive']['detail']
     if ff_state == 'ready' and auto_state == 'pending':
         assert 'CH2 raw' in status['auto_drive']['detail'] and '重なりません' in status['auto_drive']['detail']
+
+
+def test_normalized_table_does_not_require_raw_mapping(tmp_path, documents):
+    auto, table = documents
+    del auto['forward_throttle']
+    table.update(schema='atd.throttle_feedforward.v2', output_unit='normalized_throttle')
+    for point, throttle in zip(table['points'], [.1, .4], strict=True):
+        point['throttle'] = throttle
+    path = tmp_path / 'runs/vehicle'
+    path.mkdir(parents=True)
+    (path / 'auto_drive.yaml').write_text(yaml.safe_dump(auto))
+    (path / 'throttle_feedforward.json').write_text(json.dumps(table))
+    status = steps(tmp_path)
+    assert status['auto_drive']['state'] == status['feedforward']['state'] == 'ready'
+    assert '正規化' in status['auto_drive']['detail']

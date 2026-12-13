@@ -40,6 +40,19 @@ def test_discovery_and_opened_device_identity(tmp_path):
     assert not board.discover_ports(sysfs, dev)
 
 
+STATUS = (b'STATUS mode=AUTO usb=1 vbec_mv=6000 rc1=1500/1 rc2=1500/1 rc3=2000/1 '
+          b'servo=1500 esc=1500')
+
+
+def test_legacy_and_invalid_status():
+    assert board._parse_limits(STATUS) == (1000, 2000)
+    legacy = STATUS + b'; AUTH_CH=5; SERVO_NEUTRAL_US=1500;'
+    assert board._parse_limits(legacy) == (1000, 2000)
+    for ending in (b' PWM_LIMITS=', b' PWM_LIMITS=1000,2000,1600,1950;', b' UNKNOWN;'):
+        with pytest.raises(RuntimeError):
+            board._parse_limits(legacy + ending)
+
+
 class Pico:
     """S の連番は C の seq と独立。firmware同様、最初の C から状態を定期送信する。"""
     def __init__(self, master):
@@ -47,6 +60,7 @@ class Pico:
         self.commands = []
         self.reported = []
         self.path, self.esc = 0, 1500
+        self.limits = (1000, 2000)
         self.rx = 1900
         self.fault = 0
         self.seq = 100
@@ -62,6 +76,10 @@ class Pico:
                 buf += os.read(self.master, 4096)
                 while b'\n' in buf:
                     line, buf = buf.split(b'\n', 1)
+                    if line.rstrip() == b'STATUS':
+                        os.write(self.master, STATUS + b'; AUTH_CH=5; SERVO_NEUTRAL_US=1516; '
+                                 + (b'PWM_LIMITS=1050,1950,%u,%u;\r\n' % self.limits))
+                        continue
                     payload, crc = line.rstrip(b'\r').rsplit(b',', 1)
                     assert int(crc, 16) == binascii.crc_hqx(payload, 65535)
                     protocol, kind, seq, steer, forward, reverse, brake, flags = payload.decode().split(',')
@@ -72,7 +90,8 @@ class Pico:
                         self.path, self.esc = 0, 1500
                     elif self.rx >= 1700 and (self.path == 2 or not any((forward, reverse, brake))):
                         self.path = 2
-                        self.esc = 1500 + (brake or reverse) // 2 - forward // 2
+                        self.esc = (1500 + (brake or reverse) * (self.limits[1] - 1500) // 1000
+                                    - forward * (1500 - self.limits[0]) // 1000)
             if (self.commands and not self.suppress and not (self.suppress_motion_report and self.esc != 1500)
                     and time.monotonic() >= next_status):
                 next_status = time.monotonic() + .05  # Rev6_STATUS_PERIOD_MS
@@ -97,6 +116,14 @@ def link(monkeypatch):
         thread.join(timeout=1)
         os.close(slave)
         os.close(master)
+
+
+def test_read_nonstandard_endpoints_before_arming(link):
+    port, pico = link
+    pico.limits = (1101, 1850)
+    with board.Board(port) as driver:
+        assert driver.esc_limits_us == pico.limits
+        assert not any(cmd[-1] == 3 for cmd in pico.commands)
 
 
 def test_neutral_arm_forward_brake_reverse_and_disable(link):

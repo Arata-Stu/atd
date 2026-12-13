@@ -34,15 +34,26 @@ ros2 launch atd_control control.launch.py min_lookahead_m:=0.35 lookahead_time_s
 
 ## 速度制御のプレビュー
 
-`speed_monitor` は同じ `/planning/status` の目標速度・車体前後速度から、前進を維持する CH2 入力を計算して `/control/speed_status` に配信する。校正で観測した速度範囲内だけで FF 表を線形補間する。目標速度が範囲外のとき、停止目標、後退中は計算値を欠測とし、速度・照合できた手動入力・欠測理由を表示する。
+`speed_monitor` は同じ `/planning/status` の目標速度・車体前後速度から、前進を維持するスロットルを計算して `/control/speed_status` に配信する。校正で観測した速度範囲内だけで FF 表を線形補間する。目標速度が範囲外のとき、停止目標、後退中は計算値を欠測とし、速度・照合できた手動入力・欠測理由を表示する。
 
 低速自動走行の `autonomous` profile では `max_target_speed_mps` を両制御器に渡す。速度制御は目標をこの値までに抑えてから FF・PID を計算し、上限での定常 FF 値を前進側の出力・積分の限界にする。停止周辺の VO の揺らぎ（±0.05 m/s）は先読みと PID の計算で 0 として扱い、速度 status には元の符号付き観測と目標からの実際の誤差を残す。新しい Pico 出力状態で自動走行中と確認できる間だけ PID 履歴を引き継ぐ。手動・待機・制動中、出力状態の途絶、地図・ライン・送信セッション変更時は FF＋P から始める。採用する FF 表は起動時に固定される。[実車出力の校正](../../../docs/vehicle_calibration.md#7-低速自動走行用の出力を校正する)
 
-FF 値に P（目標−推定速度）、I（誤差の台形積分）、D（推定速度の変化率の負値）を加算する。前進速度が上がるほど CH2 raw が小さくなるプロポ設定では各補正の符号を反転する。出力と積分は校正で観測した CH2 範囲を使って制限する。ゲインの初期値は `speed_kp:=40.0`、`speed_ki:=8.0`、`speed_kd:=1.0`。単位はそれぞれ raw/(m/s)、raw/m、raw/(m/s²)。これは比較用の初期値で、実車の同定結果から得たゲインではない。0.5 秒を超す観測間隔、追跡の途切れ・地図／ライン／追跡世代の変化、表更新で積分・微分履歴を初期化する。
+速度表の `schema` と `output_unit` を組で検査し、出力単位を決める。
 
-プロポ CH2 は `/vehicle/pico/telemetry` の 16ch 受信値から取り、速度観測と同時刻か最大 50 ms 前の最新フレームを使う。プロポ手動経路、基板電源、S.BUS 鮮度・状態、fault を確認する。比較する2つの値はどちらも S.BUS raw。プロポの操作を実際に ESC がどう解釈したかを示すには、別途 ESC 状態や実車の観測が必要になる。
+| 速度 FF 表 | 補間・PID の単位 | 自動走行で使う値 |
+| --- | --- | --- |
+| `atd.throttle_feedforward.v1` / `sbus_raw_ch2` | `throttle_raw`。前進で CH2 が減少する場合は PID の符号を反転 | `calculated_raw` を車両 YAML の `forward_throttle` で ESC パルス幅に変換 |
+| `atd.throttle_feedforward.v2` / `normalized_throttle` | `throttle`。前進正で 0 超〜1 の厳密な昇順 | `normalized=true` の `calculated_throttle` をそのまま HOST の前進指令に使用 |
 
-DualSense には Jetson の `/teleop/command`（`source=joy`）の割り当て後の入力を使う。正規化スロットル [-1, 1] と enable ボタンの要求状態を、元の Joy 入力時刻から最大 250 ms まで照合する。同じ元時刻の再配信では鮮度を延ばさない。Notebook では元の入力単位と、3 系列を重ねる正規化・PWM 相当表示を選べる。表示用換算は Rev6 既定の CH2 の端点・中立と HOST 指令の極性を使う。校正表と PID は引き続き CH2 raw で計算する。[速度比較の操作と換算基準](../../../apps/web/README.md#速度制御を手動入力と比較する)
+v2 でも各点の `throttle_raw` と CH2 の増減方向 `direction` を残す。v1 から変換するときは収録時の CH2→ESC 対応を補間し、各点を `(1500 − esc_us) / (1500 − 収録時の前進端µs)` とする。範囲外へは外挿しない。変換元の ID と校正値を `normalization` に保存し、新しい `proposal_sha256` を付ける。v1 ファイルを自動更新する処理はない。
+
+FF 値に P（目標−推定速度）、I（誤差の台形積分）、D（推定速度の変化率の負値）を加算し、表の有効出力域で出力と積分を制限する。比較用の初期ゲインは `speed_kp:=40.0`、`speed_ki:=8.0`、`speed_kd:=1.0`。設定値の単位は順に raw/(m/s)、raw/m、raw/(m/s²) のまま。v2 は各ゲインに表の両端の `Δthrottle / |Δthrottle_raw|` を掛け、正規化単位で計算する。変換が非線形のとき、この一定の換算率では v1 の補正量と完全には一致しない。ゲインは実車で再評価する。0.5 秒を超す観測間隔、追跡の途切れ・地図／ライン／追跡世代の変化、表更新で積分・微分履歴を初期化する。
+
+v2 の `feedforward_throttle`、`p_throttle`、`i_throttle`、`d_throttle` と `calculated_throttle` が実際の計算値。比較用の `feedforward_raw` と `calculated_raw` は表から CH2 を逆引きし、P/I/D の raw 寄与はゲイン換算率と CH2 の向きで戻す。
+
+プロポ CH2 は `/vehicle/pico/telemetry` の 16ch 受信値から取り、速度観測と同時刻か最大 50 ms 前の最新フレームを使う。プロポ手動経路、基板電源、S.BUS 鮮度・状態、fault を確認する。記録されたプロポ CH2 は S.BUS raw のまま表示できる。プロポの操作を実際に ESC がどう解釈したかを示すには、別途 ESC 状態や実車の観測が必要になる。
+
+DualSense には Jetson の `/teleop/command`（`source=joy`）の割り当て後の入力を使う。正規化スロットル [-1, 1] と enable ボタンの要求状態を、元の Joy 入力時刻から最大 250 ms まで照合する。同じ元時刻の再配信では鮮度を延ばさない。Notebook では元の入力単位と、3 系列を重ねる正規化・PWM 相当表示を選べる。表示用換算は Rev6 既定の CH2 の端点・中立と HOST 指令の極性を使う。v2 の正規化出力は CH2 換算を介さずに表示する。PWM 相当表示は実際の出力波形や個別設定を反映しない。[速度比較の操作と換算基準](../../../apps/web/README.md#速度制御を手動入力と比較する)
 
 `manual_source` は Pico の報告と Joy の観測をまとめる。プロポ、HOST、HOST で Joy 入力あり、待機、異常、経路不明を区別する。HOST パケットの生成元を特定する情報は Pico のテレメトリには含まれない。Pico が未記録の bag でも有効な Joy 入力を確認できる。速度フィードバックには VSLAM の推定前後速度を使う。モータ印加電圧由来の RPM 信号は搭載後の応答評価に使う補助観測候補。
 

@@ -49,8 +49,12 @@ public:
       disarm();
       throw std::invalid_argument("自動走行では制動中の再加速と後退指令を受理できません");
     }
+    if (esc_pulse(-quantize(level_)) == 1500) {
+      disarm();
+      throw std::invalid_argument("現在の ESC 端点では制動指令が中立に丸められます");
+    }
     if (!drive_normalized(steering, throttle, false)) {return false;}
-    if (quantize(throttle) < 2) {
+    if (esc_pulse(quantize(throttle)) == 1500) {
       first_forward_.reset();
     } else if (!first_forward_) {
       first_forward_ = latest_report()->report.sequence;
@@ -117,7 +121,7 @@ protected:
       !enabled ? "disable" : manual_write_ ? "manual" :
       drive < 0 ? "brake" : phase() == Phase::arming ? "arm" : "drive",
       steer / 1000., drive / 1000., enabled ? std::optional(1500 + steer / 2) : std::nullopt,
-      enabled ? std::optional(1500 - drive / 2) : std::nullopt};
+      enabled ? std::optional(esc_pulse(drive)) : std::nullopt};
   }
 
 private:

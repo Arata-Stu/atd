@@ -49,13 +49,15 @@ allowed = {
     '/teleop/status': ('GET',), '/teleop/profile': ('GET', 'PUT'),
     '/teleop/reload': ('POST',), '/teleop/configure': ('POST',),
     '/propo/status': ('GET',), '/propo/profile': ('GET', 'PUT'),
+    '/propo/calibration': ('POST',),
     '/propo/reload': ('POST',), '/propo/configure': ('POST',),
     '/vehicle/status': ('GET',), '/vehicle/profile': ('GET', 'PUT'),
     '/vehicle/rpm-calibration': ('GET', 'POST'),
+    '/vehicle/drive-files': ('GET', 'POST'),
     '/vehicle/auto-calibration-input': ('GET',),
     '/recording/status': ('GET',),
     '/esc/status': ('GET',), '/esc/prepare': ('POST',), '/esc/cancel': ('POST',),
-    '/esc/request-start': ('POST',), '/esc/confirm-stopped': ('POST',),
+    '/esc/request-start': ('POST',), '/esc/confirm-stopped': ('POST',), '/esc/calibration-check': ('POST',),
 }
 if path not in allowed or request['method'] not in allowed[path]:
     raise ValueError('Unsupported bridge operation')

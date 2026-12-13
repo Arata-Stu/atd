@@ -207,15 +207,31 @@ public:
     try {
       write(0., 0., false, false);
       received_ = sent_;
-      constexpr std::string_view request = "STATUS\r\n";
-      if (serial_port_.write(request.data(), request.size()) != static_cast<ssize_t>(request.size())) {
-        throw std::runtime_error("Pico に設定確認を送信できません");
-      }
+      reread_on_power_ = false;
+      request_settings();
     } catch (...) {
       close();
       throw;
     }
   }
+
+private:
+  void request_settings()
+  {
+    settings_.reset();
+    requested_at_ = steady_ns();
+    constexpr std::string_view request = "STATUS\r\n";
+    if (serial_port_.write(request.data(), request.size()) != static_cast<ssize_t>(request.size())) {
+      throw std::runtime_error("Pico に設定確認を送信できません");
+    }
+  }
+
+public:
+  int straight_us(int yaml_center) const
+  {
+    return settings_ && settings_->pwm_limits ? settings_->servo_neutral_us : yaml_center;
+  }
+  int forward_min_us() const {return settings_ ? settings_->esc_min() : 1000;}
 
   bool connected() const {return serial_port_.connected();}
   const std::string & serial() const {return serial_;}
@@ -226,7 +242,7 @@ public:
     if (!connected()) {throw std::runtime_error("Pico CDC0 が開いていません");}
     try {
       const auto now = steady_ns();
-      if (!settings_ && now - sent_ >= kFreshNs) {
+      if (!settings_ && now - requested_at_ >= kFreshNs) {
         throw std::runtime_error("Pico の操作権チャンネルとサーボ中立設定を確認できません");
       }
       if (now - received_ >= kFreshNs || (requesting() && now - sent_ >= kFreshNs)) {
@@ -253,7 +269,14 @@ public:
           throw std::runtime_error("Pico の状態シーケンスが途切れました");
         }
         received_ = steady_ns();
-        const bool host = host_selected(report, receiverless_);
+        // 校正可能な電圧を経たら、次の HOST 許可前に現在の RAM を再取得する。
+        if (report.vbec_mv < 1000) {
+          reread_on_power_ = true;
+        } else if (reread_on_power_ && settings_) {
+          reread_on_power_ = false;
+          if (settings_->pwm_limits) {request_settings();}
+        }
+        const bool host = host_selected(report, receiverless_) && report.vbec_mv >= 1000 && settings_.has_value();
         sample_ = BoardSample{report, received_wall, host};
         if (++count > 3) {throw std::runtime_error("CDC0 に古い Pico 状態フレームが滞留しています");}
         lost = lost || !host;
@@ -278,7 +301,7 @@ public:
           phase_ = Phase::idle;
         }
       }
-      if (buffer_.size() > 192) {throw std::runtime_error("Pico 状態フレームが長すぎます");}
+      if (buffer_.size() > 511) {throw std::runtime_error("Pico 状態フレームが長すぎます");}
       auto result = sample_;
       if (result) {result->host = result->host && !lost && settings_.has_value();}
       return result;
@@ -335,6 +358,7 @@ public:
   }
 
 protected:
+  int esc_pulse(int milli) const {return settings_ ? settings_->esc_pulse(milli) : 1500 - milli / 2;}
   enum class Phase {idle, disarming, arming, active};
   bool requesting() const {return phase_ == Phase::arming || phase_ == Phase::active;}
 
@@ -349,8 +373,10 @@ protected:
       {
         throw std::invalid_argument("Joy の操舵・スロットルは −1〜1 を指定してください");
       }
-      if (manual && settings_->servo_neutral_us != 1500) {
-        const int pulse = std::clamp(settings_->servo_neutral_us + quantize(steering) / 2, 1000, 2000);
+      if (settings_->pwm_limits || (manual && settings_->servo_neutral_us != 1500)) {
+        const int center = manual ? settings_->servo_neutral_us : 1500;
+        const int pulse = std::clamp(center + quantize(steering) / 2,
+          settings_->servo_min(), settings_->servo_max());
         steering = (pulse - 1500) / 500.;
       }
       write(steering, throttle, true, throttle < 0.);
@@ -386,7 +412,8 @@ private:
   Phase phase_{Phase::idle};
   std::optional<BoardSample> sample_;
   std::optional<DriveSettings> settings_;
-  int64_t received_{}, sent_{};
+  int64_t received_{}, sent_{}, requested_at_{};
+  bool reread_on_power_{};
   uint32_t sequence_{};
   bool short_write_{};
   bool receiverless_{};

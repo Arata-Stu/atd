@@ -45,3 +45,13 @@
   .esc-step-header, .esc-steps li { grid-template-columns: 25px minmax(70px, 1.4fr) minmax(43px, .7fr) minmax(46px, .8fr); }
   .esc-row-actions { grid-column: 2/-1; }
 }
+.esc-page .tabs { margin-bottom: 16px; }
+.esc-points { list-style: decimal inside; padding: 0; font-size: 13px; font-variant-numeric: tabular-nums; }
+.esc-points li { padding: 12px; border-bottom: 1px solid var(--line); }
+.esc-points li[aria-current], .esc-point { background: #ebf5f0; color: #175737; border-radius: 8px; }
+.esc-points span { float: right; font-size: 12px; }
+.esc-points p { margin: 5px 0 0; }
+.esc-isolation { display: flex; gap: 10px; align-items: center; padding: 10px; background: #fff4dc; color: #784818; font-size: 13px; }
+.esc-isolation input { width: auto; flex: none; }
+.esc-point { padding: 12px; margin-bottom: 10px; }
+.esc-form-actions a { font-size: 12px; align-self: center; color: #246344; }

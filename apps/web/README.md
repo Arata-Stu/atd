@@ -110,6 +110,12 @@ Notebook の [自己位置検証](http://127.0.0.1:8766/#localization) を開き
 
 操作元は Pico が報告した経路と `/teleop/command` の入力を照合する。プロポ経路でも DualSense を操作した時刻には両方の入力が見える。HOST 経路で Joy を観測した場合、Pico のテレメトリから確認できるのは HOST 経路が有効だったところまで。Joy だけを記録した bag では正規化スロットルを表示し、操作経路は不明とする。[速度制御の計算条件](../../ros2_ws/src/atd_control/README.md)
 
+### Pico 校正と Jetson の既定ファイル
+
+「コントローラ → プロポ・Pico → 受信機の PWM 校正」で入力 3 点・不感帯・直進位置・出力端点を編集する。下書き、RAM の一時設定、Flash の保存値は別々に扱う。設定変更は USB 給電を維持し、走行用 ESC/BEC を切ってから行う。保存結果を照合するまでは電源を維持する。受信機だけの手動操作は Pico 内で完結する。
+
+「車両校正 → 自動走行の出力校正」で既存 YAML を読み込み、収録時の校正を使って FF 表を正規化できる。FF 表を選択して YAML を生成すると「Jetson の保存状態を確認」が表示される。配置操作は次回起動用の設定を 2 ファイル一緒に保存する。現在の速度比較に使う「ライブ」の操作とは適用時期が異なる。[測定・設定・保存手順](../../docs/vehicle_calibration.md#収録前に-pwm-の基準を合わせる)
+
 ## Map
 
 「地図とライン」の右欄「地図を編集する準備」から各工程を開ける。完了した工程にはチェック、次に進める工程には濃い緑のボタンが付く。前工程待ちはグレー、実行中は青で表示する。
@@ -187,7 +193,7 @@ bag 受信を中止したり通信が切れたりした場合は、同じ bag �
 
 ### 手動走行の操作元と PWM を確認する
 
-「コントローラ → プロポ」の役割配置では、Pico が報告した操作権チャンネルを「プロポ／Jetson 切替」と表示する。標準車両では CH5 を使う。操作権チャンネルと手動操舵の中立 PWM は [Pico のビルド設定](../../ros2_ws/src/atd_vehicle_interface/firmware/pico_rev6/README.md#操作権と手動操舵の設定)で変更する。
+「コントローラ → プロポ」の役割配置では、Pico が報告した操作権チャンネルを「プロポ／Jetson 切替」と表示する。標準車両では CH5 を使う。操作権チャンネルは [Pico のビルド設定](../../ros2_ws/src/atd_vehicle_interface/firmware/pico_rev6/README.md#ビルド時の設定) で変更する。直進 PWM は受信機の校正画面で設定する。
 
 Jetson で `./scripts/bringup.sh joy-drive` を起動し、Notebook の [コントローラ](http://127.0.0.1:8766/#input) を開く。Joy とプロポのどちらの設定タブでも、操作権スイッチの位置、Pico が選んだ経路、割り当て後の DualSense の操舵・スロットル、サーボ・ESC の基板報告値を同じ画面で確認できる。
 
@@ -276,7 +282,7 @@ Input は Jetson に Bluetooth 接続した DualSense の生入力・正規化�
 
 Jetson 側の「記録の開始・停止」「予備1」「予備2」は CH3〜CH16 のうち操作権を除くチャンネルへ割り当てられ、初期値は全て未割り当て。低側・高側の raw 閾値、反転、位置の確認時間を設定できる。使用するプロポが送信できるCHを選ぶ。設定開始 → 保存 → 再読込 → 操作要求を再開の順で反映し、保存先は `/data/results/runs/input/propo.yaml`。既存の version 1 の設定も利用できる。設定開始は役割イベントだけを停止し、Pico の基本手動操作は継続する。再開には正常で新鮮な RC 入力が必要で、現在のスイッチ位置を基準に取り直す。通常は安定した低側→高側で記録開始要求、高側→低側で停止要求となる。中間位置とチャタリングでは要求を出さない。予備2枠は状態表示のみ。記録要求は `/rc/events` から `atd_recording` へ渡し、Joyと同じ記録セッションを開始・停止する。
 
-`atd_vehicle_interface` は Rev6 の監視用 CDC1 / if02 を USB 属性と Pico 固有 serial で識別し、`INFO` と `STREAM ON` だけを送信する。複数 Pico があれば自動選択せず、`./scripts/bringup.sh input pico_serial:=<ID>` で選ぶ。必要なら `pico_sensor_path:=/dev/serial/by-id/<CDC1>`・`pico_config:=<YAML>`・`rc_profile:=<YAML>` を指定できる。DualSense で実際に運転する場合は Jetson の `joy-drive` または `manual` を起動し、操作権スイッチが HOST のときに別 node から CDC0 / if00 へ操作値を送る。firmware ソースは [Pico firmware](../../ros2_ws/src/atd_vehicle_interface/firmware/pico_rev6/README.md) として同じ ROS package 内で Git 管理する。詳細は [Pico 受信](../../ros2_ws/src/atd_vehicle_interface/README.md)、[プロポ役割](../../ros2_ws/src/atd_rc_input/README.md)、[要件3.10節](../../docs/project_requirements.md#310-rev6-pico-firmware-の確認2026-11-18)を参照する。ホスト検証と Jetson Docker・実 USB・実機の確認は別である。
+`atd_vehicle_interface` は Rev6 の監視用 CDC1 / if02 を USB 属性と Pico 固有 serial で識別し、`INFO` と `STREAM ON` を送信する。v0.3.0-cal には JPC1 の読出しと条件付きの設定変更を行う。複数 Pico があれば自動選択せず、`./scripts/bringup.sh input pico_serial:=<ID>` で選ぶ。必要なら `pico_sensor_path:=/dev/serial/by-id/<CDC1>`・`pico_config:=<YAML>`・`rc_profile:=<YAML>` を指定できる。DualSense で実際に運転する場合は Jetson の `joy-drive` または `manual` を起動し、操作権スイッチが HOST のときに別 node から CDC0 / if00 へ操作値を送る。firmware ソースは [Pico firmware](../../ros2_ws/src/atd_vehicle_interface/firmware/pico_rev6/README.md) として同じ ROS package 内で Git 管理する。詳細は [Pico 受信](../../ros2_ws/src/atd_vehicle_interface/README.md)、[プロポ役割](../../ros2_ws/src/atd_rc_input/README.md)、[要件3.10節](../../docs/project_requirements.md#310-rev6-pico-firmware-の確認2026-11-18)を参照する。ホスト検証と Jetson Docker・実 USB・実機の確認は別である。
 
 ## rosbagの記録状態
 
@@ -328,5 +334,7 @@ Docker の Web 用 Python は `docker/python/web/` の独立した uv project / 
 ローカルの API・保存競合・capture の資産整合と成功条件・geometry・worker・SSH 引数・入力 profile の単体テスト、実際の QP / IQP solver を使う小規模閉路テスト、frontend の型検査・build を確認した。teleop の C++ 単体検証、役割設定・bridge/API の単体テスト、疑似 Jetson データを使ったブラウザの保存・再読込・要求出力再開も確認した。車両配置のnull・単位換算・保存競合・適用判定、純粋C++のTF計算と、疑似APIによる上面／側面の寸法選択・保存・通信断時の編集保持も確認した。実 GPU と実 bag による地図作成・localize・点群取得、ROS package の build / install・型生成・service 結合、Docker image build、実 SCP、Bluetooth / evdev、実走行は未検証であり、対象機で別に確認する。
 
 ## ESC 試験
+
+「ESC 校正」は TBLE-04SR のハイポイント登録用。電源を切ってピニオンを外し、車体を固定する。DualSense は不要。プロポの HOST 許可と本体の SET 操作は必要。予約後、各段階で基板報告と本体 LED を確認する。[手順と中止条件](../../docs/bringup.md#esc-校正tble-04sr)
 
 Studio の [ESC 試験](http://127.0.0.1:8766/#esc) で前進・制動・停止確認・中立・後退を順番に配置し、出力と時間を設定する。Jetson で `atd bringup esc-trial` を起動すると、Notebook で予約内容を確認して「試験を開始」を押せる。目視モードでは実車の駆動輪が停止したことを確認して UI の「車両の停止を確認」を押す。基板報告 PWM、指令、推定 ESC 状態と履歴も同じ画面で確認できる。[準備・操作手順](../../docs/bringup.md#タミヤ-esc-の手順試験)

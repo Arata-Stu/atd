@@ -10,6 +10,8 @@
 
 `JoyDriveStatus` は手動走行 node が受けた CDC0 の基板報告と、その node の操作状態を保持する。`has_report` のあるフレームには 操作権スイッチの受信値、サーボ・ESC の出力パルス幅 [µs]、Pico の経路・異常・連番が入る。`joy_active` は HOST 経路を確立した DualSense 手動走行の状態。`header.stamp` は直近の基板報告のホスト受信時刻である。
 
+`PicoSettings` は USB CDC1 の受信機・PWM 校正用サービス。基板の接続 ID、serial、revision と操作名を検査し、apply のときだけ raw 各軸 3 点、不感帯 2 点、サーボ 3 点、ESC 2 点を受け取る。電源条件を確認して変更し、別の GET で照合した結果を返す。現在の設定は `/vehicle/pico/status` から取得する。
+
 `PicoTelemetry` は Rev6 の監視用 USB CDC1 で受信した全16ch raw（0〜2047）と基板状態。UI は既定で6chを表示し、10／16chへ切り替えられる。PWM相当のµs表示はrawからの参考換算で、message内の値や実出力とは区別する。`header.stamp` は新しいフレームを受理したホスト受信時刻、`instance_id` は接続・基板再起動の世代、`serial` はUSB固有ID。`rc_valid` は受信時点の判定なので、下流でも元stamp・S.BUSの進行・flagsと期限を検査する。配信時刻の更新で古い入力を延命しない。制御指令や最終走行許可を表す型ではない。
 
 `LocalizationStatus` は地図 ID、cuVSLAM 地図と HDMap の SHA256、実行セッション、追跡状態と世代を一緒に配信する。`state == "tracking"` のとき、`header.stamp` は車体姿勢・前後速度 [m/s]・ヨーレート [rad/s] の観測時刻になる。地図の照合や追跡を待っている間は位置・速度を使用しない。軌跡を描く場合はセッション・世代が変わったところで区切る。[自己位置推定の操作](../../../docs/bringup.md#プロポ手動走行中に自己位置を確認する)
@@ -20,4 +22,4 @@
 
 `ControlStatus` は追従計算の観測結果を同じ地図・セッション・元時刻に対応付ける。Pure Pursuit は後輪軸からの先読み距離、目標座標、左正の曲率を配信する。実測ホイールベースがあるサンプルで `has_steering` が立ち、等価前輪舵角 [rad] を参照できる。[controller の仕様](../atd_control/README.md)
 
-`SpeedControlStatus` は同じ planner 元時刻の目標・推定速度、速度 FF＋PID の計算 CH2、プロポの実 CH2、DualSense の正規化スロットルを保持する。`valid` は計算候補、`has_speeds` は速度観測、`has_propo` と `has_joy` は各入力の有効性を表す。`manual_source` には Pico の経路と Joy の観測状態を格納する。`SetSpeedTable` は校正表の選択・保存に使用する。[速度制御の仕様](../atd_control/README.md#速度制御のプレビュー)
+`SpeedControlStatus` は同じ planner 元時刻の目標・推定速度、速度 FF＋PID の出力（v1 は CH2 raw、v2 は正規化スロットルと CH2 参考値）、プロポの実 CH2、DualSense の正規化スロットルを保持する。`valid` は計算候補、`has_speeds` は速度観測、`has_propo` と `has_joy` は各入力の有効性を表す。`manual_source` には Pico の経路と Joy の観測状態を格納する。`SetSpeedTable` は校正表の選択・保存に使用する。[速度制御の仕様](../atd_control/README.md#速度制御のプレビュー)

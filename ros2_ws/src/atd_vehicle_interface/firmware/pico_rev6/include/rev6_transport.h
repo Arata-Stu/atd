@@ -6,8 +6,9 @@
 #include <stdint.h>
 
 #define REV6_LINE_CAPACITY 96U
+#define REV6_CONFIG_LINE_CAPACITY 128U
 typedef struct {
-  char text[REV6_LINE_CAPACITY];
+  char text[REV6_CONFIG_LINE_CAPACITY];
   size_t length;
   bool dropping;
 } rev6_line_t;

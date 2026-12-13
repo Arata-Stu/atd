@@ -116,3 +116,47 @@ def test_ui_stop_confirmation_is_bound_to_the_running_step(session, monkeypatch)
         local.update(key, esc_state='stopped_braking')
         assert not client.post('/api' + path, json=body).is_success
         local.finish(key, 'succeeded')
+
+
+def test_calibration_is_fixed_and_bound_to_current_point(session, monkeypatch):
+    client, node = session
+    payload = dict(instance_id='this-jetson', calibration='tble-04sr')
+    prepare = '/api/esc/prepare'
+    assert not client.post(prepare, json=dict(payload, steps=[])).is_success
+    assert not client.post(prepare, json=dict(payload, calibration='other')).is_success
+    trial = client.post(prepare, json=payload).json()['trial']
+    assert trial['calibration'] == 'tble-04sr'
+    assert [s['action'] for s in trial['steps']] == ['neutral', 'forward', 'brake', 'neutral']
+    local = type(node.esc_trials)(node.esc_trials.root)
+    key = trial['id']
+    with pytest.raises(ValueError):
+        local.claim(key)
+    with local.arm_ui_start(key) as permit:
+        start = dict(instance_id='this-jetson', id=key, permit=permit)
+        assert not client.post('/api/esc/request-start', json=start).is_success
+        assert client.post('/api/esc/request-start', json=dict(start, isolated=True)).is_success
+        local.claim(key, permit=permit)
+        path = '/api/esc/calibration-check'
+        assert repr('/esc/calibration-check') in REMOTE
+        body = dict(start, step_index=None)
+        assert client.post(path, json=body).is_success
+        local.update(key, step_index=0, pwm_us=1500, requested_pwm_us=1500, esc_limits_us=[1101, 1850],
+                     pwm_observed=False, feedback_sequence=1)
+        body['step_index'] = 0
+        assert not client.post(path, json=body).is_success
+        current = local.update(key, pwm_observed=True, feedback_sequence=2)['trial']
+        for invalid in [dict(permit='old'), dict(step_index=True), dict(step_index=1), dict(id='other'),
+                        dict(instance_id='other'), dict(throttle=1.)]:
+            assert not client.post(path, json={**body, **invalid}).is_success
+        with monkeypatch.context() as patch:
+            patch.setattr('atd_esc_trials.store.time.time', lambda: current['feedback_at'] + 1)
+            assert not client.post(path, json=body).is_success
+        assert client.post(path, json=body).json()['trial']['confirmed_point'] == 0
+        local.update(key, step_index=1, pwm_us=1000, requested_pwm_us=1000, feedback_sequence=3)
+        assert not client.post(path, json=body).is_success
+        assert not client.post(path, json=dict(body, step_index=1)).is_success
+        local.update(key, pwm_us=1101, requested_pwm_us=1101, feedback_sequence=4)
+        assert client.post(path, json=dict(body, step_index=1)).is_success
+        local.cancel(key)
+        assert not client.post(path, json=dict(body, step_index=1)).is_success
+        local.finish(key, 'cancelled')

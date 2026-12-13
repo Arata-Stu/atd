@@ -60,6 +60,12 @@ if(BUILD_TESTING)
   target_compile_features(test_auto_drive_ros PRIVATE cxx_std_20)
   target_link_libraries(test_auto_drive_ros auto_drive_component yaml-cpp nlohmann_json::nlohmann_json)
   add_test(NAME auto_drive_ros COMMAND test_auto_drive_ros)
+  add_executable(test_auto_calibration test/test_auto_calibration.cpp)
+  target_compile_features(test_auto_calibration PRIVATE cxx_std_20)
+  target_compile_options(test_auto_calibration PRIVATE -UNDEBUG)
+  target_include_directories(test_auto_calibration PRIVATE include ${atd_control_INCLUDE_DIRS})
+  target_link_libraries(test_auto_calibration PRIVATE yaml-cpp nlohmann_json::nlohmann_json)
+  add_test(NAME auto_calibration COMMAND test_auto_calibration)
   add_executable(test_joy_modes test/test_joy_modes.cpp)
   target_compile_features(test_joy_modes PRIVATE cxx_std_20)
   target_compile_options(test_joy_modes PRIVATE -UNDEBUG)
@@ -78,6 +84,13 @@ if(BUILD_TESTING)
   target_compile_features(test_pico_serial PRIVATE cxx_std_20)
   target_include_directories(test_pico_serial PRIVATE include)
   add_test(NAME pico_serial COMMAND test_pico_serial)
+  add_executable(test_pico_settings test/test_pico_settings.cpp
+    firmware/pico_rev6/src/rev6_config.c firmware/pico_rev6/src/rev6_core.c
+    firmware/pico_rev6/src/rev6_transport.c firmware/pico_rev6/src/jpbb_protocol.c)
+  target_compile_features(test_pico_settings PRIVATE cxx_std_20 c_std_11)
+  target_compile_options(test_pico_settings PRIVATE -UNDEBUG)
+  target_include_directories(test_pico_settings PRIVATE include firmware/pico_rev6/include)
+  add_test(NAME pico_settings COMMAND test_pico_settings)
   add_test(NAME pico_firmware_host COMMAND "${CMAKE_COMMAND}" -E env
     "CC=${CMAKE_C_COMPILER}"
     "JPBB_PICO_TEST_BUILD_DIR=${CMAKE_CURRENT_BINARY_DIR}/firmware-host-tests"

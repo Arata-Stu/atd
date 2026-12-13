@@ -51,7 +51,7 @@ def load_table(store, proposal_sha256):
 
 
 def _summary(doc):
-    return {k: doc[k] for k in ('run_id', 'bag', 'proposal_sha256', 'speed_min_mps', 'speed_max_mps', 'direction')}
+    return {k: doc[k] for k in ('run_id', 'bag', 'proposal_sha256', 'speed_min_mps', 'speed_max_mps', 'direction', 'output_unit')}
 
 
 def _save_table(store, doc):
@@ -79,6 +79,11 @@ def tables(request: Request):
             issues.append(f'{path.name}: {error}')
     return dict(items=sorted(items, key=lambda item: (item['run_id'], item['proposal_sha256'])),
                 issues=issues, defaults=asdict(_core('atd_control', 'speed').PIDConfig()))
+
+
+@router.get('/speed/tables/{proposal_sha256}')
+def get_table(request: Request, proposal_sha256: str):
+    return load_table(request.app.state.store, proposal_sha256)
 
 
 @router.post('/speed/tables')

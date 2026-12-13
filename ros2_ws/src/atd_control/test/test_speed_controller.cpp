@@ -14,6 +14,28 @@ int main()
     {"points", {{{"speed_mps", .2}, {"throttle_raw", 950}}, {{"speed_mps", .8}, {"throttle_raw", 830}}}}};
   const auto table = SpeedTable::from_json(doc);
   if (table.interpolate(1.) || table.bounds(.1)) {return 1;}
+  auto normalized_doc = doc;
+  normalized_doc["schema"] = "atd.throttle_feedforward.v2";
+  normalized_doc["output_unit"] = "normalized_throttle";
+  normalized_doc["points"][0]["throttle"] = .05;
+  normalized_doc["points"][1]["throttle"] = .17;
+  const auto normalized = SpeedTable::from_json(normalized_doc);
+  SpeedPID normalized_pid;
+  normalized_pid.limit = .65;
+  const auto command = normalized_pid.update(normalized, 1, .5, .25);
+  if (!normalized.normalized() || normalized == table || std::abs(command.feedforward - .11) > 1e-9 ||
+    std::abs(command.p - .01) > 1e-9 || std::abs(command.output - .12) > 1e-9 ||
+    std::abs(normalized.raw_for(command.output) - 880.) > 1e-9) {return 10;}
+  const auto capped_cmd = normalized_pid.update(normalized, 100'000'001, .65, 0.);
+  if (!capped_cmd.saturated || !capped_cmd.forward_output_limited || capped_cmd.i != 0. ||
+    std::abs(capped_cmd.output - .14) > 1e-9) {return 11;}
+  for (const auto invalid : {-.1, 0., .05, 1.01}) {
+    normalized_doc["points"][1]["throttle"] = invalid;
+    try {
+      SpeedTable::from_json(normalized_doc);
+      return 12;
+    } catch (const std::invalid_argument &) {}
+  }
   for (const int direction : {-1, 1}) {
     SpeedTable signed_table = table;
     signed_table.direction = direction;

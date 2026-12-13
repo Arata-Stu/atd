@@ -83,8 +83,9 @@ Input input(const Message & message)
       msg.has_speeds = message.has_speeds;
       msg.estimated = message.estimated_speed_mps;
       msg.target = message.target_speed_mps;
-      msg.ff = message.feedforward_raw;
-      msg.raw = message.calculated_raw;
+      msg.normalized = message.normalized;
+      msg.ff = msg.normalized ? message.feedforward_throttle : message.feedforward_raw;
+      msg.output = msg.normalized ? message.calculated_throttle : message.calculated_raw;
       msg.run = message.calibration_run_id;
       msg.proposal = message.proposal_sha256;
     }

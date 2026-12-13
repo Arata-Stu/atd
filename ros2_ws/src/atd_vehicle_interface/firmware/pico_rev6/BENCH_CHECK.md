@@ -6,13 +6,16 @@
 | --- | --- | --- |
 | 無通電 | BEC、3.3 V、GND間の短絡なし／実装の極性正常 | 未測定 |
 | USBのみ | USB 2 CDC列挙、CDC0 PING→PONG、CDC1 INFO、BEC端子に給電されない | 未実施 |
-| 本体LED／USBのみ | v0.2.0-ledのINFO応答、短く2回ずつ点滅、CDC1 LEDでUSB_LINKとpower_ready=0 | 未実施 |
+| 本体LED／USBのみ | v0.3.0-cal の INFO 応答、短く2回ずつ点滅、CDC1 LED で USB_LINK と power_ready=0 | 未実施 |
+| 校正の一時適用 | USB 給電を維持し BEC を切る。JPC1 の RAM 適用後に GET、STATUS、INFO が一致し、未保存の変更は再起動で消える | 未実施 |
+| 校正の保存 | SAVE の応答・世代を確認。再起動後も値が一致し、同じ設定の再保存で正常時の世代は変わらない | 未実施 |
+| 通電中の校正拒否 | BEC 通電中は GET のみ成功し、変更系は拒否され、PWM と保存値を維持 | 未実施 |
 | 本体LED／制御・異常 | プロポ制御＝0.5秒交互、USB制御＝0.9秒点灯、SBUS喪失・HOST timeout・BEC成立後の喪失＝高速点滅。LEDコマンドはPWMを変えない | 未実施 |
 | BECのみ | Picoと受信機起動、Jetsonなしで手動PWM、発熱・電圧を記録 | 未実施 |
 | USB+BEC | 双方電源・単独切替時の電圧波形、逆流・異常発熱なし | 未実施 |
 | GPIO対応 | UV_GOOD物理12番＝GP9。IMU/RPM端子電圧を確認 | 未実施 |
 | 起動・RESET・BOOTSEL | サーボ／ESC端子の起動異常パルスなし。パルス停止と中立を区別 | 未実施 |
-| PWM | 端子側の周期10 ms、High幅1000/1500/2000 µs、両chの極性 | 未測定 |
+| PWM | 端子側の周期10 ms、設定した最小・中立・最大の High 幅、両chの極性。プロポと HOST が同じ PWM を指令したときの波形を照合 | 未測定 |
 | プロポ校正 | CH1/2方向、操作権スイッチ（標準 CH5）の2位置と割当、SBUS端点を記録 | 未実施 |
 | 受信機喪失 | 手動／HOSTそれぞれで送信機OFF、受信機線断、failsafe flag、50 ms timeout | 未実施 |
 | USB異常 | unplug、bus reset、suspend/resume後に旧走行が再開せず、中立再armが必要 | 未実施 |

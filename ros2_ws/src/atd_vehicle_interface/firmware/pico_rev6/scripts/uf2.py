@@ -17,14 +17,14 @@ MAGIC_END = 0x0AB16F30
 FAMILY_RP2040 = 0xE48BFF56
 FAMILY_FLAG = 0x00002000
 FLASH_BASE = 0x10000000
-FLASH_SIZE = 2 * 1024 * 1024
+FLASH_SIZE = 2 * 1024 * 1024 - 2 * 4096  # last two sectors hold JPC1 settings
 PAYLOAD = 256
 BLOCK = 512
 
 
 def encode(binary: bytes) -> bytes:
     if not 256 <= len(binary) <= FLASH_SIZE:
-        raise ValueError("binary must contain boot2 and fit original Pico's 2 MiB flash")
+        raise ValueError("binary must contain boot2 and leave the last 8 KiB for JPC1")
     count = (len(binary) + PAYLOAD - 1) // PAYLOAD
     blocks = []
     for index in range(count):
@@ -38,7 +38,7 @@ def encode(binary: bytes) -> bytes:
 
 def verify(binary: bytes, uf2: bytes) -> None:
     if not 256 <= len(binary) <= FLASH_SIZE:
-        raise ValueError("binary size outside original Pico flash bounds")
+        raise ValueError("binary size outside Rev6 application flash bounds")
     count = (len(binary) + PAYLOAD - 1) // PAYLOAD
     if len(uf2) != count * BLOCK:
         raise ValueError("UF2 block count/size mismatch")

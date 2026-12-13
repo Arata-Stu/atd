@@ -1,6 +1,7 @@
 """Jetson-local immutable trial plans, exclusive execution and observation log."""
 import contextlib
 import fcntl
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -9,7 +10,7 @@ import tempfile
 import time
 import uuid
 
-from .model import validate_steps
+from .model import CALIBRATION_LINK_S, calibration_pwm, calibration_steps, validate_steps
 
 class TrialStore:
     def __init__(self, root=None):
@@ -95,14 +96,19 @@ class TrialStore:
             return {'trial': trial}
 
     def prepare(self, steps):
-        normalized = validate_steps(steps)
+        return self._prepare(validate_steps(steps))
+
+    def prepare_calibration(self):
+        return self._prepare(calibration_steps(), calibration='tble-04sr')
+
+    def _prepare(self, normalized, **metadata):
         with self._lock():
             current = self._current()
             if current and current['status'] in ('queued', 'running', 'cancel_requested'):
                 raise ValueError('予約中または実行中の試験があります')
             trial = dict(id=uuid.uuid4().hex, created_at=time.time(), status='queued',
                          steps=normalized, step_index=None, esc_state='unknown', throttle=None,
-                         pwm_us=None, message='Jetson の試験セッションで手順を確認しています')
+                         pwm_us=None, message='Jetson の試験セッションで手順を確認しています', **metadata)
             self._record(trial)
             self._save(self.root / 'latest.json', trial['id'])
             return {'trial': trial}
@@ -146,17 +152,48 @@ class TrialStore:
                         self.lease.close()
                         self.lease, self.armed_id = None, None
 
-    def request_ui_start(self, key, permit):
+    def request_ui_start(self, key, permit, *, isolated=False):
         with self._lock():
             trial = self._require(key)
             armed = trial.get('ui_start')
             if trial['status'] != 'queued' or not armed or permit != armed['permit']:
                 raise ValueError('Jetson の有効な試験セッションを確認できません')
+            if trial.get('calibration') and armed['requested']:
+                raise ValueError('校正開始はすでに受け付けています')
+            if trial.get('calibration') and isolated is not True:
+                raise ValueError('校正にはモーターから駆動系を切り離したことの確認が必要です')
             if not armed['requested']:
                 armed['requested'] = True
                 trial['message'] = 'Jetson が開始要求を受け付けました'
                 self._record(trial)
             return {'trial': trial}
+
+    def calibration_check(self, key, permit, step_index=None):
+        """開始した画面だけから監視継続・現在の LED 確認を受ける。出力値は受け取らない。"""
+        with self._lock():
+            trial = self._require(key)
+            now = time.monotonic()
+            if (trial['status'] != 'running' or trial.get('calibration') != 'tble-04sr'
+                    or not isinstance(permit, str)
+                    or hashlib.sha256(permit.encode()).hexdigest() != trial.get('calibration_owner')
+                    or not 0 <= now - trial['monitor_at'] < CALIBRATION_LINK_S):
+                raise ValueError('校正を開始した画面と有効なセッションを確認してください')
+            if step_index is not None:
+                targets = calibration_pwm(trial.get('esc_limits_us'))
+                if (type(step_index) is not int or not 0 <= step_index < 3
+                        or trial.get('step_index') != step_index or not self._feedback_fresh(trial)
+                        or trial.get('pwm_observed') is not True
+                        or trial.get('pwm_us') != targets[step_index]
+                        or trial.get('requested_pwm_us') != targets[step_index]):
+                    raise ValueError('現在の校正段階と新しい PWM 一致報告が必要です')
+                trial['confirmed_point'] = step_index
+            trial['monitor_at'] = now
+            if step_index is None:
+                self._save(self.root / (key + '.json'), trial)
+            else:
+                self._record(trial)
+            trial['feedback_stale'] = not self._feedback_fresh(trial)
+            return {'trial': trial, 'enabled': True}
 
     def request_ui_stop_confirmation(self, key, step_index):
         with self._lock():
@@ -177,6 +214,8 @@ class TrialStore:
             if trial['status'] != 'queued':
                 raise ValueError('この試験は開始できません')
             if permit is None:
+                if trial.get('calibration'):
+                    raise ValueError('ESC 校正は start_source:=ui で開始してください')
                 if self.lease is not None or trial.get('ui_start'):
                     raise ValueError('この試験は開始できません')
                 lease = self._lease()
@@ -189,6 +228,9 @@ class TrialStore:
                 lease = self.lease
             try:
                 trial.pop('ui_start', None)
+                if trial.get('calibration'):
+                    trial.update(calibration_owner=hashlib.sha256(permit.encode()).hexdigest(),
+                                 monitor_at=time.monotonic())
                 trial.update(status='running', ui_visual_stop=ui_visual_stop, message='Jetson で試験を開始しました')
                 self._record(trial)
             except BaseException:
@@ -215,7 +257,8 @@ class TrialStore:
         if self.claimed_id != key or self.lease is None:
             raise ValueError('この端末は試験の実行者ではありません')
         if {'id', 'status', 'steps', 'created_at', 'updated_at', 'state_history',
-                'ui_start', 'ui_visual_stop', 'ui_stopped_step'} & fields.keys():
+                'ui_start', 'ui_visual_stop', 'ui_stopped_step', 'calibration',
+                'calibration_owner', 'monitor_at', 'confirmed_point'} & fields.keys():
             raise ValueError('試験の識別情報・手順は変更できません')
         return self._require(key)
 

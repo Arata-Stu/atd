@@ -2,7 +2,7 @@
 
 JPBB Rev6 Pico の USB CDC1（センサ側、interface `02`）から `JPX1,T` を受け取る C++20 component / standalone node。常に全16ch・電圧・受信品質・基板が報告した操作経路・fault・RPM生情報を保持し、6ch／10chプロポで同じ受信経路を使う。UIは6／10／16ch表示を選択し、rawとPWM相当µsを併記する。µsは参照firmwareの既定校正による表示用換算で、Picoから取得した実出力値や波形測定値ではない。Pico の基本的な手動操作はこの node や Jetson に依存しない。
 
-テレメトリ node が CDC1 に送るのは `INFO` と `STREAM ON`。DualSense 手動走行の `joy_drive` と自動走行の `auto_drive` は C++ ノードで、制御用 CDC0 を使う。firmware の編集元はこの package の [firmware/pico_rev6/](firmware/pico_rev6/README.md) に同梱する。
+テレメトリ node は CDC1 に `INFO` と `STREAM ON` を送る。v0.3.0-cal では JPC1 で校正を読み取り、電源条件を満たした時だけ変更を受け付ける。DualSense 手動走行の `joy_drive` と自動走行の `auto_drive` は C++ ノードで、制御用 CDC0 を使う。firmware の編集元はこの package の [firmware/pico_rev6/](firmware/pico_rev6/README.md) に同梱する。
 
 firmware は独立した CMake project で、通常の `colcon build` は ROS node だけを build する。小さい firmware のソース・テスト・説明は `share/atd_vehicle_interface/firmware/pico_rev6/` にも install し、SDK checkout と生成バイナリは含めない。Pico 用SDK・toolchainは別途準備する。firmware のホストテスト・ARM build・書き込み手順は上記READMEを参照する。ソースの同梱で、実基板へ同じ版が書き込まれたことを検証したとは扱わない。
 
@@ -26,6 +26,10 @@ Linux の `/sys/class/tty` から VID/PID `CAFE:4002`、product `JPBB Rev6 Pico`
 
 CSV の40フィールド（CRCを除く）、CRC16/CCITT-FALSE、数値範囲・bool値を検証する。過長行・NUL・非ASCII制御文字は区切りまで破棄し、切り詰めた文字列を受理しない。100 Hzの基板送信を5 ms周期で読み取り、旧版の50 Hzストリームも受理する。受信 callback が50 msを超えて途切れた場合は、読み出す前に接続を閉じる。これは `telemetry_timeout_s`（既定0.3秒）とは独立したRC鮮度の上限であり、100 ms等の停止後にOSへ滞留したボタン変化を新しい操作として渡さないための条件。再接続でsessionを更新し、INFO / STREAM応答後の新しい入力を下流の初期状態として受け取る。CRC不正・重複／逆順seqで鮮度を更新しない。32bit seq のwrapは許容し、64bit `board_us` の逆行は基板再起動として session を更新する。
 
+## 受信機と PWM の校正
+
+`/vehicle/pico/settings`（`atd_interfaces/srv/PicoSettings`）は接続 ID、serial、現在の revision を検査する。操作は apply、save、restore、reset。未処理の要求は同時に 1 件。CDC1 の応答まで非同期で待ち、切断やタイムアウト時は自動再送しない。再接続後に `/vehicle/pico/status` の `calibration` と `flash_state` を確認する。設定中に開かれていた CDC0 は開き直す。旧版で JPC1 が無い場合は書き込みできない。[手順](../../../docs/vehicle_calibration.md#収録前に-pwm-の基準を合わせる)
+
 ## ROS の契約
 
 | 方向 | topic / 型 | 内容 |
@@ -46,6 +50,10 @@ node / executable は `atd_vehicle_interface` / `atd_vehicle_interface_node`、c
 ## 起動
 
 低速自動走行では専用の `auto_drive` が制御ポート CDC0 を開き、操作権スイッチ の HOST 許可中に同時刻の Pure Pursuit・速度 FF＋PID を実測校正に従って送る。Jetson ホストの `./scripts/bringup.sh autonomous` から使用する。[校正、手動への復帰、追跡喪失時の停止](../../../docs/bringup.md#低速前進の自動走行)
+
+地図走行と FTG の操舵は、Pico が PWM 設定を報告する場合、`Pico の直進 PWM + YAML の舵角別 PWM − YAML の 0 度 PWM` を使う。YAML と Pico でともに直進 1516 µs のとき、0 度の出力は 1516 µs になる。旧基板では YAML の絶対値を維持する。補正後に 1000〜2000 µs を外れる指令は拒否し、その範囲内でも基板設定の操舵端で制限する。HOST の開始確認用の中立は操舵・ESC とも 1500 µs。
+
+地図走行では起動時の [速度 FF 表](../atd_control/README.md#速度制御のプレビュー) と指令の版・単位・目標速度の FF 値を照合する。従来の v1 では YAML の `forward_throttle` で決まる絶対 ESC パルス幅を、現在の前進端から中立 1500 µs までの幅で正規化する。前進端より短い PWM を要求する場合は拒否する。v2 は前進指令の割合を維持するため、前進端変更後はその割合に対応する出力 PWM が変わる。v2 で `forward_throttle` は不要。どちらも速度上限に対応する FF 値で前進出力を制限する。FTG の速度制御は別系統で、この FF 表は参照しない。
 
 新しい画像時刻の自己位置・操舵・速度指令がそろうたびに、Jetson は 操作権スイッチ と有効期限を確認して送信する。次の組が届くまでの間も 20 ms 周期で状態を確認し、有効期限内の指令を維持する。Pico Rev6 のサーボ・ESC 用 PWM 出力はカメラと独立した 100 Hz で、安全判定は 1 kHz で行う。
 

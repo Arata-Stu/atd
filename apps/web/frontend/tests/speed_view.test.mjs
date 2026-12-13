@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {liveSpeedHistory, liveSpeedIssue, plotSegments, sourceIntervals, speedPoint} from '../src/speed_view.ts';
+import {comparisonInput, liveSpeedHistory, liveSpeedIssue, plotSegments, sourceIntervals, speedPoint} from '../src/speed_view.ts';
 import {throttleInScale} from '../src/propo_profile.ts';
 
 const source = {map_id:'course',map_sha256:'v',hdmap_sha256:'h',session_id:'run',epoch:1,line:'raceline'};
@@ -22,6 +22,18 @@ test('reject expired and unrelated observations before plotting, preserve manual
   assert.equal(speedPoint(0,{...sample,propo_raw:992.1}).propo_raw,null);
   assert.equal(speedPoint(0,{...sample,propo_raw:0}).propo_raw,0);
   assert.equal(speedPoint(0,{...sample,calculated_raw:1321.5,propo_raw:null}).calculated_raw,1321.5);
+});
+
+test('normalized controller output is independent of the raw reference and invalid values leave gaps', () => {
+  const v2 = {...sample, normalized:true, calculated_raw:1200, calculated_throttle:.162};
+  const current = speedPoint(100,v2);
+  assert.equal(current.calculated_raw,1200);
+  assert.equal(throttleInScale(...comparisonInput('calculated_raw', current),'normalized'),.162);
+  assert.equal(throttleInScale(...comparisonInput('calculated_raw', current),'pulse'),1419);
+  for (const change of [{valid:false},{calculated_throttle:NaN},{calculated_throttle:-.1},{calculated_throttle:1.1}]) {
+    assert.equal(throttleInScale(...comparisonInput('calculated_raw', speedPoint(100,{...v2,...change})),'normalized'),null);
+  }
+  assert.deepEqual(liveSpeedHistory({...v2,stamp:100,history:[{...current,time_s:99.9}]}).map(p=>p.calculated_throttle),[.162,.162]);
 });
 
 test('Rev6 default comparison puts calculated CH2, Propo and Joy on the same two scales', () => {

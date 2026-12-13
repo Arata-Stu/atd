@@ -106,11 +106,14 @@ class AutoDriveGate:
             if math.isfinite(msg.estimated_speed_mps) and msg.estimated_speed_mps > self.speed_ceiling:
                 self.invalidate('推定速度が起動時の速度上限を超えました', msg.estimated_speed_mps)
                 return
+            normalized = getattr(msg, 'normalized', False)
+            outputs = ((getattr(msg, 'feedforward_throttle', None), getattr(msg, 'calculated_throttle', None))
+                       if normalized else (msg.feedforward_raw, msg.calculated_raw))
             if (not math.isfinite(msg.estimated_speed_mps) or msg.estimated_speed_mps < -STANDSTILL_MPS
-                    or not all(0 <= raw <= 2047 for raw in (msg.feedforward_raw, msg.calculated_raw))):
-                self.invalidate('速度制御が報告した推定速度または CH2 指令が範囲外です')
+                    or not all(type(x) in (float, int) and 0 <= x <= (1 if normalized else 2047) for x in outputs)):
+                self.invalidate('速度制御が報告した推定速度または前進指令が範囲外です')
                 return
-            signature = (msg.estimated_speed_mps, msg.target_speed_mps, msg.feedforward_raw, msg.calculated_raw,
+            signature = (msg.estimated_speed_mps, msg.target_speed_mps, normalized, *outputs,
                          msg.calibration_run_id, msg.proposal_sha256, ttl)
 
         rows = self.samples[kind]
@@ -192,8 +195,9 @@ class AutoDriveGate:
         if loc.msg.speed_mps != speed.msg.estimated_speed_mps:
             return self.trip(board, '自己位置と速度制御の推定速度が不一致です', wall, steady)
         try:
-            steering, throttle = self.calibration.commands(lateral.msg.steering_rad, speed.msg,
-                                                          max_speed_mps=self.max_speed)
+            steering, throttle = self.calibration.commands(
+                lateral.msg.steering_rad, speed.msg, max_speed_mps=self.max_speed,
+                straight_us=status.get('straight_us'), forward_min_us=status.get('forward_min_us', 1000))
             if not -1 <= steering <= 1 or not 0 <= throttle <= 1:
                 raise ValueError('変換後の指令が低速前進の許可範囲外です')
         except ValueError as exc:

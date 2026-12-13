@@ -23,9 +23,10 @@ def client():
     ('/propo/profile', 'PUT', {'profile': {}, 'revision': 'r', 'instance_id': 'target'}),
     ('/propo/configure', 'POST', {'enabled': True, 'instance_id': 'target'}),
     ('/propo/configure', 'POST', {'enabled': False, 'instance_id': 'target'}),
+    ('/propo/calibration', 'POST', {'instance_id': 'target', 'action': 'restore'}),
     ('/propo/reload', 'POST', {'instance_id': 'target'}),
 ])
-def test_only_monitor_and_role_operations_are_forwarded(client, path, method, body):
+def test_monitor_role_and_settings_operations_are_forwarded(client, path, method, body):
     with patch('atd_api.live_input.bridge_request', return_value={'connected': True}) as bridge:
         response = client.request(method, '/api' + path, json=body)
     assert response.status_code == 200

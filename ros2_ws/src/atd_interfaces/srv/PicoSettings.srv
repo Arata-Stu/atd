@@ -1,0 +1,14 @@
+# CDC1 専用。読み取りは /vehicle/pico/status 。revision はその接続での直近の基板報告。
+string board_instance_id
+string serial
+uint32 revision
+string action
+# apply のみ。CH1・CH2 の raw 3 点ずつ、deadband 2 個、servo 3 点、ESC 前進・制動
+uint16[13] values
+---
+bool success
+string message
+uint32 revision
+uint32 generation
+bool dirty
+uint16[13] values

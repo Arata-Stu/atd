@@ -161,15 +161,39 @@ class _ControlPort:
         while b'\n' in self._buffer:
             line, _, rest = self._buffer.partition(b'\n')
             self._buffer = bytearray(rest)
-            sample = _decode(bytes(line).rstrip(b'\r'))
+            line = bytes(line).rstrip(b'\r')
+            if line.startswith(b'STATUS mode=') and getattr(self, '_await_settings', False):
+                self.esc_limits_us = _parse_limits(line)
+                self._await_settings = False
+                continue
+            sample = _decode(line)
             if self._sample and sample['sequence'] != ((self._sample['sequence'] + 1) & 0xffffffff):
                 raise RuntimeError('Pico の状態シーケンスが途切れました')
             self._sample = sample
             self._received = time.monotonic()
             self._report_stamp_ns = received_ns
             yield sample
-        if len(self._buffer) > 192:
+        if len(self._buffer) > 511:
             raise RuntimeError('Pico 状態フレームが長すぎます')
+
+
+def _parse_limits(line):
+    # 旧 Rev6 の既定端点は、既知の STATUS 形式が省略なく返った場合のみ使用。
+    prefix = (rb'STATUS mode=(?:AUTO|MANUAL) usb=[01] vbec_mv=[0-9]+ '
+              rb'rc1=[0-9]+/[01] rc2=[0-9]+/[01] rc3=[0-9]+/[01] servo=[0-9]+ esc=[0-9]+')
+    match = re.fullmatch(prefix + rb'(?:; AUTH_CH=([0-9]+); SERVO_NEUTRAL_US=([0-9]+);'
+                         rb'(?: PWM_LIMITS=([0-9]+),([0-9]+),([0-9]+),([0-9]+);)?)?', line)
+    if not match:
+        raise RuntimeError('Pico の STATUS から PWM 端点を取得できません')
+    if match[1] is not None and not (3 <= int(match[1]) <= 16 and 1000 <= int(match[2]) <= 2000):
+        raise RuntimeError('Pico の操作権または中立設定が範囲外です')
+    if match[3] is None:
+        return 1000, 2000
+    low, high, forward, brake = map(int, match.groups()[2:])
+    if not (1000 <= low < 1500 < high <= 2000 and low < int(match[2]) < high
+            and 1000 <= forward < 1500 < brake <= 2000):
+        raise RuntimeError('Pico の PWM 端点が範囲外です')
+    return forward, brake
 
 
 def _host_selected(sample):
@@ -193,6 +217,10 @@ class Board(_ControlPort):
         self._open_port()
         try:
             self._write(0, False)
+            self._await_settings = True
+            request = b'STATUS\r\n'
+            if os.write(self.fd, request) != len(request):
+                raise RuntimeError('Pico に端点確認を送信できません')
             self._wait_path(0)
             return self
         except BaseException as error:
@@ -224,7 +252,7 @@ class Board(_ControlPort):
         deadline = time.monotonic() + _FRESH_S
         while (remaining := deadline - time.monotonic()) > 0:
             self._receive(wait=remaining)
-            if self._sample and self._sample['active_path'] == target:
+            if not self._await_settings and self._sample and self._sample['active_path'] == target:
                 if self._sample['servo_us'] != 1500 or self._sample['esc_us'] != 1500:
                     raise RuntimeError('Pico の中立出力を確認できません')
                 return

@@ -1,6 +1,9 @@
 """Layout persistence and static-TF apply evidence, without ROS or hardware."""
 import copy
+from concurrent.futures import ThreadPoolExecutor
 import importlib.util
+import json
+import os
 from pathlib import Path
 import tempfile
 import threading
@@ -65,6 +68,156 @@ class VehicleRoutesTests(unittest.TestCase):
         self.node.identity['environment'] = 'gazebo'
         with self.assertRaisesRegex(ValueError, 'Gazebo'):
             self.dispatch('/setup/progress')
+
+    def drive_target(self):
+        root = self.node.vehicle_profiles.path.parent.resolve()
+        auto, ff = root / 'setup/custom.yaml', root / 'control/selected.json'
+        self.node.settings = dict(auto_calibration_path=str(auto), feedforward_path=str(ff),
+                                  speed_control_topic='/speed', auto_drive_topic='/auto', ftg_preview_topic='/ftg')
+        self.node.get_node_names_and_namespaces = Mock(return_value=[])
+        self.node.count_publishers = Mock(return_value=0)
+        text = ('schema: atd.auto_drive.v1\nsteering:\n'
+                '  - {angle_deg: -12, servo_us: 1800}\n  - {angle_deg: 0, servo_us: 1516}\n'
+                '  - {angle_deg: 12, servo_us: 1200}\nbrake_level: 0.2\nbrake_hold_s: 0.4\n')
+        table = dict(schema='atd.throttle_feedforward.v2', usable=True, input_unit='m/s',
+                     output_unit='normalized_throttle', interpolation='linear', extrapolation='none',
+                     direction='decreasing', run_id='measured', proposal_sha256='b' * 64,
+                     speed_min_mps=.3, speed_max_mps=1.5,
+                     points=[dict(speed_mps=.3, throttle_raw=900, throttle=.11),
+                             dict(speed_mps=1.5, throttle_raw=800, throttle=.23)])
+        return auto, ff, dict(yaml=text, table=table)
+
+    def test_drive_pair_selects_only_configured_paths_and_backs_up_both_before_replacing(self):
+        route = '/vehicle/drive-files'
+        auto, ff, body = self.drive_target()
+        initial = self.dispatch(route)
+        self.assertFalse(auto.parent.exists() or ff.parent.exists())
+        self.assertFalse(initial['yaml_present'] or initial['ff_present'])
+        self.assertRegex(initial['revision'], '^[0-9a-f]{64}$')
+        body['revision'] = initial['revision']
+        result = self.dispatch(route, 'POST', body)
+        self.assertTrue(result['saved'])
+        self.assertEqual(auto.read_text(), body['yaml'])
+        self.assertEqual(json.loads(ff.read_text()), body['table'])
+        self.assertEqual(result['proposal_sha256'], body['table']['proposal_sha256'])
+        self.assertEqual(self.dispatch(route), dict(revision=result['revision'], yaml_present=True, ff_present=True,
+                                                    run_id='measured', proposal_sha256='b' * 64))
+        with self.assertRaisesRegex(ValueError, '変更'):
+            self.dispatch(route, 'POST', body)
+        before = auto.read_bytes(), ff.read_bytes()
+        body.update(revision=result['revision'], yaml=body['yaml'].replace('1516', '1520'))
+        body['table'].update(run_id='again', proposal_sha256='a' * 64)
+        updated = self.dispatch(route, 'POST', body)
+        self.assertNotEqual(updated['revision'], result['revision'])
+        self.assertEqual(self.dispatch(route)['run_id'], 'again')
+        backups = [next(p.parent.glob(f'.{p.name}.*.bak')) for p in (auto, ff)]
+        self.assertEqual(backups[0].suffixes[-2], backups[1].suffixes[-2])
+        self.assertEqual(tuple(b.read_bytes() for b in backups), before)
+        # An identical retry with the current revision is a no-op.
+        self.dispatch(route, 'POST', dict(body, revision=updated['revision']))
+        self.assertEqual(len(list(auto.parent.glob('*.bak'))), 1)
+
+    def test_drive_pair_blocks_live_consumers_and_changed_bridge(self):
+        route = '/vehicle/drive-files'
+        auto, ff, body = self.drive_target()
+        body['revision'] = self.dispatch(route)['revision']
+        for patch_body in (dict(instance_id='other'), dict(path='/some/other/path')):
+            with self.assertRaises(ValueError):
+                self.dispatch(route, 'POST', dict(body, **patch_body))
+        for name in ('atd_auto_drive', 'atd_speed_control', 'atd_ftg_drive', 'depth_ftg'):
+            self.node.get_node_names_and_namespaces.return_value = [(name, '/ns')]
+            with self.assertRaisesRegex(ValueError, 'input'):
+                self.dispatch(route, 'POST', body)
+        self.node.get_node_names_and_namespaces.return_value = []
+        for topic in ('/ftg', '/speed', '/auto'):
+            self.node.count_publishers.side_effect = lambda name: int(topic == name)
+            with self.assertRaisesRegex(ValueError, 'input'):
+                self.dispatch(route, 'POST', body)
+        self.node.identity['environment'] = 'gazebo'
+        with self.assertRaisesRegex(ValueError, 'Gazebo'):
+            self.dispatch(route, 'POST', body)
+        self.assertFalse(auto.parent.exists() or ff.parent.exists())
+
+    def test_drive_pair_serializes_competing_bridge_instances_and_rechecks_graph(self):
+        route = '/vehicle/drive-files'
+        auto, ff, body = self.drive_target()
+        body['revision'] = self.dispatch(route)['revision']
+        self.node.get_node_names_and_namespaces.side_effect = [[], [('atd_auto_drive', '/')]]
+        with self.assertRaisesRegex(ValueError, 'input'):
+            self.dispatch(route, 'POST', body)
+        self.assertFalse(auto.exists() or ff.exists())
+        self.node.get_node_names_and_namespaces.side_effect = None
+        other = copy.copy(self.node)
+        other.operation_lock = threading.RLock()
+        other.identity = dict(instance_id='other')
+        barrier = threading.Barrier(2)
+
+        def submit(node, run, center):
+            data = dict(body, instance_id=node.identity['instance_id'], yaml=body['yaml'].replace('1516', center),
+                        table=dict(body['table'], run_id=run))
+            barrier.wait(timeout=2)
+            try:
+                node.dispatch(route, 'POST', data)
+            except ValueError as error:
+                self.assertIn('変更', str(error))
+                return None
+            return data
+
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            attempts = [executor.submit(submit, self.node, 'first', '1516'),
+                        executor.submit(submit, other, 'second', '1520')]
+            successful = [attempt.result(timeout=5) for attempt in attempts]
+        self.assertEqual(successful.count(None), 1)
+        winner = successful[0] or successful[1]
+        self.assertEqual(auto.read_text(), winner['yaml'])
+        self.assertEqual(json.loads(ff.read_text()), winner['table'])
+
+    def test_drive_pair_validates_both_schemas_and_raw_coverage(self):
+        route = '/vehicle/drive-files'
+        auto, ff, body = self.drive_target()
+        body['revision'] = self.dispatch(route)['revision']
+        for text in ('[]', '[bad YAML', 'schema: atd.auto_drive.v1', body['yaml'] + 'brake_level: .35\n'):
+            with self.assertRaises(ValueError):
+                self.dispatch(route, 'POST', dict(body, yaml=text))
+        for change in (dict(usable=False), dict(proposal_sha256='bad'), dict(speed_max_mps=3.0)):
+            with self.assertRaises(ValueError):
+                self.dispatch(route, 'POST', dict(body, table=dict(body['table'], **change)))
+        body['table'].update(schema='atd.throttle_feedforward.v1', output_unit='sbus_raw_ch2')
+        for point in body['table']['points']:
+            point.pop('throttle')
+        raw = 'forward_throttle:\n  - {ch2_raw: 800, esc_us: 1300}\n  - {ch2_raw: 992, esc_us: 1500}\n'
+        for curve in ('', raw.replace('800', '950'), raw.replace('1300', '1500').replace('992, esc_us: 1500', '992, esc_us: 1300')):
+            with self.assertRaises(ValueError):
+                self.dispatch(route, 'POST', dict(body, yaml=body['yaml'] + curve))
+        self.assertFalse(auto.exists() or ff.exists())
+        self.assertTrue(self.dispatch(route, 'POST', dict(body, yaml=body['yaml'] + raw))['saved'])
+
+    def test_drive_pair_rolls_back_second_replace_failure_even_on_first_install(self):
+        route = '/vehicle/drive-files'
+        auto, ff, body = self.drive_target()
+        replace = os.replace
+
+        def fail_second(source, dest):
+            if dest == ff:
+                raise OSError('simulated write error')
+            return replace(source, dest)
+
+        for old_count in (0, 1, 2):
+            for path in (auto, ff)[:old_count]:
+                path.write_bytes(b'invalid old file')
+            initial = self.dispatch(route)
+            with patch('atd_web_bridge.drive_files.os.replace', side_effect=fail_second):
+                with self.assertRaisesRegex(OSError, 'simulated'):
+                    self.dispatch(route, 'POST', dict(body, revision=initial['revision']))
+            self.assertEqual(self.dispatch(route), initial)
+            self.assertFalse(list(auto.parent.parent.rglob('*.tmp')))
+        other = auto.parent / 'unrelated'
+        other.write_bytes(b'keep')
+        auto.unlink()
+        auto.symlink_to(other)
+        with self.assertRaises(ValueError):
+            self.dispatch(route, 'POST', dict(body, revision=initial['revision']))
+        self.assertEqual(other.read_bytes(), b'keep')
 
     def test_capture_rpm_rejects_stale_or_reconnected_pico_and_saves_measurement(self):
         path = self.node.vehicle_profiles.path.with_name('rpm.json')

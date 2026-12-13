@@ -1,0 +1,44 @@
+.receiver-cal {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+  margin: 16px 0;
+  padding: 18px;
+  color: #294c3b;
+  background: #f5f9f6;
+  border: 1px solid #d8e6dd;
+  border-radius: 12px;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.receiver-cal h4, .receiver-cal p { margin: 0; line-height: 1.65; }
+.receiver-heading { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; justify-content: space-between; }
+.receiver-heading span, .receiver-cal small { font-size: 12px; color: #52695c; }
+.receiver-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); gap: 12px; }
+.receiver-grid fieldset {
+  margin: 0; display: grid; align-content: start; gap: 10px; min-width: 0;
+  padding: 12px; border: 1px solid #d7e4db; background: white; border-radius: 8px;
+}
+.receiver-grid legend { padding: 0 6px; font-weight: 650; }
+.receiver-readout { color: #286046; }
+.receiver-points { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.receiver-cal label { display: grid; gap: 4px; font-size: 12px; }
+.receiver-cal input[type=number] { width: 100%; max-width: 105px; min-width: 0; }
+.receiver-cal input[type=file] { max-width: 215px; }
+.receiver-cal .text-button { font-size: 11px; padding: 4px 0; }
+.receiver-cal .mapping-scroll { min-width: 0; }
+.receiver-cal td, .receiver-cal th { white-space: nowrap; }
+.receiver-cal code { overflow-wrap: anywhere; }
+.receiver-cal details p { margin: 8px 0; }
+.receiver-history { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; }
+.receiver-cal .mapping-table th, .receiver-cal .mapping-table td { color: #355342; font-size: 12px; }
+.receiver-cal .small-note { color: #536e60; font-size: 12px; }
+.receiver-cal .text-button, .receiver-cal summary { color: #23604a; }
+.receiver-cal details { margin-top: 0; }
+.receiver-cal summary { font-size: 12px; padding: 4px 0; }
+.receiver-band { display: flex; align-items: end; gap: 12px; }
+.receiver-band small { padding-bottom: 7px; }
+.receiver-board { display: grid; gap: 10px; padding-top: 14px; border-top: 1px solid #d7e4db; }
+.receiver-board [role=status] { overflow-wrap: anywhere; }
+.receiver-board [role=status]:empty { display: none; }
+.receiver-confirm { display: grid; gap: 8px; padding: 12px; background: #fff; border: 1px solid #d7e4db; border-radius: 8px; }

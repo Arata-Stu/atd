@@ -10,6 +10,18 @@ ninja_bin="${NINJA:-ninja}"
 sdk_commit=079c6f39023649b154152db30f1d781e884879bc
 tinyusb_commit=86ad6e56c1700e85f1c5678607a762cfe3aa2f47
 
+# Always reset both axes on an ordinary build, including a reused CMake cache.
+receiver_args=("-DJPBB_SERVO_NEUTRAL_US=${JPBB_SERVO_NEUTRAL_US:-1500}"
+               -DJPBB_STEERING_RAW=172,992,1811 -DJPBB_THROTTLE_RAW=172,992,1811)
+if (( $# )); then
+  if [[ $# != 2 || "$1" != --receiver || -n "${JPBB_SERVO_NEUTRAL_US:-}" ]]; then
+    echo "Usage: bash scripts/build.sh [--receiver receiver-v1.json] (omit JPBB_SERVO_NEUTRAL_US with --receiver)" >&2
+    exit 2
+  fi
+  options="$(python3 "$script_dir/receiver_profile.py" "$2")"
+  read -r -a receiver_args <<< "$options"
+fi
+
 if [[ ! -f "$sdk_dir/pico_sdk_init.cmake" ]]; then
   echo "Pico SDK missing. Run bash $script_dir/bootstrap.sh first." >&2
   exit 1
@@ -27,7 +39,7 @@ fi
   "-DCMAKE_MAKE_PROGRAM=$ninja_bin" "-DPICO_SDK_PATH=$sdk_dir" \
   -DPICO_BOARD=pico -DPICO_NO_PICOTOOL=1 -DCMAKE_BUILD_TYPE=Release \
   "-DJPBB_AUTHORITY_CHANNEL=${JPBB_AUTHORITY_CHANNEL:-5}" \
-  "-DJPBB_SERVO_NEUTRAL_US=${JPBB_SERVO_NEUTRAL_US:-1500}" \
+  "${receiver_args[@]}" \
   "${toolchain_args[@]}"
 "$cmake_bin" --build "$build_dir" --parallel "${JPBB_BUILD_JOBS:-4}"
 python3 "$script_dir/uf2.py" encode "$build_dir/jpbb_pico_rev6.bin" "$build_dir/jpbb_pico_rev6.uf2"

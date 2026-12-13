@@ -28,6 +28,8 @@ class Clock:
 
 
 class Board:
+    esc_limits_us = (1101, 1850)
+
     def __init__(self):
         self.writes = []
         self.sequence = 0
@@ -41,7 +43,8 @@ class Board:
 
     def feedback(self):
         self.sequence += 1
-        pulse = 1500 - round(500 * self.writes[-1][0])
+        throttle = self.writes[-1][0]
+        pulse = 1500 - int(round(throttle * 1000) * (399 if throttle > 0 else 350) / 1000)
         return {'sequence': self.sequence, 'esc_us': 1600 if self.stuck_brake else pulse}
 
 
@@ -164,7 +167,7 @@ def test_no_report_for_short_command_fails_before_next_step(tmp_path):
     store = TrialStore(tmp_path)
     key = store.prepare([step('forward', .2, .02), step('brake', .1)])['trial']['id']
     trial = run_reserved(store, key, '', nullcontext(), board_factory=lambda _: board)
-    assert trial['status'] == 'failed' and '1400' in trial['message']
+    assert trial['status'] == 'failed' and '1421' in trial['message']
     assert trial['step_index'] == 0 and trial['pwm_observed'] is None
     assert board.writes[-1] == (0., False, False)
     assert not any(throttle < 0 for throttle, *_ in board.writes)
@@ -185,3 +188,58 @@ def test_cancel_confirmation_without_typing_old_id(tmp_path):
             assert not confirm_trial(store, key, reader)
         finally:
             timer.join(1)
+
+
+@pytest.mark.parametrize('scenario', ['success', 'timeout', 'lost', 'cancel', 'wrong_pwm'])
+def test_calibration_requires_each_point_and_live_monitor(scenario):
+    from atd_esc_trials.model import calibration_steps
+
+    clock, board, store = Clock(), Board(), Store()
+    store.monitor_at, store.confirmed = 0., None
+    store.status = lambda: {'trial': dict(id='a', status=store.state, monitor_at=store.monitor_at,
+                                          confirmed_point=store.confirmed)}
+    seen = []
+
+    def tick(seconds):
+        clock.sleep(seconds)
+        event = store.events[-1]
+        index = event['step_index']
+        if index == 1 and scenario == 'lost':
+            return
+        store.monitor_at = clock.now
+        if index == 1 and scenario == 'cancel':
+            store.state = 'cancel_requested'
+        if index == 0 and scenario == 'wrong_pwm':
+            board.stuck_brake = True
+        if (index < 3 and store.confirmed != index and event['pwm_observed']
+                and event['step_elapsed_s'] >= .2 and (index == 0 or scenario == 'success')):
+            seen.append(event['pwm_us'])
+            store.confirmed = index
+
+    def run():
+        execute(store, 'a', calibration_steps(), board, None, clock=lambda: clock.now, sleep=tick)
+    if scenario == 'success':
+        run()
+        assert seen == [1500, 1101, 1850]
+        assert store.events[-1]['esc_limits_us'] == [1101, 1850]
+        assert store.events[-1]['pwm_us'] == 1500 and store.events[-1]['pwm_observed']
+    else:
+        message = {'timeout': '確認期限', 'lost': '監視', 'cancel': '中止', 'wrong_pwm': '変化'}[scenario]
+        with pytest.raises(RuntimeError, match=message):
+            run()
+        assert not any(t < 0 for t, *_ in board.writes)
+        if scenario == 'lost':
+            assert clock.now < 3.
+    assert not any(reverse for _, _, reverse in board.writes)
+    assert board.writes[-1] == (0., False, False)
+
+
+def test_calibration_cannot_run_as_an_ordinary_timed_plan():
+    from atd_esc_trials.model import calibration_steps, trial_steps
+
+    steps = calibration_steps()
+    with pytest.raises(ValueError):
+        validate_steps(steps)
+    steps[1]['duration_s'] = 300
+    with pytest.raises(ValueError):
+        trial_steps(dict(steps=steps, calibration='tble-04sr'))

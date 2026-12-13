@@ -226,3 +226,58 @@ def test_real_raceline_uses_reviewed_limits(api, monkeypatch):
         assert abs(curvature) <= expected['curvature_limit'] * 1.01
         assert speed**2 * abs(curvature) <= expected['lateral_accel'] + 1e-8
         assert -expected['decel'] - 1e-8 <= acceleration <= expected['accel'] + 1e-8
+
+
+def test_normalized_table_keeps_source_and_uses_recorded_endpoints(api):
+    base = '/api/speed/tables'
+    src = api.post(base + '/kart-throttle-test').json()['table']['proposal_sha256']
+    curve = [dict(ch2_raw=992, esc_us=1500), dict(ch2_raw=684, esc_us=1300)]
+    request = dict(proposal_sha256=src, forward_throttle=curve, forward_us=1100)
+    response = api.post(base + '/normalize', json=request)
+    assert response.status_code == 200, response.text
+    key = response.json()['table']['proposal_sha256']
+    assert key != src and api.post(base + '/normalize', json=request).json() == response.json()
+    assert api.get(base + '/' + src).json()['output_unit'] == 'sbus_raw_ch2'
+    document = api.get(base + '/' + key).json()
+    assert document['output_unit'] == 'normalized_throttle'
+    assert document['normalization']['source_proposal_sha256'] == src
+    assert document['points'][-1]['throttle'] == .5
+    for bad in (dict(forward_us=1350), dict(proposal_sha256=key),
+                dict(forward_throttle=[curve[0], dict(ch2_raw=700, esc_us=1300)])):
+        assert api.post(base + '/normalize', json=request | bad).status_code == 400
+    settings = dict(steering=[dict(angle_deg=-12, servo_us=1850), dict(angle_deg=0, servo_us=1516),
+                              dict(angle_deg=10, servo_us=1250)],
+                    brake_level=.1, brake_hold_s=.2, proposal_sha256=key)
+    result = api.post('/api/calibration/auto-drive', json=settings)
+    assert result.status_code == 200 and 'forward_throttle' not in result.json()['yaml']
+    assert api.post('/api/calibration/auto-drive', json=settings | dict(proposal_sha256=src)).status_code == 400
+
+
+def test_yaml_import_and_checked_drive_file_deployment(api):
+    from unittest.mock import patch
+    from atd_api.jetson_bridge import REMOTE
+
+    assert "'/vehicle/drive-files'" in REMOTE
+    key = api.post('/api/speed/tables/kart-throttle-test').json()['table']['proposal_sha256']
+    doc = dict(steering=[dict(angle_deg=-15, servo_us=1800), dict(angle_deg=0, servo_us=1516),
+                         dict(angle_deg=15, servo_us=1200)],
+               forward_throttle=[dict(ch2_raw=684, esc_us=1300), dict(ch2_raw=992, esc_us=1500)],
+               brake_level=.5, brake_hold_s=.35)
+    text = api.post('/api/calibration/auto-drive', json=doc | dict(proposal_sha256=key)).json()['yaml']
+    load = '/api/calibration/read-auto-drive'
+    assert api.post(load, json=dict(yaml_text=text)).json() == doc
+    for invalid in ('[]', '!!invalid_tag', 'schema: 1', text + 'unknown: 1', text + 'brake_level: 1'):
+        assert api.post(load, json=dict(yaml_text=invalid)).status_code == 400
+    payload = dict(yaml_text=text, instance_id='jetson', proposal_sha256=key, revision='b'*64, max_speed_mps=1.5)
+    target = '/api/vehicle/drive-files'
+    with patch('atd_api.live_input.bridge_request') as bridge:
+        bridge.return_value = dict(saved=True, proposal_sha256=key, identity=dict(instance_id='jetson'))
+        with patch.object(api.app.state.store, 'connection', return_value={}):
+            assert api.post(target, json=payload | dict(yaml_text=text + '# edited')).status_code == 400
+            assert api.post(target, json=payload | dict(max_speed_mps=6)).status_code == 400
+            bridge.assert_not_called()
+            assert api.post(target, json=payload).status_code == 200
+            sent = bridge.call_args.args[-1]
+            assert sent['yaml'] == text and sent['table']['proposal_sha256'] == key
+            bridge.return_value['identity']['instance_id'] = 'other'
+            assert api.post(target, json=payload).status_code == 400

@@ -23,6 +23,7 @@ rev6_line_result_t rev6_line_feed(rev6_line_t *line, uint8_t byte) {
   /* NUL and non-ASCII controls must not turn a longer packet into a valid
    * command prefix when handed to the C-string parser. */
   if ((byte < 32U && byte != '\t') || byte > 126U ||
+      (line->length + 1U >= REV6_LINE_CAPACITY && memcmp(line->text, "JPC1,", 5U) != 0) ||
       line->length + 1U >= sizeof(line->text)) {
     line->dropping = true;
     line->length = 0U;

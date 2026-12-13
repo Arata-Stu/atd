@@ -23,7 +23,7 @@ inline bool polling_gap_expired(double previous, double now)
 inline bool supported_telemetry_info(std::string_view line)
 {
   const bool known_firmware = line.starts_with("JPBB Rev6 Pico v0.1;") ||
-    line.starts_with("JPBB Rev6 Pico v0.2.0-led;");
+    line.starts_with("JPBB Rev6 Pico v0.2.0-led;") || line.starts_with("JPBB Rev6 Pico v0.3.0-cal;");
   return known_firmware && line.find("; CDC1=JPX1;") != std::string_view::npos;
 }
 
@@ -72,15 +72,30 @@ struct DriveSettings
 {
   int authority_channel{3};
   int servo_neutral_us{1500};
+  std::optional<std::array<int, 6>> receiver_raw{};
+  std::optional<std::array<int, 4>> pwm_limits{};
+  int servo_min() const {return pwm_limits ? (*pwm_limits)[0] : 1000;}
+  int servo_max() const {return pwm_limits ? (*pwm_limits)[1] : 2000;}
+  int esc_min() const {return pwm_limits ? (*pwm_limits)[2] : 1000;}
+  int esc_max() const {return pwm_limits ? (*pwm_limits)[3] : 2000;}
+  int esc_pulse(int milli) const
+  {
+    return 1500 - milli * (milli >= 0 ? 1500 - esc_min() : esc_max() - 1500) / 1000;
+  }
 };
 
 inline std::optional<DriveSettings> parse_drive_settings(std::string_view line)
 {
   constexpr std::string_view channel_key = "; AUTH_CH=";
   constexpr std::string_view neutral_key = "; SERVO_NEUTRAL_US=";
+  constexpr std::string_view limits_key = "; PWM_LIMITS=";
+  const auto limits = line.find(limits_key);
+  if ((line.starts_with("JPBB Rev6 Pico v0.3.0-cal;") || line.find("; CAL=JPC1;") != std::string_view::npos)
+    && limits == std::string_view::npos) {return std::nullopt;}
   const auto channel = line.find(channel_key);
   const auto neutral = line.find(neutral_key);
   if (channel == std::string_view::npos && neutral == std::string_view::npos) {
+    if (limits != std::string_view::npos) {return std::nullopt;}
     return DriveSettings{};  // Legacy Rev6 firmware.
   }
   if (channel == std::string_view::npos || neutral == std::string_view::npos) {return std::nullopt;}
@@ -91,7 +106,40 @@ inline std::optional<DriveSettings> parse_drive_settings(std::string_view line)
   {
     return std::nullopt;
   }
-  return DriveSettings{static_cast<int>(ch), static_cast<int>(us)};
+  DriveSettings settings{static_cast<int>(ch), static_cast<int>(us)};
+  if (limits != std::string_view::npos) {
+    auto text = field(limits + limits_key.size());
+    std::array<int, 4> pulses{};
+    for (size_t i = 0; i < pulses.size(); ++i) {
+      const auto end = text.find(',');
+      uint64_t pulse{};
+      if ((end == std::string_view::npos) != (i == 3) ||
+        !decimal(text.substr(0, end), 2000, pulse) || pulse < 1000 ||
+        (i % 2 ? pulse <= 1500 : pulse >= 1500)) {return std::nullopt;}
+      pulses[i] = static_cast<int>(pulse);
+      if (i < 3) {text.remove_prefix(end + 1);}
+    }
+    if (settings.servo_neutral_us <= pulses[0] || settings.servo_neutral_us >= pulses[1]) {
+      return std::nullopt;
+    }
+    settings.pwm_limits = pulses;
+  }
+  constexpr std::string_view key = "; RX_RAW=";
+  const auto offset = line.find(key);
+  if (offset == std::string_view::npos) {return settings;}
+  auto raw = field(offset + key.size());
+  std::array<int, 6> points{};
+  for (size_t i = 0; i < points.size(); ++i) {
+    const auto end = raw.find(',');
+    uint64_t value{};
+    if ((end == std::string_view::npos) != (i == points.size() - 1) ||
+      !decimal(raw.substr(0, end), 2047, value)) {return std::nullopt;}
+    points[i] = static_cast<int>(value);
+    if (i % 3 && points[i] <= points[i - 1]) {return std::nullopt;}
+    if (end != std::string_view::npos) {raw.remove_prefix(end + 1);}
+  }
+  settings.receiver_raw = points;
+  return settings;
 }
 
 // JPX1,T はCRCを除いて40フィールド。別形式を推測で補完しない。

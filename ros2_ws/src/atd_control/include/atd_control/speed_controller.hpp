@@ -23,15 +23,26 @@ struct SpeedTable
   std::string run_id, proposal;
   std::vector<double> speeds, raw;
   int direction{};
+  std::vector<double> throttle;
+
+  bool normalized() const {return !throttle.empty();}
+  const std::vector<double> & outputs() const {return normalized() ? throttle : raw;}
+
+  // 既存 PID パラメータは CH2 カウント単位。v2 の正規化ゲインは表の両端から換算する。
+  double gain_scale() const
+  {
+    return normalized() ? (throttle.back() - throttle.front()) / std::abs(raw.back() - raw.front()) : direction;
+  }
 
   static SpeedTable from_json(const nlohmann::json & doc)
   {
-    if (!doc.is_object() || doc.value("schema", "") != std::string("atd.throttle_feedforward.v1") ||
+    const bool normalized = doc.is_object() && doc.value("schema", "") == "atd.throttle_feedforward.v2";
+    if (!doc.is_object() || (!normalized && doc.value("schema", "") != "atd.throttle_feedforward.v1") ||
       doc.value("usable", false) != true || doc.value("input_unit", "") != std::string("m/s") ||
-      doc.value("output_unit", "") != std::string("sbus_raw_ch2") ||
+      doc.value("output_unit", "") != (normalized ? "normalized_throttle" : "sbus_raw_ch2") ||
       doc.value("interpolation", "") != std::string("linear") || doc.value("extrapolation", "") != std::string("none"))
     {
-      throw std::invalid_argument("速度 FF 表には使用可能な CH2 raw の前進校正結果が必要です");
+      throw std::invalid_argument("速度 FF 表の形式または出力単位が不正です");
     }
     SpeedTable out;
     out.run_id = doc.at("run_id").get<std::string>();
@@ -60,11 +71,39 @@ struct SpeedTable
       }
       out.speeds.push_back(speed);
       out.raw.push_back(raw.get<double>());
+      if (normalized) {
+        const auto & value = point.at("throttle");
+        if (!value.is_number() || !(value > 0. && value <= 1.) ||
+          (!out.throttle.empty() && value <= out.throttle.back()))
+        {
+          throw std::invalid_argument("正規化スロットルは 0 超〜1 の昇順で指定してください");
+        }
+        out.throttle.push_back(value.get<double>());
+      }
     }
     if (doc.at("speed_min_mps") != out.speeds.front() || doc.at("speed_max_mps") != out.speeds.back()) {
       throw std::invalid_argument("速度 FF 表の有効速度域が端点と一致しません");
     }
+    if (normalized && (out.gain_scale() <= 0. || !std::isfinite(1. / out.gain_scale()))) {
+      throw std::invalid_argument("正規化スロットルの差が小さすぎてゲインを換算できません");
+    }
     return out;
+  }
+
+  static double linear(const std::vector<double> & xs, const std::vector<double> & ys, double target)
+  {
+    const auto it = std::upper_bound(xs.begin(), xs.end(), target);
+    if (it == xs.begin()) {return ys.front();}
+    if (it == xs.end()) {return ys.back();}
+    const auto i = static_cast<std::size_t>(it - xs.begin() - 1);
+    const auto ratio = (target - xs[i]) / (xs[i + 1] - xs[i]);
+    return ys[i] + (ys[i + 1] - ys[i]) * ratio;
+  }
+
+  // Studio 等の比較表示用。制御出力には戻さない。
+  double raw_for(double output) const
+  {
+    return normalized() ? linear(throttle, raw, output) : output;
   }
 
   std::optional<double> interpolate(double target) const
@@ -72,24 +111,21 @@ struct SpeedTable
     if (!(std::isfinite(target) && speeds.front() <= target && target <= speeds.back())) {
       return std::nullopt;
     }
-    const auto it = std::upper_bound(speeds.begin(), speeds.end(), target);
-    const auto i = std::min(static_cast<std::size_t>(it - speeds.begin() - 1), raw.size() - 2);
-    const auto ratio = (target - speeds[i]) / (speeds[i + 1] - speeds[i]);
-    return raw[i] + (raw[i + 1] - raw[i]) * ratio;
+    return linear(speeds, outputs(), target);
   }
 
   std::optional<std::pair<double, double>> bounds(double limit) const
   {
     const auto top = interpolate(limit > 0. ? std::min(limit, speeds.back()) : speeds.back());
     if (!top) {return std::nullopt;}
-    const auto [minimum, maximum] = std::minmax(raw.front(), *top);
+    const auto [minimum, maximum] = std::minmax(outputs().front(), *top);
     return std::make_pair(minimum, maximum);
   }
 
   bool operator==(const SpeedTable & other) const
   {
     return run_id == other.run_id && proposal == other.proposal &&
-           speeds == other.speeds && raw == other.raw && direction == other.direction;
+           speeds == other.speeds && raw == other.raw && direction == other.direction && throttle == other.throttle;
   }
 
 };
@@ -130,15 +166,16 @@ struct SpeedPID
     if (!ff || !bounds) {throw std::invalid_argument("目標速度が前進 FF 表の校正速度域外です");}
     const auto [lo, hi] = *bounds;
     const double error = target - measured;
-    const double p = table.direction * gains[0] * error;
+    const double scale = table.gain_scale();
+    const double p = scale * gains[0] * error;
     double i = 0., d = 0., step = 0.;
     if (previous && stamp - previous->stamp <= 500'000'000) {
       const double dt = (stamp - previous->stamp) * 1e-9;
       if (dt <= 0.) {throw std::invalid_argument("速度観測の元時刻が逆行または重複しています");}
-      d = -table.direction * gains[2] * (measured - previous->measured) / dt;
+      d = -scale * gains[2] * (measured - previous->measured) / dt;
       i = previous->integral;
       const auto previous_error = previous->target - previous->measured;
-      step = table.direction * gains[1] * .5 * (error + previous_error) * dt;
+      step = scale * gains[1] * .5 * (error + previous_error) * dt;
     }
     const auto base = *ff + p + d + i;
     const auto unconstrained = base + step;
@@ -148,7 +185,7 @@ struct SpeedPID
     i += step >= 0. ? std::min(step, std::max(0., hi - base)) : std::max(step, std::min(0., lo - base));
     previous = Sample{stamp, target, measured, i};
     return {*ff, p, i, d, std::clamp(*ff + p + i + d, lo, hi),
-      unconstrained < lo || unconstrained > hi, table.direction > 0 ? unconstrained > hi : unconstrained < lo};
+      unconstrained < lo || unconstrained > hi, scale > 0 ? unconstrained > hi : unconstrained < lo};
   }
 };
 }  // namespace atd_control

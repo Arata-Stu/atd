@@ -215,7 +215,7 @@ def _measurements(src, planner, pico, joy, missing, task):
         else:
             result = controller.update(stamp, target, estimate, segment)
             inputs = _manual().match_manual(stamp, pico.at(stamp), joy.at(stamp), **missing)
-        result.update(time_s=(stamp-src.plan.start)/1e9, segment=segment, **inputs)
+        result.update(normalized=src.table.normalized, time_s=(stamp-src.plan.start)/1e9, segment=segment, **inputs)
         yield stamp, end, json.dumps(result, ensure_ascii=False, allow_nan=False, separators=(',', ':'))
 
 
@@ -273,7 +273,7 @@ def frame(request: Request, run_id: str, choice: Annotated[Seek, Query()]):
         sample = json.loads(row[2])
     else:
         issue = 'この時刻に有効な自己位置観測がありません'
-        sample = dict(_speed().speed_unavailable(issue), time_s=None, segment=None,
+        sample = dict(_speed().speed_unavailable(issue), normalized=src.table.normalized, time_s=None, segment=None,
                       **_manual().match_manual(stamp, pico_missing=issue, joy_missing=issue))
     return dict(id=run_id, line=choice.line, time_s=choice.time_s, table_sha256=choice.table_sha256,
                 sample=sample, history=history)

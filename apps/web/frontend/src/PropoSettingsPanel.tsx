@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { ReceiverCalibration } from './ReceiverCalibration';
 import { api } from './api';
 import { Field, Icon, Tag } from './workspace_ui';
 import { PROPO_CHANNELS, PROPO_DISPLAY_COUNTS, PROPO_ROLES, picoConnectionText, picoFaultText, picoPathText, propoAvailableChannels, propoConnectionMatches, propoDisplayCount, propoInputFresh, propoPosition, propoProfileIssue, propoPulseUs, propoRcValid, propoReasonText, propoResponseFresh, propoRoleInputCurrent, propoSourceMatches, propoTelemetryFresh, propoVisibleChannelCount, samePropoProfile } from './propo_profile';
@@ -220,8 +221,10 @@ export function PropoSettingsPanel({ notify, onDirty }: {
         <div className="controller-state"><span className={'connection-indicator ' + (validRc ? 'online' : '')}><i/>{signalStatus}</span></div>
       </div>
       <PicoUsbMonitor board={board ?? null} streaming={telemetryFresh}/>
+      <ReceiverCalibration board={telemetryFresh ? board ?? null : null} channels={validRc ? rawChannels : undefined}
+        bridgeId={bridgeId} receivedAt={receivedAt}/>
       <div className="propo-monitor-options"><label>表示チャンネル数<select aria-label="プロポ 表示チャンネル数" value={visibleCount} onChange={e => setPreferredCount(propoDisplayCount(e.target.value))}>{PROPO_DISPLAY_COUNTS.map(count => <option key={count} value={count} disabled={count < minimumCount}>{count}ch</option>)}</select></label><small>{visibleCount > preferredCount ? `割り当て済みのチャンネルを含むため ${visibleCount}ch まで表示しています。` : '表示の選択はこの Notebook に保存します。'}</small></div>
-      <div className="mapping-scroll"><table className="mapping-table propo-channel-table" data-previous={!!last}><thead><tr><th>入力</th><th>PWM 相当（{last ? '前回値' : 'µs'}）</th><th>S.BUS raw{last ? '（前回値）' : ''}</th><th>配置</th></tr></thead><tbody>
+      <div className="mapping-scroll"><table className="mapping-table propo-channel-table" data-previous={!!last}><thead><tr><th>入力</th><th>既定換算（{last ? '前回値' : 'µs'}）</th><th>S.BUS raw{last ? '（前回値）' : ''}</th><th>配置</th></tr></thead><tbody>
         {Array.from({ length: visibleCount }, (_, index) => index + 1).map(channel => {
           const value = displayedTelemetry?.channels[channel - 1];
           const pulse = propoPulseUs(value);
@@ -233,11 +236,11 @@ export function PropoSettingsPanel({ notify, onDirty }: {
           </div><div className="propo-pulse-scale" aria-hidden="true">{PWM_TICKS.map(tick => <span key={tick} style={{ left: `${(tick - 1000) / 10}%` }}>{tick}</span>)}</div></div></td><td>{pulse === null ? '—' : value}</td><td>{channel <= 2 ? `${FIXED_LABELS[channel - 1]}（Pico 固定）` : channel === authority ? 'プロポ／Jetson 切替（Pico）' : role ? `${ROLE_LABELS[role]}${dirty ? '（編集中）' : ''}` : '未割当'}</td></tr>;
         })}
       </tbody></table></div>
-      <p className="small-note">PWM 相当は S.BUS raw（0 ～ 2047）から共通の基準で換算した参考値です。1000 ～ 2000 µs、1500 µs を中間の目安として表示します。Pico の CH 別の反転・校正は反映しておらず、実際のサーボ／ESC 出力の測定値ではありません。</p>
-      <p className="small-note">操作権チャンネルと手動操舵の中立値は Pico firmware のビルド設定で変更します。</p>
+      <p className="small-note">既定換算は S.BUS raw（0 ～ 2047）から既定の 172／992／1811 で換算した参考値です。1000 ～ 2000 µs、1500 µs を中間の目安として表示します。Pico の CH 別の反転・校正は反映しておらず、実際のサーボ／ESC 出力の測定値ではありません。</p>
+      <p className="small-note">操作権チャンネルは Pico firmware のビルド設定で変更します。操舵の直進 PWM は上の「受信機の PWM 校正」で設定します。</p>
       <div className="mapping-scroll"><table className="mapping-table propo-board-table"><thead><tr><th>基板状態</th><th>{last ? '前回値' : '値'}</th><th>受信状態</th><th>{last ? '前回値' : '値'}</th></tr></thead><tbody>
         <tr><td>基板が選択した操作経路</td><td>{picoPathText(displayedTelemetry?.active_path)}</td><td>S.BUS 受信</td><td>{last ? '更新待ち' : telemetry ? telemetry.sbus_fresh ? '新しい信号あり' : '期限切れ／未受信' : '—'}</td></tr>
-        <tr><td>プロポ／Jetson 切替</td><td>{authority === undefined ? '—' : `CH${authority}`}</td><td>手動操舵の中立 PWM</td><td>{displayedTelemetry ? `${displayedTelemetry.servo_neutral_us ?? 1500} µs` : '—'}</td></tr>
+        <tr><td>プロポ／Jetson 切替</td><td>{authority === undefined ? '—' : `CH${authority}`}</td><td>操舵の中立 PWM</td><td>{measuredText(displayedTelemetry?.servo_neutral_us, 'µs', 0)}</td></tr>
         <tr><td>BEC 電圧</td><td>{displayedTelemetry && Number.isFinite(displayedTelemetry.vbec_mv) ? `${(displayedTelemetry.vbec_mv! / 1000).toFixed(2)} V` : '—'}</td><td>frame lost</td><td>{Number.isInteger(flags) ? (flags! & 4) ? 'あり' : 'なし' : '—'}</td></tr>
         <tr><td>電源状態</td><td>{typeof displayedTelemetry?.power_ready === 'boolean' ? displayedTelemetry.power_ready ? '準備完了' : '準備未完了' : '—'}</td><td>failsafe</td><td>{Number.isInteger(flags) ? (flags! & 8) ? 'あり' : 'なし' : '—'}</td></tr>
         <tr><td>基板の異常表示</td><td colSpan={3} className="propo-board-fault" title={faultText}>{faultText}</td></tr>

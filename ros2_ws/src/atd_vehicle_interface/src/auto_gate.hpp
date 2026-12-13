@@ -41,8 +41,8 @@ struct Input
   bool stamp_valid{};
   std::string frame, map, map_sha, hdmap_sha, session, line, reason, state, controller;
   uint32_t epoch{};
-  bool valid{}, has_steering{}, has_speeds{};
-  double validity{}, estimated{}, angle{}, target{}, ff{}, raw{};
+  bool valid{}, has_steering{}, has_speeds{}, normalized{};
+  double validity{}, estimated{}, angle{}, target{}, ff{}, output{};
   std::string run, proposal;
   std::optional<SpeedLimit> limit;
 
@@ -230,10 +230,11 @@ public:
         invalidate("推定速度が起動時の速度上限を超えました", msg.estimated);
         return false;
       }
+      const double maximum = msg.normalized ? 1. : 2047.;
       if (!(-kStandstill <= msg.estimated && std::isfinite(msg.estimated) &&
-        0. <= msg.ff && msg.ff <= 2047. && 0. <= msg.raw && msg.raw <= 2047.))
+        0. <= msg.ff && msg.ff <= maximum && 0. <= msg.output && msg.output <= maximum))
       {
-        invalidate("速度制御が報告した推定速度または CH2 指令が範囲外です");
+        invalidate("速度制御が報告した推定速度または前進指令が範囲外です");
         return false;
       }
     }
@@ -245,7 +246,7 @@ public:
       bool same = p.estimated == msg.estimated;
       if (kind == steering) {same = p.angle == msg.angle && previous.ttl == ttl;}
       if (kind == speed) {
-        same = same && p.target == msg.target && p.ff == msg.ff && p.raw == msg.raw &&
+        same = same && p.target == msg.target && p.normalized == msg.normalized && p.ff == msg.ff && p.output == msg.output &&
           p.run == msg.run && p.proposal == msg.proposal && previous.ttl == ttl;
       }
       if (stamp != ns || !same) {invalidate("元観測が逆行、または同時刻の指令内容が変化しました");}
@@ -350,7 +351,7 @@ public:
     }
     double turn{}, throttle{};
     try {
-      std::tie(turn, throttle) = calibration_->commands(steer.input.angle, SpeedInput(motion.input), max_speed);
+      std::tie(turn, throttle) = calibration_->commands(steer.input.angle, SpeedInput(motion.input), max_speed, board);
       if (!(-1. <= turn && turn <= 1. && 0. <= throttle && throttle <= 1.)) {
         throw std::invalid_argument("変換後の指令が低速前進の許可範囲外です");
       }
@@ -396,11 +397,12 @@ private:
   struct SpeedInput
   {
     explicit SpeedInput(const Input & msg)
-    : valid(msg.valid), has_speeds(msg.has_speeds), calibration_run_id(msg.run), proposal_sha256(msg.proposal),
-      target_speed_mps(msg.target), feedforward_raw(msg.ff), calculated_raw(msg.raw) {}
-    bool valid, has_speeds;
+    : valid(msg.valid), has_speeds(msg.has_speeds), normalized(msg.normalized),
+      calibration_run_id(msg.run), proposal_sha256(msg.proposal),
+      target_speed_mps(msg.target), feedforward(msg.ff), calculated(msg.output) {}
+    bool valid, has_speeds, normalized;
     const std::string & calibration_run_id, & proposal_sha256;
-    double target_speed_mps, feedforward_raw, calculated_raw;
+    double target_speed_mps, feedforward, calculated;
   };
   struct Observation {Input input; int64_t ttl, expires;};
   struct Velocity {int64_t stamp, receipt; double value;};

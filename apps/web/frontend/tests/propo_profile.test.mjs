@@ -211,7 +211,8 @@ test('Pico and role status explain known states without displaying unknown inter
   assert.equal(picoPathText(99), '未確認');
   assert.equal(picoFaultText(0), 'なし');
   assert.equal(picoFaultText(5), '電源・受信喪失');
-  assert.equal(picoFaultText(256), '未定義の状態');
+  assert.equal(picoFaultText(256), '校正 Flash');
+  assert.equal(picoFaultText(512), '未定義の状態');
   assert.equal(picoFaultText(undefined), '未確認');
   assert.match(propoReasonText('baseline_pending'), /再接続だけでは記録を開始しません/);
   assert.match(propoReasonText('configuring'), /操作要求を止めています/);

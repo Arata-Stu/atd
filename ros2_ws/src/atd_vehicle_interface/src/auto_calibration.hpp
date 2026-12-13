@@ -90,6 +90,18 @@ inline Curve steering_calibration(const YAML::Node & map)
   return steering;
 }
 
+template<typename Board>
+double steering_command(const Curve & steering, double angle, const Board & board)
+{
+  // YAML の 0 度に含まれる旧トリムを二重に加算しない。旧基板では絶対 PWM を維持する。
+  const auto center = static_cast<int>(steering.interpolate(0., "直進"));
+  const auto servo = steering.interpolate(angle, "等価前輪舵角 [rad]") + (board.straight_us(center) - center);
+  if (!(1000. <= servo && servo <= 2000.)) {
+    throw std::invalid_argument("直進補正後の操舵 PWM が 1000〜2000 µs の範囲外です");
+  }
+  return (servo - 1500.) / 500.;
+}
+
 inline std::pair<double, double> brake_calibration(const YAML::Node & map)
 {
   const auto level = calibration_number(map["brake_level"], 0., 1., "brake_level");
@@ -113,16 +125,19 @@ struct AutoCalibration
       auto table = atd_control::SpeedTable::from_json(nlohmann::json::parse(stream));
       const auto map = load_drive_yaml(path);
       auto steering = steering_calibration(map);
-      auto throttle = calibration_curve(map["forward_throttle"], "ch2_raw", "esc_us", 0., 2047., 1500., true);
-      const auto neutral = table.direction > 0 ? 0 : throttle.x.size() - 1;
-      if (throttle.y[neutral] != 1500.) {
-        throw std::invalid_argument("前進校正の中立 1500 µs と FF 表の CH2 増減方向が一致しません");
-      }
-      if (std::any_of(table.raw.begin(), table.raw.end(), [&](double raw) {
-          return (raw - throttle.x[neutral]) * table.direction <= 0.;
-        }))
-      {
-        throw std::invalid_argument("FF 表にプロポの中立または後退側の CH2 値があります");
+      Curve throttle;
+      if (!table.normalized()) {
+        throttle = calibration_curve(map["forward_throttle"], "ch2_raw", "esc_us", 0., 2047., 1500., true);
+        const auto neutral = table.direction > 0 ? 0 : throttle.x.size() - 1;
+        if (throttle.y[neutral] != 1500.) {
+          throw std::invalid_argument("前進校正の中立 1500 µs と FF 表の CH2 増減方向が一致しません");
+        }
+        if (std::any_of(table.raw.begin(), table.raw.end(), [&](double raw) {
+            return (raw - throttle.x[neutral]) * table.direction <= 0.;
+          }))
+        {
+          throw std::invalid_argument("FF 表にプロポの中立または後退側の CH2 値があります");
+        }
       }
       const auto [level, hold] = brake_calibration(map);
       return {std::move(steering), std::move(throttle), std::move(table), level, hold};
@@ -131,11 +146,11 @@ struct AutoCalibration
     }
   }
 
-  template<typename Speed>
-  std::pair<double, double> commands(double angle, const Speed & speed, double limit) const
+  template<typename Speed, typename Board>
+  std::pair<double, double> commands(double angle, const Speed & speed, double limit, const Board & board) const
   {
     if (!speed.valid || !speed.has_speeds || speed.calibration_run_id != table.run_id ||
-      speed.proposal_sha256 != table.proposal)
+      speed.proposal_sha256 != table.proposal || speed.normalized != table.normalized())
     {
       throw std::invalid_argument("速度制御が無効か、起動時に採用した FF 表と異なります");
     }
@@ -145,21 +160,26 @@ struct AutoCalibration
       throw std::invalid_argument("前進目標速度が低速上限を超えたか停止目標です");
     }
     const auto ff = table.interpolate(speed.target_speed_mps);
-    if (!ff || !(std::abs(*ff - speed.feedforward_raw) <=
-      1e-10 * std::max(std::abs(*ff), std::abs(speed.feedforward_raw))) || !std::isfinite(speed.feedforward_raw))
+    if (!ff || !(std::abs(*ff - speed.feedforward) <=
+      1e-10 * std::max(std::abs(*ff), std::abs(speed.feedforward))) || !std::isfinite(speed.feedforward))
     {
       throw std::invalid_argument("目標速度に対応する校正済み FF 値が一致しません");
     }
-    const auto [lo, hi] = std::minmax(table.raw.front(), table.raw.back());
-    if (!(lo <= speed.calculated_raw && speed.calculated_raw <= hi)) {
-      throw std::invalid_argument("速度制御の CH2 raw が校正範囲外です");
+    const auto [lo, hi] = std::minmax(table.outputs().front(), table.outputs().back());
+    if (!(lo <= speed.calculated && speed.calculated <= hi)) {
+      throw std::invalid_argument("速度制御の出力が校正範囲外です");
     }
     const auto bounds = table.bounds(limit);
     if (!bounds) {throw std::invalid_argument("低速上限と FF 表の校正速度域が重なりません");}
-    const auto raw = std::clamp(speed.calculated_raw, bounds->first, bounds->second);
-    const auto servo = steering.interpolate(angle, "等価前輪舵角 [rad]");
-    const auto esc = throttle.interpolate(raw, "前進校正の CH2 raw");
-    return {(servo - 1500.) / 500., (1500. - esc) / 500.};
+    const auto output = std::clamp(speed.calculated, bounds->first, bounds->second);
+    const auto turn = steering_command(steering, angle, board);
+    if (table.normalized()) {return {turn, output};}
+    const auto esc = throttle.interpolate(output, "前進校正の CH2 raw");
+    const auto forward = board.forward_min_us();
+    if (!(1000 <= forward && forward < 1500 && forward <= esc)) {
+      throw std::invalid_argument("前進校正の ESC PWM が前進端〜中立の範囲外です");
+    }
+    return {turn, (1500. - esc) / (1500. - forward)};
   }
 };
 }  // namespace atd_vehicle_interface

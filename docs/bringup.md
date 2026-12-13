@@ -74,7 +74,7 @@ cp --update=none /workspaces/atd/ros2_ws/src/atd_bringup/config/ftg.example.yaml
 
 ## DualSense で手動走行する
 
-標準車両ではプロポの CH5 で操作権を切り替える。従来版の firmware は CH3 を使う。使用中の基板のチャンネルは、Notebook の「コントローラ → プロポ」で確認できる。操舵トリムを Pico にまとめる場合も同じビルド設定を使う。[操作権と手動操舵の設定](../ros2_ws/src/atd_vehicle_interface/firmware/pico_rev6/README.md#操作権と手動操舵の設定)
+標準車両ではプロポの CH5 で操作権を切り替える。従来版の firmware は CH3 を使う。使用中の基板のチャンネルは、Notebook の「コントローラ → プロポ」で確認できる。操作権チャンネルはビルド設定で変更する。直進 PWM は [Pico の校正画面](#pico-の校正値を設定する) で変更する。
 
 1. Jetson に Rev6 Pico を USB 接続し、Jetson ホストで `./scripts/bluetooth.sh` を実行して DualSense に接続する。初回は駆動輪を浮かせ、プロポの操作権スイッチ をプロポ側、スロットルを中立にする。[DualSense のペアリング手順](setup/jetson.md#dualsense)
 2. Jetson ホストで上記の build 後、`./scripts/bringup.sh joy-drive` を実行する。初回の軸設定には Notebook の「コントローラ」で物理配置と「操作の役割」を保存し、全入力を離して「操作要求を再開」を使う。たとえば操舵は左スティック、スロットルは R2 から L2 を引く割り当てにできる。
@@ -243,6 +243,29 @@ Notebook の「運転・記録操作の割り当て」で「手動運転介入�
 初回は駆動輪を浮かせて操舵方向・操作権スイッチ の復帰を確認する。接地後の低速試験では、追跡喪失時の実停止距離と後退に入らないことを確認する。Jetson Docker 内の `ros2 topic echo /vehicle/auto_drive/status` で許可状態、理由、制動中かどうか、基板報告の PWM を確認できる。記録時は同じ状態と `/localization/status`、`/planning/status`、`/control/status`、`/control/speed_status` が bag に入る。追跡喪失中の実停止を PWM だけから判定することはできない。
 
 Notebook の Docker 内で `atd-web` を起動し、「ライブ」を開くと、操作権スイッチ と操作元、停止理由、目標・推定速度、USB で送った指令と Pico の報告 PWM を同じ時間軸で確認できる。[Notebook での見方](../apps/web/README.md#自動走行の指令と基板出力を比較する)
+
+## Pico の校正値を設定する
+
+初回は [v0.3.0-cal の UF2](../ros2_ws/src/atd_vehicle_interface/firmware/pico_rev6/README.md#書き込み) と、対応する ROS インターフェースを含む Jetson・Notebook の更新が必要。Jetson では `./scripts/build.sh --packages-up-to atd_bringup` の後に `./scripts/bringup.sh input` を起動する。受信機の測定と電源 OFF での書き込みは [車両校正](vehicle_calibration.md#収録前に-pwm-の基準を合わせる) を参照。変更後は走行用の CDC0 を開き直す。個々のパラメータの変更では再ビルドは不要。
+
+## ESC 校正（TBLE-04SR）
+
+Studio の「ESC 試験 → ESC 校正」では DualSense を使わず、Jetson の `esc-trial` から Pico の ESC 出力を切り替える。対象は [TBLE-04SR 取扱説明書のハイポイント設定](https://d7z22c0gz59ng.cloudfront.net/cms/japan/download/rcmanual/45070_1.pdf#page=2)。プロポ・受信機による HOST 許可と ESC 本体の SET 操作は必要。ESC が別機種の場合は使わない。
+
+1. **最大出力を使うため、電源を切ってモーターのピニオンを外し、車体を固定する。** プロポを中立にして HOST を許可する。電源投入後は手を回転部から離す。
+2. 更新後に Jetson ホストで `./scripts/build.sh --packages-up-to atd_bringup`、次に `./scripts/bringup.sh esc-trial` を実行する。既定の `start_source:=ui` を使う。Notebook でも Web を更新し、Studio で接続先を確認する。
+3. 「校正手順を予約」を押す。予約だけでは出力しない。モニターで機種と駆動系の切り離しを確認し、中立で開始する。開始した画面を表示し続け、各段で Pico 報告の一致を確認してから本体を操作する。
+
+| Pico の目標 | 操作と確認 | Jetson 側の上限 |
+|---|---|---|
+| 中立 1500 µs | SET を長押しし、赤点灯で離す。赤点滅を確認して画面で次へ進む | 60 秒 |
+| 前進端（既定 1000 µs） | SET を押す。赤の 2 回点滅を確認して画面で次へ進む | 15 秒 |
+| 制動端（既定 2000 µs） | SET を押す。消灯を確認し、すぐに画面で中立に戻す | 15 秒 |
+| 中立 1500 µs | 中立の報告を照合し、HOST を解除する | 保持 0.5 秒 |
+
+試験の開始前に Jetson が CDC0 の STATUS で両端を取得する。旧版の既知形式に限り標準端点を使う。取得失敗や範囲外の設定では開始しない。時間は ATD の試験設定。各段で確認しない限り次の端点には移らない。開始画面からの監視が 2.5 秒途絶えた場合、期限切れ、基板異常、中止時は Jetson が HOST 解除を要求する。画面を閉じても即時停止にはならない。LED が想定と異なる場合は画面の中止または Jetson の Ctrl-C で中止し、取扱説明書に従い最初からやり直す。プロポに操作権を戻すと手動入力が優先される。
+
+完了表示は信号列の実行結果。基板報告は端子の波形、ESC への登録成功、モーターの静止を証明しない。校正後は中立と駆動の方向を確認し、従来の FF 表と制動特性は低速から再検証する。
 
 ## タミヤ ESC の手順試験
 

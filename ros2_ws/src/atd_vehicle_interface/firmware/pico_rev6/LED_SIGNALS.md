@@ -1,4 +1,4 @@
-# Pico本体LEDの見方 — v0.2.0-led
+# Pico本体LEDの見方 — v0.3.0-cal
 
 追加部品なしで、RP2040版Picoの緑色LED（GP25）を使います。制御状態が変わると、その光り方を最初から表示します。
 
@@ -43,13 +43,13 @@ LED state=USB_LINK usb=1 power_ready=0 power_seen=0 sbus_fresh=0 host_armed=0 pa
 | `sbus_fresh` | 正常SBUSを50 ms以内に受信し、failsafeがない |
 | `host_armed` | USB制御が許可され、有効な指令が継続している |
 | `path` | 0＝待機、1＝プロポ、2＝USB、3＝異常／電源待ち |
-| `fault` | 既存のJPB1と同じbit列。`0x01`はBEC電源未成立 |
+| `fault` | JPB1 と同じ bit 列。`0x01` は BEC 電源未成立、`0x100` は校正記録の破損による出力禁止 |
 
 異常が複数あってもLEDは同じ高速点滅です。詳細な理由は`fault`と[制御仕様](README.md#usbの契約)を確認してください。`LED`は現在の瞬間のスナップショットなので、切替直後はLEDの1 ms更新と表示の間に短い差が生じる場合があります。
 
 ## 更新するファイル
 
-配布版 `v0.2.0-led-bench` の `jpbb_pico_rev6.uf2`、または[ATD のビルド手順](README.md#ビルド設定検証)で作成した同名の UF2 を使います。ESC/BECを切り、BOOTSELを押しながらUSB接続し、UF2を`RPI-RP2`へコピーします。macOS で ATD のビルド結果を書き込む場合は、リポジトリのルートから次を実行します。
+[ATD のビルド手順](README.md#ビルド設定検証)で作成した `v0.3.0-cal` の `jpbb_pico_rev6.uf2` を使います。ESC/BECを切り、BOOTSELを押しながらUSB接続し、UF2を`RPI-RP2`へコピーします。macOS で ATD のビルド結果を書き込む場合は、リポジトリのルートから次を実行します。
 
 ```bash
 cp -X ros2_ws/src/atd_vehicle_interface/firmware/pico_rev6/build/pico/jpbb_pico_rev6.uf2 /Volumes/RPI-RP2/

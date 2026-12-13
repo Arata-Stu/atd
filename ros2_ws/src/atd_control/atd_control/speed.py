@@ -1,4 +1,4 @@
-"""前進校正表と時刻付き速度観測を使う、CH2 raw 単位の速度制御プレビュー。"""
+"""前進校正表と時刻付き速度観測を使う速度制御プレビュー。"""
 from bisect import bisect_right
 from dataclasses import dataclass
 import math
@@ -73,15 +73,33 @@ class FeedforwardTable:
     speeds: tuple
     raw: tuple
     direction: int
+    throttle: tuple = ()
+
+    @property
+    def normalized(self):
+        return bool(self.throttle)
+
+    @property
+    def outputs(self):
+        return self.throttle or self.raw
+
+    @property
+    def gain_scale(self):
+        if self.normalized:
+            return (self.throttle[-1] - self.throttle[0]) / abs(self.raw[-1] - self.raw[0])
+        return self.direction
 
     @classmethod
     def from_document(cls, doc):
-        if not isinstance(doc, dict) or doc.get('schema') != 'atd.throttle_feedforward.v1':
+        if not isinstance(doc, dict) or doc.get('schema') not in ('atd.throttle_feedforward.v1',
+                                                                  'atd.throttle_feedforward.v2'):
             raise ValueError('速度 FF 表の形式を確認してください')
+        normalized = doc['schema'] == 'atd.throttle_feedforward.v2'
+        unit = 'normalized_throttle' if normalized else 'sbus_raw_ch2'
         if (doc.get('usable') is not True or doc.get('input_unit') != 'm/s'
-                or doc.get('output_unit') != 'sbus_raw_ch2' or doc.get('interpolation') != 'linear'
+                or doc.get('output_unit') != unit or doc.get('interpolation') != 'linear'
                 or doc.get('extrapolation') != 'none'):
-            raise ValueError('速度 FF 表には使用可能な CH2 raw の前進校正結果が必要です')
+            raise ValueError('速度 FF 表の形式または出力単位が不正です')
         run_id, proposal = doc.get('run_id'), doc.get('proposal_sha256')
         if (not isinstance(run_id, str) or not run_id.strip() or not isinstance(proposal, str)
                 or not re.fullmatch(r'[0-9a-f]{64}', proposal)):
@@ -89,7 +107,7 @@ class FeedforwardTable:
         points = doc.get('points')
         if not isinstance(points, list) or len(points) < 2:
             raise ValueError('速度 FF 表には2点以上の観測が必要です')
-        speeds, raw = [], []
+        speeds, raw, outputs = [], [], []
         for p in points:
             if not isinstance(p, dict):
                 raise ValueError('速度 FF 表の校正点が不正です')
@@ -99,6 +117,11 @@ class FeedforwardTable:
                 raise ValueError('校正点には昇順の正の速度と 0〜2047 の CH2 raw が必要です')
             speeds.append(float(speed))
             raw.append(throttle)
+            if normalized:
+                value = p.get('throttle')
+                if not _finite(value) or not 0 < value <= 1 or outputs and value <= outputs[-1]:
+                    raise ValueError('正規化スロットルは 0 超〜1 の昇順で指定してください')
+                outputs.append(float(value))
         if doc.get('direction') not in ('increasing', 'decreasing'):
             raise ValueError('CH2 の増減方向が不明です')
         direction = 1 if doc['direction'] == 'increasing' else -1
@@ -107,24 +130,45 @@ class FeedforwardTable:
         if (not all(_finite(doc.get(k)) for k in ('speed_min_mps', 'speed_max_mps'))
                 or (doc['speed_min_mps'], doc['speed_max_mps']) != (speeds[0], speeds[-1])):
             raise ValueError('速度 FF 表の有効速度域が端点と一致しません')
-        return cls(run_id, proposal, tuple(speeds), tuple(raw), direction)
+        table = cls(run_id, proposal, tuple(speeds), tuple(raw), direction, tuple(outputs))
+        if normalized and (table.gain_scale <= 0. or not math.isfinite(1. / table.gain_scale)):
+            raise ValueError('正規化スロットルの差が小さすぎてゲインを換算できません')
+        return table
+
+    @staticmethod
+    def _linear(xs, ys, target):
+        if target == xs[-1]:
+            return float(ys[-1])
+        index = bisect_right(xs, target) - 1
+        a, b = xs[index:index + 2]
+        ratio = (target - a) / (b - a)
+        lo, hi = ys[index:index + 2]
+        return lo + (hi - lo) * ratio
+
+    def raw_for(self, output):
+        """正規化指令に対応する CH2 参考値。前進校正範囲内の値のみ扱う。"""
+        if not self.normalized:
+            return output
+        if not _finite(output) or not self.throttle[0] <= output <= self.throttle[-1]:
+            return None
+        return self._linear(self.throttle, self.raw, output)
 
     def interpolate(self, target):
         if not _finite(target) or not self.speeds[0] <= target <= self.speeds[-1]:
             return None
-        index = min(bisect_right(self.speeds, target) - 1, len(self.raw) - 2)
-        a, b = self.speeds[index:index + 2]
-        ratio = (target - a) / (b - a)
-        lo, hi = self.raw[index:index + 2]
-        return lo + (hi - lo) * ratio
+        return self._linear(self.speeds, self.outputs, target)
 
-    def forward_raw_bounds(self, max_target_speed_mps):
+    def forward_bounds(self, max_target_speed_mps):
         """0 は全校正域。それ以外は低速上限で実測した定常スロットルまで。"""
         top = limited_target(self.speeds[-1], max_target_speed_mps)
-        raw_limit = self.interpolate(top)
-        if raw_limit is None:
+        output_limit = self.interpolate(top)
+        if output_limit is None:
             return None
-        return tuple(sorted((self.raw[0], raw_limit)))
+        return tuple(sorted((self.outputs[0], output_limit)))
+
+    def forward_raw_bounds(self, max_target_speed_mps):
+        bounds = self.forward_bounds(max_target_speed_mps)
+        return None if bounds is None else tuple(sorted(map(self.raw_for, bounds)))
 
 
 @dataclass(frozen=True)
@@ -153,7 +197,7 @@ class SpeedController:
         self.table = table
         self.config = config
         self.speed_limit = max_target_speed_mps
-        self.bounds = table.forward_raw_bounds(max_target_speed_mps)
+        self.bounds = table.forward_bounds(max_target_speed_mps)
         self.reset()
 
     def reset(self):
@@ -185,17 +229,17 @@ class SpeedController:
                 return self.last.copy()
             return invalid('速度観測の元時刻が逆行または重複しています')
         error = target - pid_measured
-        sign = self.table.direction
-        p = sign * self.config.kp * error
+        scale = self.table.gain_scale
+        p = scale * self.config.kp * error
         i = d = 0.
         lo, hi = self.bounds
         if self.stamp_ns is not None and stamp_ns - self.stamp_ns <= PID_MAX_GAP_NS:
             dt = (stamp_ns - self.stamp_ns) * 1e-9
             previous_measured = forward_control_speed(self.last['estimated_speed_mps'], self.speed_limit > 0)
-            d = -sign * self.config.kd * (pid_measured - previous_measured) / dt
-            i = self.last['i_raw']
+            d = -scale * self.config.kd * (pid_measured - previous_measured) / dt
+            i = self.last['i_throttle' if self.table.normalized else 'i_raw']
             previous_error = self.last['target_speed_mps'] - previous_measured
-            step = sign * self.config.ki * .5 * (error + previous_error) * dt
+            step = scale * self.config.ki * .5 * (error + previous_error) * dt
         else:
             step = 0.
         base = ff + p + d + i
@@ -208,11 +252,16 @@ class SpeedController:
         else:
             i += max(step, min(0., lo - base))
         output = max(lo, min(hi, ff + p + i + d))
+        to_raw = self.table.direction / scale
         self.last = dict(valid=True, reason='', target_speed_mps=target, estimated_speed_mps=measured,
-                         speed_error_mps=target - measured, feedforward_raw=ff, p_raw=p, i_raw=i, d_raw=d,
-                         calculated_raw=float(output), saturated=not lo <= unconstrained <= hi)
+                         speed_error_mps=target - measured, feedforward_raw=self.table.raw_for(ff),
+                         p_raw=p * to_raw, i_raw=i * to_raw, d_raw=d * to_raw,
+                         calculated_raw=self.table.raw_for(float(output)), saturated=not lo <= unconstrained <= hi)
+        if self.table.normalized:
+            self.last.update(normalized=True, feedforward_throttle=ff, p_throttle=p, i_throttle=i, d_throttle=d,
+                             calculated_throttle=output)
         if self.speed_limit:
             self.last.update(planned_speed_mps=target_speed_mps, speed_cap_mps=self.speed_limit,
-                             forward_output_limited=unconstrained > hi if sign > 0 else unconstrained < lo)
+                             forward_output_limited=unconstrained > hi if scale > 0 else unconstrained < lo)
         self.stamp_ns, self.identity = stamp_ns, identity
         return self.last.copy()

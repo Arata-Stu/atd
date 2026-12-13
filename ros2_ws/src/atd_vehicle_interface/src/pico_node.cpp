@@ -1,4 +1,4 @@
-#include "atd_vehicle_interface/protocol.hpp"
+#include "atd_vehicle_interface/calibration.hpp"
 #include "atd_vehicle_interface/serial.hpp"
 #include "telemetry_quality.hpp"
 
@@ -11,6 +11,7 @@
 #include <yaml-cpp/yaml.h>
 
 #include "atd_interfaces/msg/pico_telemetry.hpp"
+#include "atd_interfaces/srv/pico_settings.hpp"
 #include "rcl_interfaces/msg/parameter_descriptor.hpp"
 #include "rclcpp/rclcpp.hpp"
 #include "rclcpp_components/register_node_macro.hpp"
@@ -26,9 +27,11 @@ double steady_now()
 }
 }  // namespace
 
-// この段階ではCDC1監視だけを提供する。制御ポートを開くAPIを持たない。
+// CDC1 だけを所有。走行指令や CDC0 の生データは扱わない。
 class PicoNode : public rclcpp::Node
 {
+  using Settings = atd_interfaces::srv::PicoSettings;
+  using Header = std::shared_ptr<rmw_request_id_t>;
 public:
   explicit PicoNode(const rclcpp::NodeOptions & options)
   : Node("atd_vehicle_interface", options)
@@ -52,6 +55,11 @@ public:
     telemetry_pub_ = create_publisher<atd_interfaces::msg::PicoTelemetry>(
       "vehicle/pico/telemetry", rclcpp::QoS(static_cast<std::size_t>(telemetry_depth)).reliable());
     status_pub_ = create_publisher<std_msgs::msg::String>("vehicle/pico/status", rclcpp::QoS(1).reliable());
+    // 同一の mutually exclusive group 内で受理し、poll から応答する。受信処理は止めない。
+    settings_service_ = create_service<Settings>("vehicle/pico/settings",
+      [this](Header header, std::shared_ptr<Settings::Request> request) {
+        change_settings(header, *request);
+      });
     // Poll faster than the 10 ms board interval to limit batching at the host timestamp.
     io_timer_ = create_wall_timer(std::chrono::milliseconds(5), [this]() {poll();});
     scan_timer_ = create_wall_timer(std::chrono::milliseconds(scan_ms), [this]() {scan();});
@@ -62,9 +70,108 @@ public:
 
 private:
   std::string session() const {return boot_id_ + ":" + std::to_string(epoch_);}
+  void respond(const Header & header, const std::string & error)
+  {
+    if (!header) {return;}
+    Settings::Response response;
+    response.success = error.empty() && calibration_.has_value();
+    response.message = response.success ? "Pico の設定を確認しました" : error;
+    if (response.success) {
+      response.revision = calibration_->revision;
+      response.generation = calibration_->generation;
+      response.dirty = calibration_->dirty;
+      response.values = calibration_->values;
+    }
+    try {
+      settings_service_->send_response(*header, response);
+    } catch (const std::exception & e) {
+      RCLCPP_WARN(get_logger(), "Pico settings service: %s", e.what());
+    }
+  }
+
+  void write_config(const std::string & frame)
+  {
+    if (serial_.write(frame.data(), frame.size()) != static_cast<ssize_t>(frame.size())) {
+      throw std::runtime_error("Pico 校正要求の送信に失敗しました。結果は未確認です");
+    }
+  }
+
+  void change_settings(const Header & header, const Settings::Request & req)
+  {
+    const double now = steady_now();
+    if (pending_ || !calibration_ || !serial_.connected() || !stream_confirmed_ ||
+      req.board_instance_id != session() || req.serial.empty() || req.serial != device_.serial ||
+      req.revision != calibration_->revision || req.action == "get")
+    {
+      respond(header, "Pico の接続または設定が変わりました。状態を再取得してください");
+      return;
+    }
+    if (polling_gap_expired(last_poll_, now) || !progress_.fresh(now, timeout_) ||
+      !can_calibrate(progress_.last()))
+    {
+      respond(header, "走行用電源を切り、BEC が 1 V 未満になるまで待ってください");
+      return;
+    }
+    try {
+      const auto frame = calibration_request(++transaction_, req.action, req.revision, req.values);
+      pending_ = header;
+      deadline_ = now + 1.;
+      write_config(frame);
+    } catch (const std::invalid_argument & e) {
+      respond(header, e.what());
+    } catch (const std::exception & e) {
+      last_error_ = e.what();
+      disconnect("serial_error");
+    }
+  }
+
+  void receive_config(std::string_view line)
+  {
+    const auto reply = parse_calibration_reply(line);
+    if (!reply || !deadline_ || reply->id != transaction_) {++rejected_; return;}
+    deadline_ = 0.;
+    if (!reply->error.empty()) {
+      calibration_.reset();
+      respond(pending_, "Pico が校正要求を拒否しました (" + reply->error + ")");
+      retry_at_ = steady_now() + .25;
+      if (pending_) {
+        pending_.reset();
+        write_config("INFO\r\n");
+      }
+    } else if (pending_ && !acknowledged_) {
+      // 変更を再送しない。別の GET で revision・保存世代・全設定値を再確認する。
+      if (!calibration_ || reply->state.revision != calibration_->revision + uint32_t(1)) {
+        throw std::runtime_error("Pico 校正の版が一致しません");
+      }
+      acknowledged_ = reply->state;
+      calibration_.reset();
+      write_config("INFO\r\n" + calibration_request(++transaction_, "get"));
+      deadline_ = steady_now() + .5;
+      return;
+    } else {
+      if (acknowledged_ && *acknowledged_ != reply->state) {
+        throw std::runtime_error("Pico 校正の読戻しが一致しません");
+      }
+      calibration_ = reply->state;
+      const auto & v = calibration_->values;
+      settings_->receiver_raw = std::array<int, 6>{v[0], v[1], v[2], v[3], v[4], v[5]};
+      settings_->servo_neutral_us = v[9];
+      settings_->pwm_limits = std::array<int, 4>{v[8], v[10], v[11], v[12]};
+      respond(pending_, "");
+    }
+    pending_.reset();
+    acknowledged_.reset();
+  }
+
   void disconnect(const std::string & reason)
   {
     serial_.close();
+    respond(pending_, "Pico の応答を確認できません。再接続後に設定を再取得してください");
+    pending_.reset();
+    calibration_.reset();
+    acknowledged_.reset();
+    flash_state_.clear();
+    deadline_ = retry_at_ = 0.;
     progress_ = Progress{};
     quality_.reset();
     discarded_total_ += lines_.discarded();
@@ -111,6 +218,10 @@ private:
       disconnect("telemetry_stale");
       return;
     }
+    if (deadline_ && now >= deadline_) {
+      disconnect("calibration_timeout");
+      return;
+    }
     last_poll_ = now;
     try {
       serial_.request_stream();
@@ -120,6 +231,12 @@ private:
         if (!count) {break;}
         total += count;
         lines_.feed(bytes.data(), count, [this](std::string_view line) {receive(line);});
+      }
+      if (stream_confirmed_ && settings_ && settings_->pwm_limits && !calibration_ &&
+        !deadline_ && now >= retry_at_)
+      {
+        write_config(calibration_request(++transaction_, "get"));
+        deadline_ = now + 1.;
       }
     } catch (const std::exception & error) {
       disconnect("serial_error");
@@ -133,10 +250,20 @@ private:
       settings_ = parse_drive_settings(line);
       info_seen_ = settings_.has_value();
       if (!info_seen_) {throw std::runtime_error("invalid Pico drive settings");}
+      constexpr std::string_view key = "; FLASH=";
+      const auto at = line.find(key);
+      if (at != line.npos) {
+        const auto start = at + key.size();
+        flash_state_ = line.substr(start, line.find(';', start) - start);
+      }
       return;
     }
     if (info_seen_ && supported_telemetry_stream(line)) {
       stream_confirmed_ = true;
+      return;
+    }
+    if (stream_confirmed_ && settings_ && settings_->pwm_limits && line.starts_with("JPC1,")) {
+      receive_config(line);
       return;
     }
     const auto sample = parse_telemetry(line);
@@ -151,6 +278,7 @@ private:
     if (result == Progress::Result::reset) {
       ++epoch_;
       ++board_resets_;
+      if (settings_->pwm_limits) {throw std::runtime_error("Pico reset: reopen calibration session");}
       quality_.reset();
     }
     quality_.observe(sample->sequence, sample->board_us, now);
@@ -198,12 +326,37 @@ private:
     state["connected"] = serial_.connected();
     state["streaming"] = streaming;
     state["serial"] = device_.serial;
+    state["serial"].SetTag("tag:yaml.org,2002:str");
     state["path"] = device_.path;
     state["instance_id"] = session();
     state["telemetry_timeout_s"] = timeout_;
     if (settings_) {
       state["authority_channel"] = settings_->authority_channel;
       state["servo_neutral_us"] = settings_->servo_neutral_us;
+      if (settings_->receiver_raw) {
+        for (int point : *settings_->receiver_raw) {state["receiver_raw"].push_back(point);}
+      }
+    }
+    if (!flash_state_.empty()) {state["flash_state"] = flash_state_;}
+    if (streaming && calibration_) {
+      auto config = state["calibration"];
+      config["revision"] = calibration_->revision;
+      config["generation"] = calibration_->generation;
+      config["dirty"] = calibration_->dirty;
+      auto profile = config["profile"];
+      profile["schema"] = "atd.receiver.v2";
+      const auto & v = calibration_->values;
+      for (size_t i = 0; i < 3; ++i) {
+        profile["steering"].push_back(v[i]);
+        profile["throttle"].push_back(v[i + 3]);
+      }
+      profile["steering_deadband"] = v[6];
+      profile["throttle_deadband"] = v[7];
+      profile["servo_min_us"] = v[8];
+      profile["servo_neutral_us"] = v[9];
+      profile["servo_max_us"] = v[10];
+      profile["esc_min_us"] = v[11];
+      profile["esc_max_us"] = v[12];
     }
     state["reason"] = serial_.connected() && progress_.have() && !progress_.rc_valid(now, timeout_) ? "rc_unavailable" : reason_;
     state["error"] = last_error_;
@@ -238,6 +391,7 @@ private:
       else {value["rc_age_s"] = YAML::Node(YAML::NodeType::Null);}
       value["instance_id"] = session();
       value["serial"] = device_.serial;
+      value["serial"].SetTag("tag:yaml.org,2002:str");
       value["authority_channel"] = settings_->authority_channel;
       value["servo_neutral_us"] = settings_->servo_neutral_us;
       value["sequence"] = sample.sequence;
@@ -247,7 +401,8 @@ private:
       value["sbus_lost_frames"] = sample.sbus_lost_frames;
       value["sbus_failsafe_frames"] = sample.sbus_failsafe_frames;
       value["uart_errors"] = sample.uart_errors;
-      value["sbus_flags"] = sample.sbus_flags;
+      // yaml-cpp は uint8_t を文字として出力する。bridge の raw 判定・電源判定は数値を使う。
+      value["sbus_flags"] = static_cast<unsigned>(sample.sbus_flags);
       for (const auto channel : sample.channels) {value["channels"].push_back(channel);}
       value["rpm_edges"] = sample.rpm_edges;
       value["rpm_last_us32"] = sample.rpm_last_us32;
@@ -257,7 +412,7 @@ private:
       value["vbec_mv"] = sample.vbec_mv;
       value["power_ready"] = sample.power_ready;
       value["sbus_fresh"] = sample.sbus_fresh;
-      value["active_path"] = sample.active_path;
+      value["active_path"] = static_cast<unsigned>(sample.active_path);
       value["fault_bits"] = sample.fault_bits;
       value["tx0_dropped"] = sample.tx0_dropped;
       value["tx1_dropped"] = sample.tx1_dropped;
@@ -275,6 +430,12 @@ private:
   double timeout_{0.3}, connected_at_{}, last_poll_{};
   bool info_seen_{}, stream_confirmed_{};
   std::optional<DriveSettings> settings_;
+  std::optional<Calibration> calibration_, acknowledged_;
+  std::string flash_state_;
+  uint32_t transaction_{};
+  double deadline_{}, retry_at_{};
+  Header pending_;
+  rclcpp::Service<Settings>::SharedPtr settings_service_;
   Device device_;
   Serial serial_;
   Lines lines_;

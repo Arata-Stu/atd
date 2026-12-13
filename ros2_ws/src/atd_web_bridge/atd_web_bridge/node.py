@@ -113,7 +113,7 @@ class ParameterServices:
 class BridgeNode(ObservationNode):
     def __init__(self):
         from atd_interfaces.msg import ControlStatus, DriveCommand, JoyDriveStatus, LocalizationStatus, PlanningStatus, SpeedControlStatus
-        from atd_interfaces.srv import SetSpeedTable
+        from atd_interfaces.srv import PicoSettings, SetSpeedTable
         from atd_esc_trials.store import TrialStore
         from rclpy.qos import QoSProfile, ReliabilityPolicy
         super().__init__('atd_web_bridge', ros_args=sys.argv[1:])
@@ -194,6 +194,7 @@ class BridgeNode(ObservationNode):
         self.rpm_calibration = RpmCalibration()
         self.subscribe(SpeedControlStatus, 'speed_control_topic', self.speed_window.receive)
         self.subscribe(String, 'auto_drive_topic', self.receive_auto_drive, 10)
+        self.pico_settings_client = self.create_client(PicoSettings, '/vehicle/pico/settings')
         self.speed_table_client = self.create_client(SetSpeedTable, '/control/set_speed_table')
         self.subscribe(Odometry, 'odometry_topic', self.odometry)
         self.subscribe(Odometry, 'rpm_imu_odometry_topic', self.receive_rpm_imu_odometry)
@@ -704,15 +705,24 @@ class BridgeNode(ObservationNode):
                     raise ValueError('Jetson で bringup.sh esc-trial を起動してください')
                 if body.get('instance_id') != self.identity['instance_id']:
                     raise ValueError('接続先が変わりました。試験状態を再取得してください')
+                if set(body) == {'calibration', 'instance_id'} and body['calibration'] == 'tble-04sr':
+                    return {'enabled': True, **self.esc_trials.prepare_calibration()}
                 if set(body) != {'steps', 'instance_id'}:
                     raise ValueError('手順と接続先を指定してください')
                 return {'enabled': True, **self.esc_trials.prepare(body['steps'])}
             if path == '/esc/request-start' and method == 'POST':
                 if not self.settings['esc_trials_enabled'] or body.get('instance_id') != self.identity['instance_id']:
                     raise ValueError('現在の Jetson の試験セッションを確認してください')
-                if set(body) != {'id', 'instance_id', 'permit'}:
+                if set(body) not in ({'id', 'instance_id', 'permit'}, {'id', 'instance_id', 'permit', 'isolated'}):
                     raise ValueError('試験 ID、接続先と端末の開始許可を指定してください')
-                return {'enabled': True, **self.esc_trials.request_ui_start(body['id'], body['permit'])}
+                return {'enabled': True, **self.esc_trials.request_ui_start(
+                    body['id'], body['permit'], isolated=body.get('isolated', False))}
+            if path == '/esc/calibration-check' and method == 'POST':
+                if not self.settings['esc_trials_enabled'] or body.get('instance_id') != self.identity['instance_id']:
+                    raise ValueError('現在の Jetson の試験セッションを確認してください')
+                if set(body) != {'id', 'instance_id', 'permit', 'step_index'}:
+                    raise ValueError('校正セッションと確認段階を指定してください')
+                return self.esc_trials.calibration_check(body['id'], body['permit'], body['step_index'])
             if path == '/esc/confirm-stopped' and method == 'POST':
                 if not self.settings['esc_trials_enabled'] or body.get('instance_id') != self.identity['instance_id']:
                     raise ValueError('現在の Jetson の試験セッションを確認してください')
@@ -738,6 +748,9 @@ class BridgeNode(ObservationNode):
                 return self.configure_teleop(path, body)
             if path == '/propo/status' and method == 'GET':
                 return self.cache.propo_status()
+            if path == '/propo/calibration' and method == 'POST':
+                from .pico_settings import change_settings
+                return change_settings(self, body)
             if path == '/propo/profile' and method == 'GET':
                 return self.propo_profiles.read(self.cache.propo_status())
             if path == '/propo/profile' and method == 'PUT':
@@ -747,6 +760,9 @@ class BridgeNode(ObservationNode):
             if path == '/vehicle/auto-calibration-input' and method == 'GET':
                 return calibration_input(self.cache, self.observation_gid('joy_drive_status_topic', '/atd_joy_drive'),
                                          self.observation_gid('pico_status_topic', '/atd_vehicle_interface'), time.time())
+            if path == '/vehicle/drive-files' and method in ('GET', 'POST'):
+                from .drive_files import drive_files
+                return drive_files(self, method, body)
             if path == '/vehicle/rpm-calibration':
                 gid = self.observation_gid('pico_status_topic', '/atd_vehicle_interface')
                 board = self.cache.propo_status()['board']
@@ -814,7 +830,7 @@ def handler(node):
                 if not re.fullmatch('[0-9a-f]{32}', nonce):
                     raise ValueError('SSH adapter request identity required')
                 length = int(self.headers.get('Content-Length', '0'))
-                limit = 262144 if self.path == '/live/speed-table' else 65536
+                limit = 262144 if self.path in ('/live/speed-table', '/vehicle/drive-files') else 65536
                 if not 0 <= length <= limit:
                     raise ValueError('Request too large')
                 if self.command != 'GET' and self.headers.get('Content-Type') != 'application/json':

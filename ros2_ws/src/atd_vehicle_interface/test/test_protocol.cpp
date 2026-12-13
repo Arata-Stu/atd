@@ -1,4 +1,4 @@
-#include "atd_vehicle_interface/protocol.hpp"
+#include "atd_vehicle_interface/calibration.hpp"
 #include "../src/telemetry_quality.hpp"
 
 #include <cmath>
@@ -61,8 +61,49 @@ void check_telemetry_quality()
     "new stream starts without inheriting old sequence or time");
 }
 
+void check_calibration()
+{
+  const CalibrationValues values{150, 990, 1840, 155, 1000, 1845, 10, 8, 1050, 1516, 1999, 1100, 1800};
+  check(calibration_request(10, "apply", 4, values) ==
+    frame({"JPC1,10,APPLY,4,150,990,1840,155,1000,1845,10,8,1050,1516,1999,1100,1800"}), "apply wire format");
+  check(calibration_request(4, "get") == frame({"JPC1,4,GET"}), "get wire format");
+  check(calibration_request(7, "save", 8) == frame({"JPC1,7,SAVE,8"}), "save only the current revision");
+  const std::string payload = "JPC1,10,OK,5,34,1,150,990,1840,155,1000,1845,10,8,1050,1516,1999,1100,1800";
+  auto reply = parse_calibration_reply(frame({payload}));
+  check(reply && reply->id == 10 && reply->state.revision == 5 && reply->state.generation == 34 &&
+    reply->state.dirty && reply->state.values == values && reply->error.empty(), "readback");
+  check(!parse_calibration_reply(frame({payload + ",10"})), "extra values");
+  auto corrupted = frame({payload});
+  corrupted[11] = '3';
+  check(!parse_calibration_reply(corrupted), "bad calibration crc");
+  auto error = parse_calibration_reply(frame({"JPC1,12,ERR,POWER"}));
+  check(error && error->id == 12 && error->error == "POWER", "firmware refuses");
+  auto invalid = values;
+  invalid[0] = 980;
+  check(!valid_calibration(invalid), "deadband reaches endpoint");
+  invalid = values;
+  invalid[9] = 1999;
+  check(!valid_calibration(invalid), "steering center at endpoint");
+  const std::string base = "JPBB Rev6 Pico v0.3.0-cal; CDC1=JPX1; AUTH_CH=5; SERVO_NEUTRAL_US=1516; PWM_LIMITS=";
+  const auto drive = parse_drive_settings(base + "1050,1999,1100,1800;");
+  check(supported_telemetry_info(base) && drive && drive->servo_min() == 1050 && drive->esc_pulse(999) == 1101 &&
+    drive->esc_pulse(-1000) == 1800 && drive->esc_pulse(0) == 1500, "variable PWM limits");
+  check(!parse_drive_settings(base + "1050,1516,1100,1800;"), "invalid servo limit");
+  check(!parse_drive_settings(base + "1050,1999,1500,1800;"), "invalid esc limit");
+  Telemetry sample{};
+  sample.active_path = 3;
+  sample.vbec_mv = 999;
+  check(can_calibrate(sample), "off without RC");
+  sample.vbec_mv = 1000;
+  check(!can_calibrate(sample), "BEC present");
+  sample.vbec_mv = 0;
+  sample.active_path = 2;
+  check(!can_calibrate(sample), "HOST active");
+}
+
 int main()
 {
+  check_calibration();
   check_telemetry_quality();
   check(supported_telemetry_info("JPBB Rev6 Pico v0.1; PWM=100Hz; CDC0=JPB1; CDC1=JPX1; SBUS=100000/8E2;"),
     "original firmware INFO accepted");
@@ -77,6 +118,14 @@ int main()
   check(!supported_telemetry_stream("OK STREAM 100Hz0; IMU=DISABLED"), "rate token must match exactly");
   const auto settings = parse_drive_settings("STATUS mode=MANUAL; AUTH_CH=5; SERVO_NEUTRAL_US=1515;\r");
   check(settings && settings->authority_channel == 5 && settings->servo_neutral_us == 1515, "configured values accepted");
+  check(settings && !settings->receiver_raw, "legacy INFO has no receiver calibration");
+  const std::string info = "JPBB Rev6 Pico v0.2.0-led; AUTH_CH=5; SERVO_NEUTRAL_US=1516; RX_RAW=";
+  const auto calibrated = parse_drive_settings(info + "140,1002,1840,154,1006,1860; INFO");
+  check(calibrated && calibrated->receiver_raw == std::array<int, 6>{140,1002,1840,154,1006,1860},
+    "independent receiver calibration");
+  for (auto bad : {"1,2,3,4,5", "1,2,3,4,5,6,7", "2,2,3,4,5,6", "1,2,3,4,5,2048"}) {
+    check(!parse_drive_settings(info + bad + ";"), "invalid receiver calibration rejected");
+  }
   const auto legacy = parse_drive_settings("STATUS mode=MANUAL");
   check(legacy && legacy->authority_channel == 3 && legacy->servo_neutral_us == 1500, "legacy settings");
   check(!parse_drive_settings("STATUS mode=MANUAL; AUTH_CH=5;"), "incomplete settings rejected");

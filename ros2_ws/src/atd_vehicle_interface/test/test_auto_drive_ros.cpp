@@ -30,6 +30,8 @@ struct MockBoard
   const std::string id{"1234567890abcdef"};
 
   MockBoard(double, double) {}
+  int straight_us(int yaml_center) const {return yaml_center;}
+  int forward_min_us() const {return 1000;}
   void open(const std::string &, const std::string &) {}
   void close() {disarm(); sample.reset();}
   const std::string & serial() const {return id;}

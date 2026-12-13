@@ -20,8 +20,10 @@ export interface EscObservation {
 }
 export interface EscTrial extends EscObservation {
   id: string; steps: TrialStep[]; state_history?: (EscObservation & {updated_at: number})[];
+  esc_limits_us?: [number, number] | null;
   requested_pwm_us?: number | null; pwm_observed?: boolean | null; feedback_stale?: boolean; stop_evidence?: string;
   ui_start?: {permit: string; requested: boolean};
+  calibration?: 'tble-04sr'; confirmed_point?: number; step_elapsed_s?: number;
   ui_visual_stop?: boolean;
   ui_stopped_step?: number;
 }
@@ -101,4 +103,54 @@ export function stepCommand(step: TrialStep): string {
   if (step.action === 'neutral') return '0.000';
   if (step.level === undefined) return '—';
   return signedThrottle(step.action === 'forward' ? step.level : -step.level);
+}
+
+
+export function escLimits(value: EscTrial['esc_limits_us']) {
+  if (!Array.isArray(value) || value.length !== 2 || !value.every(Number.isInteger)
+      || value[0] < 1000 || value[0] >= 1500 || value[1] <= 1500 || value[1] > 2000) return null;
+  return value;
+}
+
+export function trialPwm(throttle: number | null, limits: EscTrial['esc_limits_us']) {
+  const ends = escLimits(limits);
+  if (!ends || throttle === null || !Number.isFinite(throttle) || Math.abs(throttle) > 1) return null;
+  // Python runner の round と同じく、千分率のちょうど中間は偶数側に丸める。
+  const scaled = throttle * 1000, lower = Math.floor(scaled);
+  const milli = scaled - lower === .5 && lower % 2 === 0 ? lower : Math.round(scaled);
+  return 1500 - Math.trunc(milli * (milli > 0 ? 1500 - ends[0] : ends[1] - 1500) / 1000);
+}
+
+export function stepPwms(steps: TrialStep[], limits: EscTrial['esc_limits_us']) {
+  let last: number | null = null;
+  return steps.map(step => {
+    if (step.action !== 'wait_stopped') {
+      const value = step.action === 'neutral' ? 0 : (step.action === 'forward' ? 1 : -1) * (step.level ?? NaN);
+      last = trialPwm(value, limits);
+    }
+    return last;
+  });
+}
+
+export function highPoints(limits: EscTrial['esc_limits_us']) {
+  const ends = escLimits(limits);
+  return [
+    {label: '中立', pwm: 1500, check: '中立で SET を長押しし、赤点灯で離します。赤点滅を確認してください。', next: '赤点滅を確認 → 前進端へ'},
+    {label: '前進端', pwm: ends?.[0] ?? null, check: 'SET を一度押し、赤の 2 回点滅を確認してください。', next: '赤の 2 回点滅を確認 → 制動端へ'},
+    {label: '制動端', pwm: ends?.[1] ?? null, check: 'SET を一度押し、LED の消灯を確認してください。', next: '消灯を確認 → 中立に戻す'},
+    {label: '中立復帰', pwm: 1500, check: '中立出力を確認して HOST を解除します。', next: ''},
+  ];
+}
+
+export function pwmMatches(trial: EscTrial) {
+  const pwm = trialPwm(trial.throttle, trial.esc_limits_us);
+  return pwm !== null && trial.pwm_observed === true && trial.feedback_stale === false
+    && trial.requested_pwm_us === pwm && trial.pwm_us === pwm;
+}
+
+export function canConfirmPoint(trial: EscTrial | null) {
+  if (trial?.calibration !== 'tble-04sr' || trial.status !== 'running' || trial.step_index === null) return false;
+  const point = highPoints(trial.esc_limits_us)[trial.step_index];
+  return !!point?.next && pwmMatches(trial) && trial.confirmed_point !== trial.step_index
+    && trial.pwm_us === point.pwm;
 }

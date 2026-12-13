@@ -7,7 +7,7 @@ import termios
 import time
 
 from .board import Board
-from .model import EscState, validate_steps
+from .model import CALIBRATION_LINK_S, EscState, calibration_pwm, trial_steps
 from .stop import LocalizationStop, UiVisualStop, VisualStop
 from .store import TrialStore
 
@@ -27,17 +27,23 @@ def execute(store, key, steps, board, stop, *, clock=time.monotonic, sleep=time.
     machine = EscState()
     _check_owner(store.status(), key)
     try:
+        _, forward, brake, _ = calibration_pwm(board.esc_limits_us)
         board.command(0.0, True)  # HOST 経路かつ実際の基板報告が中立になるまで待つ
         for index, step in enumerate(steps):
             _check_owner(store.status(), key)
             machine.apply(step)
             action = step['action']
+            checkpoint = step.get('checkpoint', False)
+            confirmed = False
             if action == 'wait_stopped':
                 stop.begin(index)
             sample = board.feedback()
             start_sequence = sample['sequence']
             milli = round(machine.throttle * 1000)
-            target_pwm = 1500 - int(milli / 2)  # firmware と同じ整数演算（0 方向への丸め）
+            span = 1500 - forward if milli >= 0 else brake - 1500
+            target_pwm = 1500 - int(milli * span / 1000)  # firmware と同じ 0 方向への丸め
+            if milli and target_pwm == 1500:
+                raise ValueError('設定端点では指令が ESC 中立に丸められます')
             start = clock()
             deadline = start + step['duration_s']
             next_log = next_cancel_check = start
@@ -46,8 +52,14 @@ def execute(store, key, steps, board, stop, *, clock=time.monotonic, sleep=time.
             while True:
                 now = clock()
                 if now >= next_cancel_check:
-                    _check_owner(store.status(), key)
+                    status = store.status()
+                    _check_owner(status, key)
                     now = clock()
+                    if checkpoint:
+                        trial = status['trial']
+                        if not 0 <= now - trial['monitor_at'] < CALIBRATION_LINK_S:
+                            raise RuntimeError('校正画面の監視が途絶えました')
+                        confirmed = trial.get('confirmed_point') == index
                     next_cancel_check = now + 0.05
                 if now < deadline:
                     board.command(machine.throttle, True, reverse=machine.state == 'reverse')
@@ -65,6 +77,7 @@ def execute(store, key, steps, board, stop, *, clock=time.monotonic, sleep=time.
                 if changed or expired or evidence or now >= next_log:
                     _check_owner(store.update(key, step_index=index, esc_state=machine.state,
                                              throttle=machine.throttle, pwm_us=sample['esc_us'],
+                                             esc_limits_us=[forward, brake],
                                              requested_pwm_us=target_pwm, pwm_observed=matched,
                                              feedback_sequence=sample['sequence'], step_elapsed_s=now - start,
                                              message=f'手順 {index + 1}/{len(steps)}　{action}'), key)
@@ -73,6 +86,10 @@ def execute(store, key, steps, board, stop, *, clock=time.monotonic, sleep=time.
                 if observed and not matched:
                     raise RuntimeError(f'手順 {index + 1} で基板の ESC 出力が指令から変化しました')
                 observed = matched
+                if checkpoint and confirmed and matched and not expired:
+                    break
+                if checkpoint and not observed and now - start >= .5:
+                    raise RuntimeError('校正 PWM の一致を確認できません')
                 if evidence:
                     machine.confirm_stopped()
                     _check_owner(store.update(key, esc_state=machine.state, stop_evidence=evidence,
@@ -81,6 +98,8 @@ def execute(store, key, steps, board, stop, *, clock=time.monotonic, sleep=time.
                 if expired:
                     if not observed:
                         raise RuntimeError(f'手順 {index + 1} の {target_pwm} µs を期限内に基板状態で確認できません')
+                    if checkpoint:
+                        raise RuntimeError('校正の確認期限に達しました。最初からやり直してください')
                     if action == 'wait_stopped':
                         raise RuntimeError('停止確認が期限に達しました')
                     break
@@ -92,7 +111,7 @@ def execute(store, key, steps, board, stop, *, clock=time.monotonic, sleep=time.
 def run_reserved(store, key, port, stop, *, board_factory=Board, permit=None):
     trial = store.claim(key, permit=permit, ui_visual_stop=isinstance(stop, UiVisualStop))['trial']
     try:
-        steps = validate_steps(trial['steps'])
+        steps = trial_steps(trial)
         with stop:
             with board_factory(port) as board:
                 execute(store, key, steps, board, stop)
@@ -102,6 +121,8 @@ def run_reserved(store, key, port, stop, *, board_factory=Board, permit=None):
         status, message = 'failed', f'試験を終了しました。{exc}'
     else:
         status, message = 'succeeded', '手順完了。中立の解除指令を送信しました'
+        if trial.get('calibration'):
+            message = '中立復帰と HOST 解除を確認しました。ESC の登録結果は本体で確認してください'
     # 操作権を返した後の PWM・走行状態はこのセッションでは観測できない。
     return store.finish(key, status, esc_state='unknown', throttle=None, pwm_us=None,
                         requested_pwm_us=None, pwm_observed=None, message=message)['trial']
@@ -145,11 +166,13 @@ def main(argv=None):
         trial = store.status()['trial']
         if not trial or trial['status'] != 'queued':
             raise ValueError('予約された試験がありません')
-        steps = validate_steps(trial['steps'])
+        steps = trial_steps(trial)
+        if trial.get('calibration') and not ui_start:
+            raise ValueError('ESC 校正は start_source:=ui で起動してください')
         print(f"ESC 試験 {trial['id']}  ポート {args.port}  停止確認 {args.stop_source}")
         for index, step in enumerate(steps, 1):
             level = f" {step['level']:.3g}" if 'level' in step else ''
-            seconds = '期限' if step['action'] == 'wait_stopped' else '保持'
+            seconds = '確認期限' if step.get('checkpoint') or step['action'] == 'wait_stopped' else '保持'
             print(f"  {index:2d}. {step['action']}{level}　{seconds} {step['duration_s']:g} 秒")
         print('車両の静止、ESC の中立、プロポの HOST 許可を確認してください。Ctrl+C で中止できます。')
         if not ui_start:
@@ -157,7 +180,7 @@ def main(argv=None):
             if not confirm_trial(store, trial['id'], sys.stdin):
                 print('試験は開始していません')
                 return 1
-        if args.stop_source == 'localization':
+        if args.stop_source == 'localization' and not trial.get('calibration'):
             stop = LocalizationStop()
         else:
             stop = UiVisualStop(store, trial['id']) if ui_start else VisualStop()

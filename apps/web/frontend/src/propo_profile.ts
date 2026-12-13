@@ -1,3 +1,5 @@
+import type { PicoCalibration } from './receiver_calibration';
+
 /** Pico の監視と Jetson 側の役割設定。Pico の走行用 CH は変更しない。 */
 const BASE_PROPO_ROLES = ['recording', 'auxiliary_1', 'auxiliary_2'] as const;
 const OPTIONAL_PROPO_ROLES = ['vgl_trigger', 'record_mark'] as const;
@@ -33,7 +35,8 @@ export interface PropoState {
   board: (Freshness & { connected: boolean; streaming: boolean; serial?: string; path?: string;
     instance_id?: string; reason?: string; telemetry_timeout_s?: number; authority_channel?: number; servo_neutral_us?: number;
     malformed_frames?: number; rejected_frames?: number; board_resets?: number;
-    usb_quality?: PicoUsbQuality; telemetry: PicoTelemetry | null }) | null;
+    calibration?: PicoCalibration; flash_state?: 'OK' | 'EMPTY' | 'RECOVERED' | 'CORRUPT';
+    receiver_raw?: number[]; usb_quality?: PicoUsbQuality; telemetry: PicoTelemetry | null }) | null;
   input: (Freshness & { configuring: boolean; profile_valid: boolean; profile_path: string;
     profile?: PropoProfile; ready: boolean; reason: string; input_instance_id?: string; serial?: string; input_age_s?: number;
     roles?: Partial<Record<PropoRole, { channel: number; raw: number | null; position: PropoPosition | 'unknown' }>> }) | null;
@@ -109,12 +112,12 @@ export function propoPulseUs(raw: unknown): number | null {
 }
 
 export type ThrottleScale = 'original' | 'normalized' | 'pulse';
-export type ThrottleMetric = 'calculated_raw' | 'propo_raw' | 'joy_throttle';
+export type ThrottleMetric = 'calculated_raw' | 'propo_raw' | 'joy_throttle' | 'calculated_throttle';
 
 /** 速度比較用。Rev6 の既定 CH2 と JPB1 の ESC 極性で換算した参考値。 */
 export function throttleInScale(metric: ThrottleMetric, value: number | null, scale: Exclude<ThrottleScale, 'original'>): number | null {
   if (value === null || !Number.isFinite(value)) return null;
-  if (metric === 'joy_throttle') {
+  if (metric === 'joy_throttle' || metric === 'calculated_throttle') {
     if (value < -1 || value > 1) return null;
     if (scale === 'normalized') return value;
     // JPB1 は要求の大きさを千分率で受け、整数除算で中立からのパルス幅を決める。
@@ -225,8 +228,8 @@ export function picoPathText(path: unknown): string {
 export function picoFaultText(bits: unknown): string {
   if (!Number.isInteger(bits) || typeof bits !== 'number' || bits < 0 || bits > 0xffffffff) return '未確認';
   if (!bits) return 'なし';
-  const names = ['電源', 'USB', '受信喪失', '切替位置', '受信 failsafe', '指令期限', 'heartbeat 期限', '指令値'];
+  const names = ['電源', 'USB', '受信喪失', '切替位置', '受信 failsafe', '指令期限', 'heartbeat 期限', '指令値', '校正 Flash'];
   const faults = names.filter((_, index) => ((bits >>> index) & 1) !== 0);
-  if ((bits >>> 8) !== 0) faults.push('未定義の状態');
+  if ((bits >>> names.length) !== 0) faults.push('未定義の状態');
   return faults.join('・');
 }

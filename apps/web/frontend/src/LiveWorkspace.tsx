@@ -118,6 +118,7 @@ function LiveSession({notify, capture, onCapture, target, selectTarget}: LivePro
   const [gtExpired, setGtExpired] = useState(true);
   const [camera, setCamera] = useState<RealSenseStatus | null>(null);
   const [cameraExpired, setCameraExpired] = useState(true);
+  const [ftgDepth, setFtgDepth] = useState<FtgSample | null>(null);
   const [ftgFrame, setFtgFrame] = useState<FtgSample | null>(null);
   const [ftgDriveExpired, setFtgDriveExpired] = useState(true);
   const [ftgExpired, setFtgExpired] = useState(true);
@@ -174,6 +175,7 @@ function LiveSession({notify, capture, onCapture, target, selectTarget}: LivePro
           clearTimeout(cameraExpiry);
           setCamera(null);
           setCameraExpired(true);
+          setFtgDepth(null);
           setFtgFrame(null);
         }
         const map = value.connected && (value.localization ?? (gazebo && value.identity?.environment === 'gazebo'
@@ -210,6 +212,11 @@ function LiveSession({notify, capture, onCapture, target, selectTarget}: LivePro
         if (!gazebo) {
           const sample = value.connected && value.ftg?.available ? value.ftg.current : null;
           // 入力待ちや欠測では、描画済みの障害物と経路を最後の観測として保持する。
+          if (sample?.depth) {
+            setFtgDepth(prev => prev?.stamp_s === sample.stamp_s && prev.state === sample.state ? prev : sample);
+          } else if (sample && !sample.depth_enabled) {
+            setFtgDepth(null);
+          }
           if (sample && sample.state !== 'waiting_input') {
             setFtgFrame(previous => previous?.stamp_s === sample.stamp_s && previous.state === sample.state ? previous : sample);
           }
@@ -425,7 +432,7 @@ function LiveSession({notify, capture, onCapture, target, selectTarget}: LivePro
     {!gazebo && details && <RealSenseMonitor data={camera} expired={cameraExpired || !status?.connected} enabled={enabled}/>}
     {!details && gazebo && <GazeboDrivePanel data={status?.gazebo} enabled={enabled} captureMap={captureMap}/>}
     {!details && !gazebo && monitor === 'ftg' && <FtgPreview data={status?.ftg} connected={!!status?.connected}
-      driveExpired={ftgDriveExpired} frame={ftgFrame} expired={ftgExpired} enabled={enabled}/>}
+      depthFrame={ftgDepth} driveExpired={ftgDriveExpired} frame={ftgFrame} expired={ftgExpired} enabled={enabled}/>}
     {!details && !gazebo && monitor === 'vehicle' && <section className="content-card live-vehicle-only">{velocityPlot}</section>}
     {!details && !gazebo && monitor === 'map' && <AutoDrivePanel data={status?.auto_drive} connected={!!status?.connected} enabled={enabled}
       requestStartedAt={requestTiming?.startedAt ?? 0} capture={capture} receivedAtMs={requestTiming?.receivedAtMs}

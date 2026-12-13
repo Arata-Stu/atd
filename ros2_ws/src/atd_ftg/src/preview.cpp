@@ -1,5 +1,6 @@
 #include "atd_ftg/preview.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <iomanip>
@@ -49,9 +50,47 @@ std::string decision_summary(const Plan & plan)
   return std::move(out).str();
 }
 
+// One bounded copy per preview. Pixel (i,j) samples the original (i*step,j*step).
+// Scaled intrinsics preserve the exact ray, including an off-centre principal point.
+std::string depth_json(
+  const DepthView & image, const CameraModel & model, int64_t stamp_ns,
+  double rear_axle_height, double body_height)
+{
+  if (!model.width || !model.height || !(model.fx > 0.) || !(model.fy > 0.) ||
+    !std::isfinite(model.fx) || !std::isfinite(model.fy) ||
+    !std::isfinite(model.cx) || !std::isfinite(model.cy)) {return "null";}
+  const auto step = std::max((model.width + 127) / 128, (model.height + 95) / 96);
+  const auto width = (model.width + step - 1) / step;
+  const auto height = (model.height + step - 1) / step;
+  std::string pixels;
+  pixels.reserve(width * height * 4);
+  constexpr char hex[] = "0123456789abcdef";
+  for (uint32_t v = 0; v < model.height; v += step) {
+    for (uint32_t u = 0; u < model.width; u += step) {
+      const auto d = image.at(u, v);
+      const unsigned mm = d > 0. && d < 65.535 ? std::lround(d * 1000.) : 0;
+      for (int shift : {12, 8, 4, 0}) {pixels.push_back(hex[(mm >> shift) & 15U]);}
+    }
+  }
+  std::ostringstream out;
+  out.imbue(std::locale::classic());
+  out << std::setprecision(10) << "{\"stamp_ns\":" << stamp_ns <<
+    ",\"width\":" << width << ",\"height\":" << height << ",\"step\":" << step <<
+    ",\"intrinsics\":[" << model.fx / step << ',' << model.fy / step << ',' <<
+    model.cx / step << ',' << model.cy / step << "],\"rear_axle_m\":" << rear_axle_height <<
+    ",\"body_m\":" << body_height << ",\"origin\":[" << model.origin[0] << ',' <<
+    model.origin[1] << ',' << model.origin[2] << "],\"axes\":[";
+  for (size_t i = 0; i < model.axes.size(); ++i) {
+    const auto & a = model.axes[i];
+    out << (i ? ",[" : "[") << a[0] << ',' << a[1] << ',' << a[2] << ']';
+  }
+  out << "],\"mm\":\"" << pixels << "\"}";
+  return std::move(out).str();
+}
+
 std::string preview_json(
   const std::string & frame, int64_t stamp_ns, const GapPlanner & planner, const Plan & plan,
-  const std::vector<XYZ> & obstacles, double speed)
+  const std::vector<XYZ> & obstacles, double speed, const std::string & depth)
 {
   std::array<uint8_t, PREVIEW_ROWS * PREVIEW_COLUMNS / 8> grid{};
   for (const auto & obstacle : obstacles) {
@@ -89,6 +128,7 @@ std::string preview_json(
   if (plan.center_target) {
     report << ",\"center_target\":[" << (*plan.center_target)[0] << ',' << (*plan.center_target)[1] << ']';
   }
+  if (!depth.empty()) {report << ",\"depth\":" << depth;}
   report << '}';
   return std::move(report).str();
 }

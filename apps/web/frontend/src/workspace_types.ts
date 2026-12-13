@@ -37,6 +37,8 @@ export interface FtgEvent {
   state: 'waiting_input' | 'blocked'; stamp_s: number; clearance_m: number; diagnostics: FtgDiagnostics;
 }
 export interface FtgSample {
+  depth_enabled?: boolean;
+  depth?: import('./ftg_depth').DepthFrame | null;
   diagnostics?: FtgDiagnostics | null;
   frame: string; stamp_s: number; remaining_s: number;
   state: 'waiting_input' | 'blocked' | 'tracking_gap';

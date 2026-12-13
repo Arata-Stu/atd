@@ -625,6 +625,10 @@ class CompositionTests(unittest.TestCase):
                 self.assertEqual(container.name, 'atd_ftg_container')
                 self.assertEqual(rpm.plugin, 'atd_localization::RpmImuOdometry')
                 self.assertEqual(ftg.plugin, 'atd_ftg::DepthFTGNode')
+                self.assertEqual(arguments['ftg_depth_preview'], 'false')
+                debug = setup(dict(arguments, ftg_depth_preview='true'))[-1]
+                _, planner = debug.composable_node_descriptions
+                self.assertEqual(planner.parameters[-1], {'depth_preview': True})
                 self.assertEqual(ftg.extra_arguments, [{'use_intra_process_comms': True}])
                 self.assertEqual(dict(ftg.remappings), {
                     '~/depth': '/camera/camera/depth/image_rect_raw',

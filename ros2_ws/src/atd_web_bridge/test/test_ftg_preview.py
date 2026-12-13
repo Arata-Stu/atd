@@ -62,3 +62,22 @@ def test_diagnostic_input_and_invalid_points():
     assert diagnostics(dict(state='waiting_input', diagnostics=waiting)) == waiting
     for point in (['missing', .3, float('nan'), .5], ['unknown'], ['outside', 1], None):
         assert diagnostics(dict(state='blocked', diagnostics=dict(waiting, rejected=[point]*21))) is None
+
+
+def test_optional_depth_keeps_the_exact_frame_and_rejects_bad_geometry():
+    depth = dict(width=128, height=96, step=5, stamp_ns=1234567890, mm='01f4'*12288,
+                 origin=[.2, 0, .12], axes=[[0,-1,0],[0,0,-1],[1,0,0]], intrinsics=[70,70,64,48],
+                 rear_axle_m=.036, body_m=.17)
+    packet = dict(stamp_ns=depth['stamp_ns'], state='blocked', frame='base_link', input_speed_mps=0,
+                  target_speed_mps=0, steering_rad=0, clearance_m=0, occupied='00'*102, trajectory=[])
+    def sample(d):
+        return observation(json.dumps(dict(packet, depth=d)), 'writer')
+    assert not observation(json.dumps(packet), 'writer')['depth_enabled']
+    assert sample(depth)['depth']['mm']==depth['mm']
+    assert sample(dict(depth, stamp_ns=depth['stamp_ns']-1))['depth'] is None
+    for invalid in (dict(mm='0'), dict(width=129), dict(axes=[]), dict(intrinsics=[0,0,0,0])):
+        assert sample(dict(depth, **invalid))['depth'] is None
+    packet.update(state='waiting_input', stamp_ns=depth['stamp_ns']+100000000)
+    assert sample(depth)['depth'] is not None
+    packet.update(stamp_ns=depth['stamp_ns']+151000000)
+    assert sample(depth)['depth'] is None

@@ -12,7 +12,9 @@ atd_bringup_profiles() {
         $'joy-drive\tjetson\tatd_bringup\tjoy_drive.launch.py\tDualSense手動（カメラなし）\tplain' \
         $'autonomous\tjetson\tatd_bringup\tautonomous.launch.py\t自動走行\tmap' \
         $'ftg\tjetson\tatd_bringup\tftg.launch.py\tFTG評価（左右IR・Depth、目標の計算のみ）\tplain' \
+        $'ftg-depth\tjetson\tatd_bringup\tftg.launch.py\tFTG評価＋Depth可視化（車両出力なし）\tplain' \
         $'ftg-drive\tjetson\tatd_bringup\tftg.launch.py\tFTG低速走行（目標車速とスロットル上限を指定）\tftg-drive' \
+        $'ftg-drive-depth\tjetson\tatd_bringup\tftg.launch.py\tFTG低速走行＋Depth可視化（目標車速・スロットル上限を指定）\tftg-drive' \
         $'gazebo\tpc\tatd_bringup\tgazebo.launch.py\tGazebo のステレオ画像と /clock で Visual SLAM を起動\tsimulation'
 }
 
@@ -65,7 +67,7 @@ atd_bringup_rows() {
 }
 
 atd_bringup_choose_autonomous() {
-    atd_bringup_pick $'autonomous\t地図走行\n'"$(atd_bringup_rows jetson ftg ftg-drive)" '自動走行方式を選択'
+    atd_bringup_pick $'autonomous\t地図走行\n'"$(atd_bringup_rows jetson ftg ftg-depth ftg-drive ftg-drive-depth)" '自動走行方式を選択'
 }
 
 atd_bringup_choose_joy_modes() {

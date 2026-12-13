@@ -128,6 +128,9 @@ def setup_ftg(context):
                 if 'speed_tau' in defaults_used or 'deceleration' in defaults_used else '')
         actions.append(LogInfo(msg=f'FTG 標準車両の既定値を使用します。{values}。{note}'))
 
+    if value('ftg_depth_preview') == 'true':
+        parameters.append({'depth_preview': True})
+        actions.append(LogInfo(msg='FTG Depth 可視化有効。間引き画像を最大 5 Hz で観測用にコピーします。'))
     nodes = []
     intra_process = [{'use_intra_process_comms': True}]
     if not odometry:

@@ -1,6 +1,7 @@
 """Jetson内のFTG表示用スナップショットをライブAPIへ渡す。"""
 from collections import deque
 import json
+import re
 import threading
 
 
@@ -37,8 +38,30 @@ def diagnostics(data):
     return dict(issue=issue, required_m=required, passed=passed, rejected=rejected)
 
 
+def depth_sample(data, stamp):
+    if not isinstance(data, dict):
+        return None
+    w, h, step = (data.get(key) for key in ('width', 'height', 'step'))
+    t, mm = data.get('stamp_ns'), data.get('mm')
+    k, origin, axes = (data.get(key) for key in ('intrinsics', 'origin', 'axes'))
+
+    def vector(v, size=3):
+        return isinstance(v, list) and len(v) == size and all(map(finite, v))
+
+    if (type(t) is not int or t <= 0 or not 0 <= stamp - t <= 150_000_000
+            or type(w) is not int or not 1 <= w <= 128 or type(h) is not int or not 1 <= h <= 96
+            or type(step) is not int or not 1 <= step <= 1024
+            or not isinstance(mm, str) or len(mm) != w*h*4 or not re.fullmatch('[a-f0-9]+', mm)
+            or not vector(k, 4) or min(k[:2]) <= 0 or not vector(origin)
+            or not isinstance(axes, list) or len(axes) != 3 or not all(map(vector, axes))
+            or any(not finite(data.get(key)) or data[key] <= 0 for key in ('rear_axle_m', 'body_m'))):
+        return None
+    return dict(stamp_s=t * 1e-9, width=w, height=h, step=step, mm=mm, intrinsics=k,
+                axes=axes, origin=origin, rear_axle_m=data['rear_axle_m'], body_m=data['body_m'])
+
+
 def observation(raw, gid):
-    if not gid or len(raw) > 8192:
+    if not gid or len(raw) > 65536:
         return None
     try:
         data = json.loads(raw)
@@ -61,7 +84,11 @@ def observation(raw, gid):
     except (ValueError, RecursionError):
         return None
     cells = [index * 8 + bit for index, byte in enumerate(grid) if byte for bit in range(8) if byte & (1 << bit)]
+    depth = depth_sample(data.get('depth'), stamp)
+    if depth and state != 'waiting_input' and data['depth']['stamp_ns'] != stamp:
+        depth = None
     return dict(publisher_gid=gid, stamp_s=stamp * 1e-9, frame=frame, state=state, grid=GRID,
+                depth_enabled='depth' in data, depth=depth,
                 occupied=cells, trajectory=trajectory, center_target=center, diagnostics=diagnostics(data),
                 **{key: data[key] for key in MEASUREMENTS})
 

@@ -102,6 +102,15 @@ class EntryTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.args()[-6:], ['ros2', 'launch', 'atd_bringup', 'ftg.launch.py', speed, throttle])
 
+    def test_ftg_depth_modes_keep_drive_opt_in(self):
+        speed, throttle = 'ftg_target_speed_mps:=0.3', 'ftg_throttle_max:=0.08'
+        self.assertNotEqual(self.invoke('bringup.sh', '--dry-run', 'ftg-depth', speed, throttle).returncode, 0)
+        self.assertNotEqual(self.invoke('bringup.sh', '--dry-run', 'ftg-drive-depth').returncode, 0)
+        for name, args in [('ftg-depth', []), ('ftg-drive-depth', [speed, throttle])]:
+            result = self.invoke('bringup.sh', '--dry-run', name, *args)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(self.args()[-(2+len(args)):], ['ftg.launch.py', *args, 'ftg_depth_preview:=true'])
+
     def test_bringup_keeps_literal_launch_arguments_and_exit_code(self):
         marker = self.root / 'must-not-exist'
         literal = f'profile:=$(touch {marker})'

@@ -4,7 +4,7 @@ set -euo pipefail
 
 usage() {
     cat <<'EOF'
-使い方: scripts/bringup.sh [--dry-run] [--configure] [--dds shm|udp] [input|bridge|d455|joy-drive|manual|localization|autonomous|ftg|ftg-drive|esc-trial|gazebo] [name:=value ...]
+使い方: scripts/bringup.sh [--dry-run] [--configure] [--dds shm|udp] [input|bridge|d455|joy-drive|manual|localization|autonomous|ftg|ftg-depth|ftg-drive|ftg-drive-depth|esc-trial|gazebo] [name:=value ...]
 
 引数なし: fzf で起動構成を選択（未導入時は番号選択）
   input      Jetson の Joy・Pico入力、jtop、入力記録待機、観測・設定bridge
@@ -15,6 +15,8 @@ usage() {
   localization  地図と参照ラインを選び、手動走行中の自己位置・前方軌道・操舵計算・速度 FF＋PID を監視
   autonomous    対話メニューで地図走行／FTG評価を選択。地図走行ではプロポ／DualSenseと走行ラインを選択
   ftg           左右IR・Depthで地図なしFTGの目標を計算（車両出力なし）
+  ftg-depth     FTG評価＋Depth可視化（車両出力なし）
+  ftg-drive-depth  FTG低速走行＋Depth可視化
   ftg-drive     地図なしFTGの低速走行（目標車速とスロットル上限を入力）
   esc-trial  ESC 試験用 bridge と Jetson の実行処理（既定 start_source:=ui、stop_source:=visual）
   gazebo     Notebook で Gazebo の /clock と左右画像を使ったステレオ Visual Odometry（use_sim_time:=true）
@@ -119,7 +121,7 @@ fi
 if [[ "$task_profile" == autonomous && "$task_current_host" == jetson && -t 0 && -t 1 ]] &&
     ! $task_dry_run && ! $task_configure && [[ -z "$task_gazebo_dds" ]] && ((${#task_launch_arguments[@]} == 0)); then
     task_profile="$(atd_bringup_choose_autonomous)" || exit 0
-    case "$task_profile" in autonomous|ftg|ftg-drive) ;; *) exit 0 ;; esac
+    case "$task_profile" in autonomous|ftg|ftg-depth|ftg-drive|ftg-drive-depth) ;; *) exit 0 ;; esac
 fi
 task_target="$(atd_bringup_lookup "$task_profile")" || fail "未登録の起動構成: ${task_profile}（--list を参照）"
 IFS=$'\t' read -r task_host task_package task_launch task_setup <<< "$task_target"
@@ -134,10 +136,16 @@ for task_arg in ${task_launch_arguments[@]+"${task_launch_arguments[@]}"}; do
         receiverless:=*)
             [[ "$task_profile" == joy-drive ]] || fail 'receiverless は joy-drive 構成で使用してください'
             [[ "$task_arg" == receiverless:=true || "$task_arg" == receiverless:=false ]] || fail 'receiverless は true または false を指定してください' ;;
+        ftg_depth_preview:=*)
+            [[ "$task_profile" == ftg || "$task_profile" == ftg-drive ]] || fail 'ftg_depth_preview は ftg / ftg-drive で指定してください（可視化構成では指定済み）'
+            [[ "$task_arg" == ftg_depth_preview:=true || "$task_arg" == ftg_depth_preview:=false ]] || fail 'ftg_depth_preview は true または false を指定してください' ;;
         ftg_target_speed_mps:=*|ftg_throttle_max:=*)
-            [[ "$task_profile" == ftg-drive ]] || fail '目標車速とスロットル上限は ftg-drive 構成で指定してください' ;;
+            [[ "$task_setup" == ftg-drive ]] || fail '目標車速とスロットル上限は ftg-drive 構成で指定してください' ;;
     esac
 done
+if [[ "$task_profile" == ftg-depth || "$task_profile" == ftg-drive-depth ]]; then
+    task_launch_arguments+=(ftg_depth_preview:=true)
+fi
 task_use_setup=false
 if $task_configure; then
     [[ "$task_setup" == camera ]] || fail '--configure は d455 / manual で使います'

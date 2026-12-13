@@ -73,6 +73,7 @@ public:
     fixed.read_only = true;
     base_ = declare_parameter("base_frame", std::string("base_link"), fixed);
     allow_far_clip_ = declare_parameter("allow_far_clip", false, fixed);
+    depth_preview_ = declare_parameter("depth_preview", false, fixed);
     show_obstacles_ = declare_parameter("publish_obstacles", false, fixed);
     const auto frequency = declare_parameter("planning_hz", 20., fixed);
     if (!(std::isfinite(frequency) && frequency > 0. && frequency <= 1e9)) {
@@ -115,6 +116,39 @@ public:
   }
 
 private:
+  CameraModel camera_model()
+  {
+    const auto time = rclcpp::Time(depth_->header.stamp, get_clock()->get_clock_type());
+    const auto pose = transforms_.lookupTransform(base_, depth_->header.frame_id, time).transform;
+    const auto & rotation = pose.rotation;
+    const auto & translation = pose.translation;
+    const auto & p = calibration_->p;
+    return CameraModel{depth_->width, depth_->height, p[0], p[5], p[2], p[6],
+      {translation.x, translation.y, translation.z + rear_axle_height_},
+      optical_axes({rotation.x, rotation.y, rotation.z, rotation.w})};
+  }
+
+  std::string sample_depth(const Plan & plan)
+  {
+    if (!depth_preview_) {return {};}
+    if (!depth_ || !calibration_ || depth_->header.frame_id.empty() ||
+      depth_->header.frame_id != calibration_->header.frame_id ||
+      depth_->width != calibration_->width || depth_->height != calibration_->height ||
+      !fresh(depth_->header.stamp, get_clock()->now().nanoseconds())) {return "null";}
+    try {
+      // While waiting for the first RPM pulse, inspect the camera without supplying
+      // a synthetic odometry sample or reusing the previous transform.
+      const auto model = plan.state == "waiting_input" ? camera_model() : camera_model_.value();
+      const DepthView image(depth_->width, depth_->height, depth_->step,
+        depth_encoding(depth_->encoding), depth_->is_bigendian, depth_->data);
+      return depth_json(image, model, stamp_ns(depth_->header.stamp),
+        rear_axle_height_, planner_->settings().body_height);
+    } catch (const std::exception & error) {
+      RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 5000, "Depth 表示待ち %s", error.what());
+      return "null";
+    }
+  }
+
   void publish_preview(
     const Stamp & stamp, const Plan & plan, const std::vector<XYZ> & obstacles, double speed)
   {
@@ -127,7 +161,7 @@ private:
     }
     last_preview_ = now;
     Status message;
-    message.data = preview_json(base_, stamp_ns(stamp), *planner_, plan, obstacles, speed);
+    message.data = preview_json(base_, stamp_ns(stamp), *planner_, plan, obstacles, speed, sample_depth(plan));
     preview_->publish(message);
   }
 
@@ -251,14 +285,7 @@ private:
     try {
       const DepthView image(depth_->width, depth_->height, depth_->step,
         depth_encoding(depth_->encoding), depth_->is_bigendian, depth_->data);
-      const auto time = rclcpp::Time(depth_->header.stamp, now.get_clock_type());
-      const auto pose = transforms_.lookupTransform(base_, depth_->header.frame_id, time).transform;
-      const auto & rotation = pose.rotation;
-      const auto & translation = pose.translation;
-      const auto & p = calibration_->p;
-      const CameraModel model{depth_->width, depth_->height, p[0], p[5], p[2], p[6],
-        {translation.x, translation.y, translation.z + rear_axle_height_},
-        optical_axes({rotation.x, rotation.y, rotation.z, rotation.w})};
+      const auto model = camera_model();
       if (!camera_model_ || model != *camera_model_) {
         camera_ = DepthProjection(model, planner_->settings().body_height, allow_far_clip_);
         camera_model_ = model;
@@ -292,7 +319,7 @@ private:
   tf2_ros::TransformListener listener_;
   std::string base_;
   double rear_axle_height_;
-  bool allow_far_clip_, show_obstacles_, had_route_{};
+  bool allow_far_clip_, show_obstacles_, depth_preview_, had_route_{};
   double steering_ = 0.;
   std::optional<GapPlanner> planner_;
   RecentCorridorWidth corridor_width_;

@@ -108,6 +108,11 @@ void diagnostics()
   check(valid.passed == 21 && diagnostics_json(valid).find("\"rejected\":[]") != std::string::npos,
     "no false rejection at horizon");
   const auto preview = preview_json("base_link", 1, planner, blocked, {}, 0.);
+  const auto snapshot = depth_json(input, camera, 1, .036, .17);
+  const auto full = preview_json("base_link", 1, planner, blocked, {}, 0., snapshot);
+  check(preview.find("\"depth\":") == std::string::npos && full.size() <= 65536 &&
+    snapshot.find("\"width\":106,\"height\":60,\"step\":4") != std::string::npos &&
+    snapshot.find("\"mm\":\"00fa00fa") != std::string::npos, "bounded depth in mm only on opt-in");
   check(preview.find("\"missing\"") != std::string::npos && preview.size() < 8192,
     "preview contains bounded reasons");
 }

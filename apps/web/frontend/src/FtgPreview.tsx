@@ -1,7 +1,9 @@
-import { memo, useState } from 'react';
+import { memo, useMemo, useState } from 'react';
 import { breakdown, explain, limits } from './ftg_diagnostics';
 import type { FtgEvent, FtgSample, LiveStatus } from './workspace_types';
 import { clockText } from './live_timing';
+import {analyse} from './ftg_depth';
+import {DepthInfo, DepthViewer, modes} from './FtgDepth';
 import './ftg_preview.css';
 
 const labels = {waiting_input:'入力待ち', blocked:'通過可能な進路なし', tracking_gap:'進路を選択'};
@@ -51,11 +53,13 @@ const TopView = memo(function TopView({data, event}: {data: FtgSample; event?: F
   </svg>;
 });
 
-export function FtgPreview({data, frame, connected, enabled, expired, driveExpired}: {
+export function FtgPreview({data, frame, depthFrame, connected, enabled, expired, driveExpired}: {
+  depthFrame?: FtgSample | null;
   data?: LiveStatus['ftg']; frame: FtgSample | null; connected: boolean; enabled: boolean;
   expired: boolean; driveExpired: boolean;
 }) {
   const [view, setView] = useState<'live'|'stop'|'loss'>('live');
+  const [mode, setMode] = useState<keyof typeof modes>('scan');
   const live = connected && enabled && data?.available;
   const current = live && !expired ? data.current : null;
   const drive = live && !driveExpired ? data.drive : null;
@@ -72,6 +76,12 @@ export function FtgPreview({data, frame, connected, enabled, expired, driveExpir
   const waiting = reading?.state === 'waiting_input';
   const showCounts = diag && !waiting;
   const active = event ? view : 'live';
+  const hasDepth = current ? current.depth_enabled : depthFrame?.depth_enabled;
+  const panel = !event && hasDepth ? mode : 'plan';
+  const d = depthFrame?.depth;
+  const oldDepth = !current?.depth || current.stamp_s !== depthFrame?.stamp_s;
+  const analysis = useMemo(()=> d && panel !== 'plan' ? analyse(d) : null, [d, panel === 'plan']);
+  const depthTime = d ? clockText(d.stamp_s) : '';
   return <section className="content-card ftg-preview" aria-label="地図なしFTGモニター">
     <div className="card-heading"><h3>FTG 局所経路</h3><span role="status">現在 · {state}</span></div>
     <div className="ftg-drive-line">
@@ -84,17 +94,28 @@ export function FtgPreview({data, frame, connected, enabled, expired, driveExpir
     <div className="ftg-body">
       <div className="ftg-top-view">
         <div className="ftg-tabs" aria-label="判定時点">
-          <button aria-pressed={active === 'live'} onClick={() => setView('live')}>ライブ</button>
+          {hasDepth ? (Object.keys(modes) as (keyof typeof modes)[]).map(key =>
+            <button key={key} aria-pressed={!event && panel === key} onClick={() => {setMode(key); setView('live');}}>{modes[key]}</button>) :
+            <button aria-pressed={active === 'live'} onClick={() => setView('live')}>ライブ</button>}
           {stop && <button aria-pressed={active === 'stop'} onClick={() => setView('stop')}>出力停止時</button>}
           {loss && <button aria-pressed={active === 'loss'} onClick={() => setView('loss')}>直近の経路消失</button>}
         </div>
-        {visual && !(event && waiting) ? <TopView data={visual} event={event}/> :
+        {panel !== 'plan' ? (depthFrame && d && analysis ?
+          <DepthViewer key={panel} sample={depthFrame} mode={panel} d={d} analysis={analysis}/> :
+          <p>Depth 観測待ち · Depth、CameraInfo、カメラ TF を確認してください</p>) :
+          visual && !(event && waiting) ? <TopView data={visual} event={event}/> :
           <p>{diag?.issue || state}</p>}
-        <p className="ftg-map-note">{event ? '過去の判定 · ' + clockText(event.stamp_s) + (waiting ? ' · 計画なし' : ' · 除外点のみ') :
+        <p className="ftg-map-note">{panel !== 'plan' ?
+          (d ? (oldDepth ? '最終フレーム · 更新待ち ' : 'Depth 観測 ') + depthTime : 'Depth 未取得') :
+          event ? '過去の判定 · ' + clockText(event.stamp_s) + (waiting ? ' · 計画なし' : ' · 除外点のみ') :
           historical ? '最終フレーム · ' + clockText(frame.stamp_s) + ' · 現在の経路は未確認' :
           current && !waiting ? '車体基準 · ' + clockText(current.stamp_s) : ''}</p>
       </div>
       <div className="ftg-details">
+        {panel !== 'plan' && d && analysis && <>
+          {oldDepth && <div className="ftg-reason">最終観測 · {depthTime} の表示を保持中</div>}
+          <DepthInfo d={d} analysis={analysis} mode={panel}/>
+        </>}
         {reading && <div className={'ftg-reason ' + reading.state}>
           <b>{event ? '記録 · ' : ''}{labels[reading.state]}</b>
           <div>{showCounts ? diag.passed + ' / 21 候補が通過可能' : explain(diag)}</div>
@@ -116,7 +137,7 @@ export function FtgPreview({data, frame, connected, enabled, expired, driveExpir
           <div><dt>{reading.state === 'blocked' ? '最長通過可能距離' : '通過可能距離'}</dt><dd>{reading.clearance_m.toFixed(3)} <small>m</small></dd></div>
           {diag && <div><dt>必要停止距離</dt><dd>{diag.required_m.toFixed(3)} <small>m</small></dd></div>}
         </dl>}
-        {!event && <div className="ftg-legend">
+        {!event && panel === 'plan' && <div className="ftg-legend">
           <span><i className="ftg-legend-obstacle"/>障害物・壁の観測点</span>
           <span><i className="ftg-legend-route"/>選択経路</span>
           <span><i className="ftg-legend-center"/>中央の目標点</span>

@@ -19,7 +19,9 @@
 | `localization` | センサ・入力と cuVGL・cuVSLAM・前方軌道・制御計算を監視。DualSense 走行は `joy_drive:=true` で有効 | `atd_bringup localization.launch.py` |
 | `autonomous` | 低速・前進限定の自動走行。プロポ／DualSenseの切替操作を選択 | `atd_bringup autonomous.launch.py` |
 | `ftg` | 地図なしFTGの実機センサー評価。車両はプロポで手動操作 | `atd_bringup ftg.launch.py` |
+| `ftg-depth` | FTG評価にDepth可視化を追加。Jetsonから走行指令を出さない | `atd_bringup ftg.launch.py` |
 | `ftg-drive` | 目標車速とスロットル上限を指定する、地図なし FTG の低速前進 | `atd_bringup ftg.launch.py` |
+| `ftg-drive-depth` | FTG低速走行にDepth可視化を追加。速度とスロットル上限の両方が必要 | `atd_bringup ftg.launch.py` |
 | `d455` | D455 と車体static TF | `atd_bringup d455.launch.py` |
 | `esc-trial` | ESC 試験用 bridge と Jetson での手順実行 | `atd_bringup esc_trial_session` |
 | `input` | Joy・Pico入力、役割処理、入力記録待機、jtop、bridge | `atd_bringup input.launch.py` |
@@ -58,6 +60,19 @@ Notebook の ATD Studio「ライブ → 走行モニター」で、Jetson の表
 - × は各候補で最初に干渉した障害物の点、または視認できなかった確認位置。後者は障害物の位置とは限らない。過去の判定には現在の障害物や経路を重ねない。全候補除外時の最長通過可能距離は、候補中の最大値。必要停止距離は現在の推定車速から計算した値で、実測の停止距離とは区別する。
 
 Jetson の評価起動でも、既定の `/data/results/runs/vehicle/ftg.yaml` があれば低速走行と同じ設定を読み込む。評価時にこのファイルがない場合も、後輪軸高と停止モデルには下記の標準車両の値を使う。ほかの車体寸法や操舵角でシミュレーション値を使う場合は起動ログに表示する。別の評価用 YAML を明示した場合は ROS パラメータファイルとしてそのまま渡す。
+
+### Depth 可視化と床の高さの確認
+
+Jetson の「自動走行 → FTG評価＋Depth可視化」または `./scripts/bringup.sh ftg-depth` を使う。初回 RPM パルスを待っていても、新しい Depth と対応する CameraInfo、車体 TF がそろえば静止状態で確認できる。車速を仮定して経路を作る処理はない。低速走行も必要な場合は `ftg-drive-depth` を選ぶ。両者はそれぞれ `ftg` と `ftg-drive` に `ftg_depth_preview:=true` を付けた構成。通常起動の可視化用 Depth 転送は無効。
+
+Notebook の「ライブ → 走行モニター → FTG」で表示を選ぶ。
+
+- **2D スキャン** はカメラを起点に方位 0.5° ごとに、床上 12 mm 超から車高＋25 mm 以下の最近点を抽出する。最大 5 m。空白は未確認。車体基準の白点は後輪軸中央、黄点はカメラ。計画は元の Depth で行うため、間引いたスキャンと完全には一致しない。
+- **3D 点群** は現在のフレームを車体基準で表示する。ドラッグで回転、±で拡大縮小。緑が設定床付近、橙が車高と余裕の範囲、青が上方、紫が床下。
+- **Depth** は光軸方向の奥行きで色分けする。黒は欠測。× は元の判定点を投影した位置。元画像で確認した画素と間引き後の近傍画素の値は異なる場合がある。
+- **床断面** は光学中心の左右各 30 cm にある点を前後方向に表示する。緑は設定床、破線は FTG の障害物候補の下限 +12 mm、黄は推定した床を光学中心の横位置で切った線。縦横の縮尺は異なる。
+
+平坦で物のない床に通常の走行姿勢で停車し、複数フレームの値を確認する。設定光学中心高は後輪軸高と、後輪軸から Depth 光学中心までの TF の z 成分を足した値。床のずれが距離によらず正なら設定高が大きい可能性がある。前方ほど高くなる、または左右で変わる場合はカメラ取付角や床の傾きも確認する。光学中心直下の値は観測区間からの外挿。単一の観測から後輪軸高とカメラ取付高のどちらが原因かは区別できない。床の誤認、Depth 誤差、車体姿勢の影響があるため、実測値と照合する。自動補正や保存は行わない。
 
 ### FTG の低速走行
 

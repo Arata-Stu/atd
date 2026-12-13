@@ -8,6 +8,7 @@
 #include <string>
 #include <vector>
 
+#include "atd_interfaces/srv/pico_settings.hpp"
 #include "atd_interfaces/srv/set_speed_table.hpp"
 #include "isaac_ros_visual_slam_interfaces/srv/get_all_poses.hpp"
 #include "isaac_ros_visual_slam_interfaces/srv/localize_in_map.hpp"
@@ -288,6 +289,7 @@ private:
     if (type == "rosbag2_interfaces/srv/Resume") {return make_client<rosbag2_interfaces::srv::Resume>(name);}
     if (type == "isaac_ros_visual_slam_interfaces/srv/LocalizeInMap") {return make_client<LocalizeInMap>(name);}
     if (type == "isaac_ros_visual_slam_interfaces/srv/GetAllPoses") {return make_client<GetAllPoses>(name);}
+    if (type == "atd_interfaces/srv/PicoSettings") {return make_client<atd_interfaces::srv::PicoSettings>(name);}
     if (type == "atd_interfaces/srv/SetSpeedTable") {return make_client<atd_interfaces::srv::SetSpeedTable>(name);}
     if (type == "rcl_interfaces/srv/GetParameters") {return make_client<rcl_interfaces::srv::GetParameters>(name);}
     if (type == "rcl_interfaces/srv/ListParameters") {return make_client<rcl_interfaces::srv::ListParameters>(name);}

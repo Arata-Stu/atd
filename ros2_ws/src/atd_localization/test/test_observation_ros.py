@@ -11,6 +11,7 @@ from rclpy.node import Node
 from std_msgs.msg import String
 from std_srvs.srv import Trigger
 
+from atd_interfaces.srv import PicoSettings
 from atd_localization.observation_node import ObservationNode
 
 
@@ -27,6 +28,16 @@ def test_native_observer_receives_stamp_and_completes_service(monkeypatch):
     def trigger(_, reply):
         reply.success = True
         reply.message = 'native'
+        return reply
+
+    values = [172, 992, 1811, 154, 1006, 1860, 4, 8, 1100, 1516, 1900, 1110, 1921]
+
+    def pico_settings(request, reply):
+        assert (request.board_instance_id, request.serial, request.action) == ('mock-boot', 'mock-pico', 'apply')
+        assert request.revision == 0x80000001 and list(request.values) == values
+        reply.success, reply.message = True, 'mock'
+        reply.revision, reply.generation, reply.dirty = request.revision + 1, 17, True
+        reply.values = request.values
         return reply
 
     try:
@@ -59,6 +70,18 @@ def test_native_observer_receives_stamp_and_completes_service(monkeypatch):
         assert outgoing_messages[0].data == 'outgoing'
         assert future.result().message == 'native'
         assert observer.count_services('/observation_check') == 1
+
+        # 本物の Pico 設定サービスとは異なるテスト専用名を使う。
+        service = '/observation_test/mock_pico_settings'
+        driver.create_service(PicoSettings, service, pico_settings)
+        settings = observer.create_client(PicoSettings, service)
+        until(settings.service_is_ready)
+        result = settings.call_async(PicoSettings.Request(
+            board_instance_id='mock-boot', serial='mock-pico', action='apply', revision=0x80000001, values=values))
+        until(result.done)
+        reply = result.result()
+        assert reply.success and reply.message == 'mock' and reply.dirty
+        assert (reply.revision, reply.generation, list(reply.values)) == (0x80000002, 17, values)
     finally:
         observer.destroy_node()
         executor.shutdown()

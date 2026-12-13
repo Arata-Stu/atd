@@ -297,12 +297,13 @@ private:
       }
       const auto obstacles = camera_->obstacles(image);
       const auto & origin = camera_->origin();
+      const auto depth_ns = stamp_ns(depth_->header.stamp);
       const auto plan = planner_->plan(
         obstacles, [&](double x, double y, double z) {return camera_->visible(image, x, y, z);},
-        std::max(speed, 0.), steering_, corridor_width_.get(time.nanoseconds()), XY{origin[0], origin[1]});
+        std::max(speed, 0.), steering_, corridor_width_.get(depth_ns), XY{origin[0], origin[1]});
       steering_ = plan.steering;
       if (plan.corridor_width) {
-        corridor_width_.observe(time.nanoseconds(), *plan.corridor_width);
+        corridor_width_.observe(depth_ns, *plan.corridor_width);
       }
       last_planned_ = depth_;
       publish(depth_->header.stamp, plan, obstacles, std::max(speed, 0.));

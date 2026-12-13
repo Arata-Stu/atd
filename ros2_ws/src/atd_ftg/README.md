@@ -21,8 +21,10 @@
 | `ftg` | 地図なしFTGの実機センサー評価。車両はプロポで手動操作 | `atd_bringup ftg.launch.py` |
 | `ftg-depth` | FTG評価にDepth可視化を追加。Jetsonから走行指令を出さない | `atd_bringup ftg.launch.py` |
 | `ftg-scan` | 1フレームの高さ集約スキャンとDepth可視化を評価。車両出力なし | `atd_bringup ftg.launch.py` |
+| `ftg-eye` | 光学中心と同じ高さの帯で進路を選び、全高で干渉確認。Depth可視化あり、車両出力なし | `atd_bringup ftg.launch.py` |
 | `ftg-drive` | 目標車速とスロットル上限を指定する、地図なし FTG の低速前進 | `atd_bringup ftg.launch.py` |
 | `ftg-drive-depth` | FTG低速走行にDepth可視化を追加。速度とスロットル上限の両方が必要 | `atd_bringup ftg.launch.py` |
+| `ftg-drive-eye` | 目線スキャンでFTG低速走行。Depth可視化あり、目標車速とスロットル上限の両方が必要 | `atd_bringup ftg.launch.py` |
 | `d455` | D455 と車体static TF | `atd_bringup d455.launch.py` |
 | `esc-trial` | ESC 試験用 bridge と Jetson での手順実行 | `atd_bringup esc_trial_session` |
 | `input` | Joy・Pico入力、役割処理、入力記録待機、jtop、bridge | `atd_bringup input.launch.py` |
@@ -351,7 +353,7 @@ Studio の「ESC 試験 → ESC 校正」では DualSense を使わず、Jetson 
 
 ## 目線スキャン
 
-`eye_level`（既定 false）は `ftg-eye` で使う評価用の設定。高さ方向集約と Depth フィルタも有効になる。視認位置は左右と中央の3か所。それぞれの高さは Depth 光学中心の TF の z に後輪軸高を加えた値とし、車体座標の上下 20 mm を従来と同じ 9段 × 3列で確認する。例えば光学中心高 123 mm では 103〜143 mm。帯の幅を実空間で横方向に拡張する処理は行わない。
+`eye_level`（既定 false）は `ftg-eye` で評価し、`ftg-drive-eye` で低速走行に使える。どちらも Depth 可視化を伴う。低速走行では起動時に目線スキャンを選択する必要があり、`ftg.yaml` の `eye_level` だけでは有効にならない。高さ方向集約と Depth フィルタも有効になる。視認位置は左右と中央の3か所。それぞれの高さは Depth 光学中心の TF の z に後輪軸高を加えた値とし、車体座標の上下 20 mm を従来と同じ 9段 × 3列で確認する。例えば光学中心高 123 mm では 103〜143 mm。帯の幅を実空間で横方向に拡張する処理は行わない。
 
 方位別に帯内の最近点を抽出し、遮蔽確認と通路の中央推定にもこのスキャンを使う。車体干渉は従来の全高の点群で評価する。帯外の未観測領域に障害物がないことは保証できない。車速・ヨーレートと当該フレームを使用し、移動量・過去の通路幅・点群を使用しない。
 

@@ -109,6 +109,22 @@ class EntryTests(unittest.TestCase):
         for arg in ('ftg_target_speed_mps:=0.5', 'ftg_throttle_max:=0.1', 'ftg_eye_level:=false'):
             self.assertNotEqual(self.invoke('bringup.sh', '--dry-run', 'ftg-eye', arg).returncode, 0)
 
+    def test_ftg_drive_eye_requires_limits_and_enables_preview(self):
+        speed, throttle = 'ftg_target_speed_mps:=0.3', 'ftg_throttle_max:=0.08'
+        eye, preview = 'ftg_eye_level:=true', 'ftg_depth_preview:=true'
+        for args in ((), (speed,), (throttle,), (speed, throttle, 'ftg_eye_level:=false'),
+                     (speed, throttle, 'ftg_depth_preview:=false'), (speed, throttle, 'ftg_vertical_scan:=false')):
+            result = self.invoke('bringup.sh', '--dry-run', 'ftg-drive-eye', *args)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertFalse(self.output.exists())
+        for profile, options, expected in (
+                ('ftg-drive-eye', [], [eye, preview]),
+                ('ftg-drive-depth', [eye], [eye, preview]),
+                ('ftg-drive', [eye], [eye])):
+            result = self.invoke('bringup.sh', '--dry-run', profile, speed, throttle, *options)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(self.args()[-(3 + len(expected)):], ['ftg.launch.py', speed, throttle, *expected])
+
     def test_ftg_single_frame_scan_evaluation(self):
         result = self.invoke('bringup.sh', '--dry-run', 'ftg-scan')
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -297,7 +313,7 @@ case "$first" in
     manual*) cat >/dev/null; printf 'autonomous\\n' ;;
     autonomous*)
         selected=$(printf '%s\\n' "$first"; cat)
-        printf '%s\\n' "$selected" | awk -F '\\t' '$1 == (ENVIRON["ATD_TEST_PICK"] == "ftg" ? "ftg" : "autonomous")'
+        printf '%s\\n' "$selected" | awk -F '\\t' '$1 == (ENVIRON["ATD_TEST_PICK"] ~ /^ftg/ ? ENVIRON["ATD_TEST_PICK"] : "autonomous")'
         ;;
     false*)
         selected=$(printf '%s\\n' "$first"; cat)
@@ -310,6 +326,8 @@ esac
         for arguments, selected, expected in (
                 ((), 'true', ['choose_localization_map', '--autonomous', 'joy_modes:=true']),
                 ((), 'ftg', ['atd_bringup', 'ftg.launch.py']),
+                ((), 'ftg-drive-eye', ['ftg.launch.py', 'ftg_eye_level:=true', 'ftg_depth_preview:=true',
+                                       'ftg_target_speed_mps:=0.3', 'ftg_throttle_max:=0.08']),
                 (('autonomous', 'map_id:=track', 'line:=centerline'), 'false',
                  ['autonomous.launch.py', 'map_id:=track', 'line:=centerline', 'joy_modes:=false']),
                 (('autonomous',), 'cancel', None),
@@ -320,6 +338,8 @@ esac
                 self.output.unlink(missing_ok=True)
                 master, slave = pty.openpty()
                 try:
+                    if selected == 'ftg-drive-eye':
+                        os.write(master, b'0.3\n0.08\n')
                     result = subprocess.run(['/bin/bash', str(self.scripts / 'bringup.sh'), *arguments],
                         stdin=slave, stdout=slave, stderr=subprocess.PIPE, timeout=10,
                         env={**self.env, 'PATH': str(fake_bin) + os.pathsep + os.defpath,

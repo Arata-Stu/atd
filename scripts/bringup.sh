@@ -4,7 +4,7 @@ set -euo pipefail
 
 usage() {
     cat <<'EOF'
-使い方: scripts/bringup.sh [--dry-run] [--configure] [--dds shm|udp] [input|bridge|d455|joy-drive|manual|localization|autonomous|ftg|ftg-depth|ftg-scan|ftg-eye|ftg-drive|ftg-drive-depth|esc-trial|gazebo] [name:=value ...]
+使い方: scripts/bringup.sh [--dry-run] [--configure] [--dds shm|udp] [input|bridge|d455|joy-drive|manual|localization|autonomous|ftg|ftg-depth|ftg-scan|ftg-eye|ftg-drive|ftg-drive-depth|ftg-drive-eye|esc-trial|gazebo] [name:=value ...]
 
 引数なし: fzf で起動構成を選択（未導入時は番号選択）
   input      Jetson の Joy・Pico入力、jtop、入力記録待機、観測・設定bridge
@@ -13,12 +13,13 @@ usage() {
   joy-drive  DualSense で手動走行（操作権スイッチで切替、カメラなし）・入力記録待機
   manual     D455・車両TF・DualSense 手動走行・地図用記録待機
   localization  地図と参照ラインを選び、手動走行中の自己位置・前方軌道・操舵計算・速度 FF＋PID を監視
-  autonomous    対話メニューで地図走行／FTG評価を選択。地図走行ではプロポ／DualSenseと走行ラインを選択
+  autonomous    対話メニューで地図走行／FTG評価／FTG低速走行を選択。地図走行ではプロポ／DualSenseと走行ラインを選択
   ftg           左右IR・Depthで地図なしFTGの目標を計算（車両出力なし）
   ftg-depth     FTG評価＋Depth可視化（車両出力なし）
   ftg-eye       FTG評価＋目線スキャン、Depth可視化（車両出力なし）
   ftg-scan      FTG評価＋高さ集約スキャン、Depth可視化（車両出力なし）
   ftg-drive-depth  FTG低速走行＋Depth可視化
+  ftg-drive-eye    FTG低速走行＋目線スキャン、Depth可視化
   ftg-drive     地図なしFTGの低速走行（目標車速とスロットル上限を入力）
   esc-trial  ESC 試験用 bridge と Jetson の実行処理（既定 start_source:=ui、stop_source:=visual）
   gazebo     Notebook で Gazebo の /clock と左右画像を使ったステレオ Visual Odometry（use_sim_time:=true）
@@ -123,7 +124,7 @@ fi
 if [[ "$task_profile" == autonomous && "$task_current_host" == jetson && -t 0 && -t 1 ]] &&
     ! $task_dry_run && ! $task_configure && [[ -z "$task_gazebo_dds" ]] && ((${#task_launch_arguments[@]} == 0)); then
     task_profile="$(atd_bringup_choose_autonomous)" || exit 0
-    case "$task_profile" in autonomous|ftg|ftg-depth|ftg-scan|ftg-eye|ftg-drive|ftg-drive-depth) ;; *) exit 0 ;; esac
+    case "$task_profile" in autonomous|ftg|ftg-depth|ftg-scan|ftg-eye|ftg-drive|ftg-drive-depth|ftg-drive-eye) ;; *) exit 0 ;; esac
 fi
 task_target="$(atd_bringup_lookup "$task_profile")" || fail "未登録の起動構成: ${task_profile}（--list を参照）"
 IFS=$'\t' read -r task_host task_package task_launch task_setup <<< "$task_target"
@@ -138,15 +139,13 @@ for task_arg in ${task_launch_arguments[@]+"${task_launch_arguments[@]}"}; do
         receiverless:=*)
             [[ "$task_profile" == joy-drive ]] || fail 'receiverless は joy-drive 構成で使用してください'
             [[ "$task_arg" == receiverless:=true || "$task_arg" == receiverless:=false ]] || fail 'receiverless は true または false を指定してください' ;;
-        ftg_eye_level:=*)
-            [[ "$task_profile" == ftg || "$task_profile" == ftg-depth ]] || fail 'ftg_eye_level は ftg / ftg-depth で指定してください（ftg-eye は指定済み）'
-            [[ "$task_arg" == ftg_eye_level:=true || "$task_arg" == ftg_eye_level:=false ]] || fail 'ftg_eye_level は true または false を指定してください' ;;
-        ftg_vertical_scan:=*)
+        ftg_eye_level:=*|ftg_vertical_scan:=*)
+            task_key="${task_arg%%:=*}"
             case "$task_profile" in
                 ftg|ftg-depth|ftg-drive|ftg-drive-depth) ;;
-                *) fail 'ftg_vertical_scan は ftg / ftg-depth / ftg-drive / ftg-drive-depth で指定してください' ;;
+                *) fail "$task_key は ftg / ftg-depth / ftg-drive / ftg-drive-depth で指定してください" ;;
             esac
-            [[ "$task_arg" == ftg_vertical_scan:=true || "$task_arg" == ftg_vertical_scan:=false ]] || fail 'ftg_vertical_scan は true または false を指定してください' ;;
+            [[ "$task_arg" == "$task_key":=true || "$task_arg" == "$task_key":=false ]] || fail "$task_key は true または false を指定してください" ;;
         ftg_depth_preview:=*)
             [[ "$task_profile" == ftg || "$task_profile" == ftg-drive ]] || fail 'ftg_depth_preview は ftg / ftg-drive で指定してください（可視化構成では指定済み）'
             [[ "$task_arg" == ftg_depth_preview:=true || "$task_arg" == ftg_depth_preview:=false ]] || fail 'ftg_depth_preview は true または false を指定してください' ;;
@@ -154,14 +153,13 @@ for task_arg in ${task_launch_arguments[@]+"${task_launch_arguments[@]}"}; do
             [[ "$task_setup" == ftg-drive ]] || fail '目標車速とスロットル上限は ftg-drive 構成で指定してください' ;;
     esac
 done
-if [[ "$task_profile" == ftg-eye ]]; then
-    task_launch_arguments+=(ftg_eye_level:=true)
-elif [[ "$task_profile" == ftg-scan ]]; then
-    task_launch_arguments+=(ftg_vertical_scan:=true)
-fi
-if [[ "$task_profile" == ftg-depth || "$task_profile" == ftg-scan || "$task_profile" == ftg-eye || "$task_profile" == ftg-drive-depth ]]; then
-    task_launch_arguments+=(ftg_depth_preview:=true)
-fi
+case "$task_profile" in
+    ftg-eye|ftg-drive-eye) task_launch_arguments+=(ftg_eye_level:=true) ;;
+    ftg-scan) task_launch_arguments+=(ftg_vertical_scan:=true) ;;
+esac
+case "$task_profile" in
+    ftg-depth|ftg-scan|ftg-eye|ftg-drive-depth|ftg-drive-eye) task_launch_arguments+=(ftg_depth_preview:=true) ;;
+esac
 task_use_setup=false
 if $task_configure; then
     [[ "$task_setup" == camera ]] || fail '--configure は d455 / manual で使います'

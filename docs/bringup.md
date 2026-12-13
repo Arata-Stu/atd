@@ -24,6 +24,7 @@
 | `ftg-scan` | 1フレームの高さ集約スキャンとDepth可視化を評価。車両出力なし | `atd_bringup ftg.launch.py` |
 | `ftg-drive` | 目標車速とスロットル上限を指定する、地図なし FTG の低速前進 | `atd_bringup ftg.launch.py` |
 | `ftg-drive-depth` | FTG低速走行にDepth可視化を追加。速度とスロットル上限の両方が必要 | `atd_bringup ftg.launch.py` |
+| `ftg-drive-eye` | 目線スキャンでFTG低速走行。Depth可視化あり、目標車速とスロットル上限の両方が必要 | `atd_bringup ftg.launch.py` |
 | `d455` | D455 と車体static TF | `atd_bringup d455.launch.py` |
 | `esc-trial` | ESC 試験用 bridge と Jetson での手順実行 | `atd_bringup esc_trial_session` |
 | `input` | Joy・Pico入力、役割処理、入力記録待機、jtop、bridge | `atd_bringup input.launch.py` |
@@ -118,6 +119,16 @@ Jetson の「自動走行 → FTG評価＋目線スキャン」または次の�
 ### FTG の低速走行
 
 Jetson で `./scripts/build.sh --packages-up-to atd_bringup` の後、`./scripts/bringup.sh ftg-drive` を実行する。対話起動では目標車速 [m/s] と前進スロットル上限（正規化値）を入力する。非対話起動では `ftg_target_speed_mps:=値` と `ftg_throttle_max:=値` を両方指定する。入力範囲は速度が 0 超〜1 m/s、スロットル上限が 0.002〜1。上限は実機で確認した値を使う。
+
+目線スキャンで走行する場合は「自動走行 → FTG低速走行＋目線スキャン」を選ぶ。コマンドからも同じ設定で起動できる。
+
+```bash
+./scripts/bringup.sh ftg-drive-eye
+```
+
+`ftg-drive-depth ftg_eye_level:=true` と同じ構成で、目標車速とスロットル上限の入力、車両校正、操作権切替は通常の低速走行と共通。Depth 可視化の転送を省く場合は `./scripts/bringup.sh ftg-drive ftg_eye_level:=true` を使う。通常の `ftg-drive` では YAML に `eye_level: true` が残っていても目線スキャンは有効にならない。
+
+**低い障害物そのものが欠測すると、目線の帯が開けていても衝突するおそれがある。** 先に同じ場所で `ftg-eye` を使い、実際の障害物に対して目標速度がゼロになるか、ライブ画面で確認する。目標ゼロの確認と実車の停止距離の検証は別に行う。
 
 `ftg_config` の既定は `/data/results/runs/vehicle/ftg.yaml`。`depth_ftg` の `ros__parameters` に実測の `wheelbase`、`vehicle_length`、`vehicle_width`、`rear_axle_to_rear`、`rear_axle_height`、`body_height` [m]、`steering_limit` [rad]、`speed_tau` [s]、`deceleration` [m/s²] を指定する。`auto_calibration_path` の既定は `/data/results/runs/vehicle/auto_drive.yaml` で、実測の `steering`、`brake_level`、`brake_hold_s` を読み込む。FTG 走行のスロットルは速度誤差の PI 制御で調整するため、前進 CH2 の変換表と速度 FF 表の導入は不要。実車での追従性と停止距離は測定が必要。
 

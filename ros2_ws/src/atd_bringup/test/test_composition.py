@@ -635,8 +635,8 @@ class CompositionTests(unittest.TestCase):
                 _, eye_planner = eye.composable_node_descriptions
                 self.assertEqual(eye_planner.parameters[-2:], [
                     {'depth_filter': True, 'vertical_scan': True, 'eye_level': True}, {'depth_preview': True}])
-                with self.assertRaisesRegex(ValueError, '目線スキャン'):
-                    setup(dict(arguments, ftg_eye_level='true', ftg_target_speed_mps='.3', ftg_throttle_max='.1'))
+                with self.assertRaisesRegex(ValueError, '両方'):
+                    setup(dict(arguments, ftg_eye_level='true', ftg_target_speed_mps='.3'))
                 self.assertEqual(arguments['ftg_vertical_scan'], 'false')
                 scan = setup(dict(arguments, ftg_vertical_scan='true'))[-1]
                 self.assertEqual(scan.composable_node_descriptions[-1].parameters[-1],
@@ -682,13 +682,16 @@ class CompositionTests(unittest.TestCase):
     steering_limit: 0.4
     speed_tau: 0.3
     deceleration: 1.1
+    eye_level: true
 ''')
             output = Path(directory) / 'auto_drive.yaml'
             output.touch()
             driving = {**arguments, **limits, 'ftg_config': str(config), 'auto_calibration_path': str(output)}
+            eye_drive = dict(driving, ftg_eye_level='true', ftg_depth_preview='true')
             with patch('atd_localization.rpm_calibration.load_calibration', return_value=None):
-                with self.assertRaisesRegex(ValueError, 'RPM 校正'):
-                    setup(driving)
+                for choice in (driving, eye_drive):
+                    with self.assertRaisesRegex(ValueError, 'RPM 校正'):
+                        setup(choice)
             with patch('atd_localization.rpm_calibration.load_calibration',
                        return_value={'pico_serial': '001', 'rpm_pulses_per_meter': 100.0}):
                 _, planner, controller = setup(driving)[-1].composable_node_descriptions
@@ -699,8 +702,28 @@ class CompositionTests(unittest.TestCase):
                 })
                 self.assertEqual(planner.parameters[-1]['speed_limit'], 0.3)
                 self.assertEqual(planner.parameters[-1]['wheelbase'], 0.27)
+                self.assertFalse(planner.parameters[-1]['eye_level'])
                 with self.assertRaisesRegex(ValueError, '標準の RPM'):
                     setup({**driving, 'ftg_odometry_topic': '/some_odom'})
+
+                rpm, eye, drive = setup(eye_drive)[-1].composable_node_descriptions
+                self.assertEqual(rpm.plugin, 'atd_localization::RpmImuOdometry')
+                self.assertEqual(eye.plugin, planner.plugin)
+                self.assertEqual(eye.remappings, planner.remappings)
+                params = {k: v for group in eye.parameters for k, v in group.items()}
+                for key in ('eye_level', 'vertical_scan', 'depth_filter', 'depth_preview'):
+                    self.assertIs(params[key], True)
+                self.assertEqual(params['speed_limit'], 0.3)
+                self.assertEqual(drive.plugin, controller.plugin)
+                self.assertEqual(drive.parameters, controller.parameters)
+                for override, message in [
+                        ({'propo': 'false'}, '標準の RPM'),
+                        ({'ftg_odometry_topic': '/custom'}, '標準の RPM'),
+                        ({'ftg_target_speed_mps': '1.1'}, '目標車速'),
+                        ({'ftg_throttle_max': '0'}, 'スロットル上限'),
+                        ({'auto_calibration_path': limits['auto_calibration_path']}, 'auto_calibration_path')]:
+                    with self.assertRaisesRegex(ValueError, message):
+                        setup({**eye_drive, **override})
 
     def test_ftg_standard_vehicle_defaults_with_legacy_empty_fields(self):
         from atd_bringup.ftg import measured_parameters

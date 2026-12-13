@@ -83,8 +83,6 @@ def setup_ftg(context):
     drive = bool(speed_text or throttle_text)
     actions = []
     eye_level = value('ftg_eye_level') == 'true'
-    if drive and eye_level:
-        raise ValueError('目線スキャンは車両出力なしの ftg-eye で評価してください')
     if drive:
         if not speed_text or not throttle_text:
             raise ValueError('FTG 走行には ftg_target_speed_mps と ftg_throttle_max を両方指定してください')
@@ -114,7 +112,8 @@ def setup_ftg(context):
                                            defaults_used=defaults_used, evaluation=not drive)
             if drive:
                 measured['speed_limit'] = speed
-                measured['eye_level'] = False
+                # Only an explicit launch choice may select eye-level driving.
+                measured['eye_level'] = eye_level
             else:
                 missing = [key for key in (*LAYOUT_DIMENSIONS, 'steering_limit') if key not in measured]
                 if missing:
@@ -134,7 +133,9 @@ def setup_ftg(context):
 
     if eye_level:
         parameters.append({'depth_filter': True, 'vertical_scan': True, 'eye_level': True})
-        actions.append(LogInfo(msg='FTG 目線スキャン評価。光学中心の上下20 mmで進路を選び、車体干渉は全高で検査します。'))
+        mode = '低速走行' if drive else '評価'
+        actions.append(LogInfo(msg=f'FTG 目線スキャン（{mode}）。光学中心の上下20 mmで進路を選び、'
+                                   '車体干渉は全高で検査します。低い障害物が欠測すると見逃す可能性があります。'))
     elif value('ftg_vertical_scan') == 'true':
         parameters.append({'depth_filter': True, 'vertical_scan': True})
         actions.append(LogInfo(msg='FTG 高さ方向の集約を有効化。単一フレームの床面推定、近傍判定と方位別の最近点を使います。'))
@@ -176,5 +177,5 @@ def setup_ftg(context):
             }]))
     actions.append(ComposableNodeContainer(name='atd_ftg_container', namespace='', package='rclcpp_components',
         executable='component_container_mt', output='screen', composable_node_descriptions=nodes,
-        on_exit=[Shutdown(reason='FTG評価 component container が終了しました')]))
+        on_exit=[Shutdown(reason='FTG component container が終了しました')]))
     return actions

@@ -148,7 +148,11 @@ def setup_ftg(context):
     elif value('ftg_depth_filter') == 'true':
         parameters.append({'depth_filter': True})
         actions.append(LogInfo(msg='FTG 試験設定を有効化。孤立欠測の近傍判定と床面推定を経路計画に使います。'))
-    emitter = 'ON' if value('ftg_emitter') == 'true' else 'OFF'
+    emitter = {'true': 'ON', 'false': 'OFF', 'alternating': '交互（IR は OFF、Depth は ON）'}[value('ftg_emitter')]
+    if value('ftg_emitter') != 'alternating':
+        for key in ('infra_profile', 'depth_profile'):
+            if not value(key):
+                actions.append(SetLaunchConfiguration(key, '640x480x30'))
     actions.append(LogInfo(msg=f'FTG D455 IR エミッター起動要求 {emitter}（今回のみ）'))
     imu_floor = value('ftg_floor_imu') == 'true'
     if imu_floor:

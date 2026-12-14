@@ -15,7 +15,15 @@ D455 の起動要求を保存し、Jetson の librealsense SDK で実機対応�
 
 ROS driver は左右 Infra に1つの `depth_module.infra_profile` を使う。左右の ON/OFF は独立し、両方 ON の解像度とFPSは共通とする。IMU は既定 `unite_imu_method=0` で生の accel / gyro を別々に配信する。1または2で統合する場合は両方を ON にする。全stream OFF の直接launchはSDK照会もdriver起動も行わない。
 
-赤外線ドットを投影する D455 の IR エミッターは既定で OFF。ATD の [FTG 起動時](../../../docs/bringup.md#ftg-で-d455-の-ir-エミッターを切り替える)に `ftg_emitter:=true` を選ぶと、その回だけセンサー launch の `emitter_enabled` に `true` を渡す。ドライバーには `depth_module.emitter_enabled` を整数の 1（ON）または 0（OFF）で渡す。Depth の配信設定 `enable_depth` とは独立し、保存済みのカメラ設定は変更しない。現在値は Jetson の Docker 内で `ros2 param get /camera/camera depth_module.emitter_enabled` で確認できる。
+赤外線ドットを投影する D455 の IR エミッターは既定で OFF。[起動手順](../../../docs/bringup.md#ftg-で-d455-の-ir-エミッターを切り替える) に従い、今回だけの指定を使う。固定時は `depth_module.emitter_on_off=false` と `depth_module.emitter_enabled` の整数 0（OFF）または 1（ON）を渡す。
+
+### 交互発光の選別
+
+`emitter_enabled:=alternating` は ATD の component 起動専用。左右 IR と Depth を同じ解像度・FPS で有効化する。`infra_profile` と `depth_profile` の一方だけ指定した場合は両方に使い、両方省略時は 640×480 @ 60 Hz。HDR、常時発光、ROS driver の同期を無効化し、`depth_module.emitter_enabled=1`、`depth_module.emitter_on_off=true`、`atd_emitter_split=true` を要求する。機器側が交互に切り替える。Jetson のコンテナで `ros2 param get /camera/camera depth_module.emitter_on_off` により設定を確認できる。
+
+[ドライバー側](../../../docker/patches/atd_emitter_driver.hpp)で SDK の交互設定を読み返し、Y8 左右 IR と Z16 Depth の組合せを検査する。[選別処理](../../../docker/patches/atd_emitter_split.hpp) は機器の `FRAME_COUNTER` が等しい 3 入力を SDK ハンドルのまま最大 3 組保持し、全ての `FRAME_EMITTER_MODE` が同じ 0 または 1 の場合だけ採用する。隣接する番号で状態が切り替わった時に、0 なら左右 IR、1 なら Depth を通常の ROS 変換に渡す。開始時・欠番後の最初の有効組は同期確認に使う。欠測時に番号の偶奇から発光状態を推測しない。RGB・IMU は選別対象外。選別後の画像は本来の時刻とドライバーの metadata 配信経路を維持する。
+
+`/diagnostics` の `depth SDK ingress` に選別前の発光履歴と各種累計を追加する。Web 監視は画像購読を追加しない。ドライバーが CPU で縦横 16 画素ごとに、左 IR の水平隣接画素の絶対差と Depth の非ゼロ率を標本集計する。これは発光とメタデータの対応を調べる補助情報。SDK 入口から ROS 配信までのゼロコピーや実機での発光を保証しない。
 
 ## 操作
 

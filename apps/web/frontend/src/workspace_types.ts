@@ -60,6 +60,13 @@ export interface FtgSample {
   occupied: number[]; trajectory: [number, number][]; center_target: [number, number] | null;
 }
 
+type EmitterCounts = Record<'on'|'off'|'unknown'|'mismatch'|'incomplete'|'gaps'|'late'|'checks'|'repeats'|'stereo'|'depth'|
+  'missing_id'|'unknown_left'|'unknown_right'|'unknown_depth', number>;
+export interface EmitterReport {
+  history: string; last: number | null; counts: EmitterCounts;
+  window: null | (EmitterCounts & {stereo_hz: number; depth_hz: number;
+    on_ir: number | null; off_ir: number | null; on_valid: number | null; off_valid: number | null});
+}
 export interface RealSenseStatus {
   remaining_s: number;
   streams: {
@@ -67,6 +74,7 @@ export interface RealSenseStatus {
     device_counter_frames: number; missing_counter_slots: number;
     device_timestamp_frames: number; device_timestamp_gaps: number;
     gpu_pointer_checks: number | null; gpu_mapped_frames: number | null;
+    emitter?: EmitterReport | null;
   }[];
 }
 

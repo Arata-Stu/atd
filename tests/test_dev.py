@@ -671,6 +671,9 @@ class DevScriptTests(unittest.TestCase):
                 driver_dockerfile = activation["generated_realsense_dockerfile"]
                 self.assertIn(f"ARG REALSENSE_CUDA_MODE={mode}\n", driver_dockerfile)
                 self.assertIn("COPY patches/realsense-ros-ir-publish-counters.patch", driver_dockerfile)
+                self.assertIn("git apply /tmp/atd-emitter/realsense-ros-emitter.patch", driver_dockerfile)
+                self.assertIn("patches/atd_emitter_split.hpp", driver_dockerfile)
+                self.assertIn("atd-emitter-split-v1", driver_dockerfile)
                 self.assertRegex(driver_dockerfile, r"RealSense driver patch SHA-256: [a-f0-9]{64}")
                 self.assertEqual(activation["generated_context"], str(PROJECT / "docker"))
                 self.reset_calls()
@@ -908,6 +911,7 @@ class DevScriptTests(unittest.TestCase):
             ("docker/scripts/configure-serial-access.sh", True, False),
             ("docker/scripts/10-atd-runtime.sh", True, False),
             ("docker/python/ros/uv.lock", True, False),
+            ("docker/patches/atd_emitter_split.hpp", True, True),
             ("docker/dependencies.apt", True, True),
             ("docker/scripts/install-dependencies.sh", True, True),
             ("docker/scripts/atd-dispatch.sh", True, True),

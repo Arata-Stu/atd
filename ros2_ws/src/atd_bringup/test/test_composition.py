@@ -423,7 +423,7 @@ class CompositionTests(unittest.TestCase):
         camera, vehicle, inputs = [dict(group.actions[0].launch_arguments) for group in self.groups(True)]
         self.assertEqual(camera['config'].name, 'camera_config')
         self.assertEqual(camera['serial'].name, 'camera_serial')
-        self.assertEqual(camera['emitter_enabled'], 'false')
+        self.assertEqual(camera['emitter_enabled'].name, 'camera_emitter')
         self.assertEqual(camera['target_container'], '/atd_recording_camera_container')
         self.assertNotIn('profile', camera)
         self.assertEqual(vehicle['config'].name, 'vehicle_config')
@@ -586,7 +586,7 @@ class CompositionTests(unittest.TestCase):
             '/share/atd_web_bridge/launch/input.launch.py', '/share/atd_localization/launch/localization.launch.py',
             '/share/atd_planning/launch/planning.launch.py', '/share/atd_control/launch/control.launch.py'])
         self.assertEqual(dict(included[0].launch_arguments)['target_container'], '/atd_localization_container')
-        self.assertEqual(dict(included[0].launch_arguments)['emitter_enabled'], 'false')
+        self.assertEqual(dict(included[0].launch_arguments)['emitter_enabled'].perform(context), 'false')
         self.assertNotIn('ftg_emitter', context)
         self.assertEqual({k: v.name for k, v in included[-3].launch_arguments},
                          {k: k for k in ('map_id', 'results_root', 'engine_dir', 'map_correction_source', 'vgl_frequency',
@@ -619,14 +619,20 @@ class CompositionTests(unittest.TestCase):
                 self.assertEqual(camera[stream], 'true')
             self.assertEqual(camera['target_container'], '/atd_ftg_container')
             self.assertEqual(camera['emitter_enabled'].perform(arguments), 'false')
-            self.assertEqual(camera['emitter_enabled'].perform(dict(arguments, ftg_emitter='true')), 'true')
+            for requested in ('true', 'alternating'):
+                self.assertEqual(camera['emitter_enabled'].perform(dict(arguments, ftg_emitter=requested)), requested)
             self.assertEqual(included['/share/atd_web_bridge/launch/input.launch.py']['ftg_tuning'], 'true')
             self.assertNotIn('map_id', arguments)
             self.assertFalse(any(getattr(e, 'package', None) == 'atd_vehicle_interface' for e in entities))
             setup = next(e.function for e in entities if hasattr(e, 'function'))
             calibration = {'pico_serial': '001', 'rpm_pulses_per_meter': 100.0}
             with patch('atd_localization.rpm_calibration.load_calibration', return_value=calibration):
-                container = setup(arguments)[-1]
+                fixed = setup(arguments)
+                self.assertIn(('infra_profile', '640x480x30'), [e.args for e in fixed])
+                self.assertIn(('depth_profile', '640x480x30'), [e.args for e in fixed])
+                alternating = setup(dict(arguments, ftg_emitter='alternating'))
+                self.assertFalse(any(e.args and e.args[0] in ('infra_profile', 'depth_profile') for e in alternating))
+                container = fixed[-1]
                 rpm, ftg = container.composable_node_descriptions
                 self.assertEqual(container.name, 'atd_ftg_container')
                 self.assertEqual(rpm.plugin, 'atd_localization::RpmImuOdometry')
@@ -869,7 +875,7 @@ steering:
         self.assertIn('/share/atd_sensors/launch/d455.launch.py', included)
         self.assertIn('/share/atd_localization/launch/localization.launch.py', included)
         self.assertEqual(included['/share/atd_sensors/launch/d455.launch.py']['target_container'], '/atd_localization_container')
-        self.assertEqual(included['/share/atd_sensors/launch/d455.launch.py']['emitter_enabled'], 'false')
+        self.assertEqual(included['/share/atd_sensors/launch/d455.launch.py']['emitter_enabled'].perform(arguments), 'false')
         self.assertNotIn('ftg_emitter', arguments)
         controller = included['/share/atd_control/launch/control.launch.py']
         self.assertEqual(included['/share/atd_web_bridge/launch/input.launch.py']['drive_tuning'], 'true')

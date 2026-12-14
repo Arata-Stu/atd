@@ -81,6 +81,7 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
         debhelper fakeroot python3-bloom
 
 COPY patches/realsense-ros-ir-publish-counters.patch /tmp/realsense-ros-ir-publish-counters.patch
+COPY patches/realsense-ros-emitter.patch patches/atd_emitter_driver.hpp patches/atd_emitter_split.hpp /tmp/atd-emitter/
 RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     --mount=type=cache,target=/var/lib/apt/lists,sharing=locked \
     : "${ROS_ROOT:?ROS_ROOT must be set by the ROS base layer}" \
@@ -91,6 +92,8 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     && git checkout --detach FETCH_HEAD \
     && test "$(git rev-parse HEAD)" = "${REALSENSE_ROS_REVISION}" \
     && git apply /tmp/realsense-ros-ir-publish-counters.patch \
+    && git apply /tmp/atd-emitter/realsense-ros-emitter.patch \
+    && cp /tmp/atd-emitter/*.hpp realsense2_camera/include/ \
     && source "${ROS_ROOT}/setup.bash" \
     && rosdep update \
     && apt-get update \
@@ -109,4 +112,5 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     && apt-get install -y --no-install-recommends ./ros-lyrical-realsense2-camera_*.deb \
     && test -x "${ROS_ROOT}/lib/realsense2_camera/realsense2_camera_node" \
     && test -f "${ROS_ROOT}/share/ament_index/resource_index/rclcpp_components/realsense2_camera" \
+    && touch "${ROS_ROOT}/share/realsense2_camera/atd-emitter-split-v1" \
     && cd / && rm -rf /tmp/realsense-ros

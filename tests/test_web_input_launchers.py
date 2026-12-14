@@ -102,11 +102,11 @@ class EntryTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.args()[-6:], ['ros2', 'launch', 'atd_bringup', 'ftg.launch.py', speed, throttle])
 
-    def test_emitter_switch_is_only_for_ftg_and_requires_one_boolean(self):
+    def test_emitter_modes_are_scoped_to_the_requested_camera_profile(self):
         for profile in ('ftg', 'ftg-depth', 'ftg-eye', 'ftg-scan', 'ftg-floor-imu',
                         'ftg-drive', 'ftg-drive-eye', 'ftg-drive-depth'):
             limits = ['ftg_target_speed_mps:=0.3', 'ftg_throttle_max:=0.08'] if 'drive' in profile else []
-            for value in ('ftg_emitter:=true', 'ftg_emitter:=false'):
+            for value in ('ftg_emitter:=true', 'ftg_emitter:=false', 'ftg_emitter:=alternating'):
                 result = self.invoke('bringup.sh', '--dry-run', profile, value, *limits)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(self.args().count(value), 1)
@@ -114,7 +114,11 @@ class EntryTests(unittest.TestCase):
             result = self.invoke('bringup.sh', '--dry-run', profile, 'ftg_emitter:=true')
             self.assertNotEqual(result.returncode, 0)
             self.assertIn('ftg_emitter', result.stderr)
-        for args in [('ftg_emitter:=1',), ('ftg_emitter:=true', 'ftg_emitter:=false'), ('emitter_enabled:=true',)]:
+        for profile in ('manual', 'd455', 'localization', 'autonomous'):
+            result = self.invoke('bringup.sh', '--dry-run', profile, 'camera_emitter:=alternating')
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn('camera_emitter:=alternating', self.args())
+        for args in [('ftg_emitter:=1',), ('camera_emitter:=alternating',), ('depth_module.emitter_on_off:=true',), ('ftg_emitter:=true', 'ftg_emitter:=false'), ('emitter_enabled:=true',)]:
             self.assertNotEqual(self.invoke('bringup.sh', '--dry-run', 'ftg', *args).returncode, 0)
 
     def test_ftg_floor_imu_preview_is_opt_in_and_has_no_drive_limits(self):
@@ -344,6 +348,7 @@ case "$first" in
         cat >/dev/null
         case "$ATD_TEST_PICK" in
             ftg) printf 'false\\n' ;;
+            alternating90) printf 'alternating90\\n' ;;
             ftg-*) printf 'true\\n' ;;
             *) exit 130 ;;
         esac
@@ -360,6 +365,8 @@ esac
                 ((), 'true', ['choose_localization_map', '--autonomous', 'joy_modes:=true']),
                 ((), 'ftg', ['atd_bringup', 'ftg.launch.py', 'ftg_emitter:=false']),
                 (('ftg-eye',), 'cancel', None),
+                (('ftg-eye',), 'alternating90', ['ftg.launch.py', 'ftg_emitter:=alternating',
+                 'infra_profile:=640x480x90', 'ftg_eye_level:=true', 'ftg_depth_preview:=true']),
                 (('ftg-eye', 'ftg_emitter:=true'), 'cancel',
                  ['ftg.launch.py', 'ftg_emitter:=true', 'ftg_eye_level:=true', 'ftg_depth_preview:=true']),
                 ((), 'ftg-floor-imu', ['ftg.launch.py', 'ftg_emitter:=true', 'ftg_eye_level:=true', 'ftg_floor_imu:=true',

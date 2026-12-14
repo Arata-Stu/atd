@@ -75,7 +75,7 @@ atd_bringup_choose_autonomous() {
 }
 
 atd_bringup_choose_ftg_emitter() {
-    atd_bringup_pick $'false\tOFF · 赤外線ドットを投影しない（既定）\ntrue\tON · Depth 用に赤外線ドットを投影する' 'FTG · D455 IR エミッター（今回の起動のみ）'
+    atd_bringup_pick $'false\tOFF · 赤外線ドットを投影しない（既定）\ntrue\tON · Depth 用に赤外線ドットを投影する\nalternating\t交互 · 60 Hz → 左右IR / Depth 各30 Hz\nalternating90\t交互 · 90 Hz → 左右IR / Depth 各45 Hz（試験）' 'FTG · D455 IR エミッター（今回の起動のみ）'
 }
 
 atd_bringup_choose_joy_modes() {

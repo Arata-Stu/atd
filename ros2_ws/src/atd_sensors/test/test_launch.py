@@ -72,6 +72,34 @@ class CameraLaunchTests(unittest.TestCase):
                     self.assertEqual(actual, expected)
         self.assertEqual(settings, DEFAULTS)
 
+    def test_alternating_requires_compatible_driver_and_matched_stereo_depth(self):
+        names = ('depth_module.infra_profile', 'depth_module.depth_profile', 'enable_depth',
+                 'enable_infra1', 'enable_infra2', 'gyro_fps', 'accel_fps')
+        defaults = [{'name': key, 'default': ''} for key in names]
+        context = dict(self.context(), target_container='/atd_ftg_container', emitter_enabled='alternating')
+        with loaded_launch() as launch, patch.object(launch, 'load', return_value=deepcopy(DEFAULTS)), \
+                patch.object(launch.probe, 'validate', side_effect=lambda value: {**value, 'serial': '123456'}), \
+                patch.object(launch, 'run_path', return_value={'configurable_parameters': defaults}), \
+                patch.object(launch.Path, 'is_file', return_value=False) as marker:
+            with self.assertRaisesRegex(ValueError, 'ドライバー'):
+                launch.start_camera(context)
+            marker.return_value = True
+            for override in (dict(target_container=''), dict(enable_depth='false'), dict(enable_infra2='false'),
+                             dict(infra_profile='640x480x90', depth_profile='640x480x60')):
+                with self.assertRaises(ValueError):
+                    launch.start_camera(dict(context, **override))
+            for profile, fps in [('', 60), ('640x480x90', 90)]:
+                group, = launch.start_camera(dict(context, infra_profile=profile))
+                params, = group.actions[0].composable_node_descriptions[0].parameters
+                for key in names[:2]:
+                    self.assertEqual(params[key], f'640,480,{fps}')
+                for key in (*names[2:5], 'atd_emitter_split', 'depth_module.emitter_on_off'):
+                    self.assertIs(params[key], True)
+                self.assertEqual(params['depth_module.emitter_enabled'], 1)
+                self.assertFalse(params['enable_sync'])
+                self.assertFalse(params['depth_module.hdr_enabled'])
+                self.assertEqual((params['gyro_fps'], params['accel_fps']), (400, 200))
+
     def test_exact_sdk_validation_precedes_official_driver_with_requested_parameters(self):
         with loaded_launch() as launch, patch.object(launch, 'load', return_value=deepcopy(DEFAULTS)), \
                 patch.object(launch.probe, 'validate', side_effect=lambda value: {**value, 'serial': '123456'}) as validate:
@@ -85,7 +113,9 @@ class CameraLaunchTests(unittest.TestCase):
         self.assertEqual(len(actions), 1)
         self.assertTrue(actions[0].scoped)
         self.assertFalse(actions[0].forwarding)
-        emitter, include = actions[0].actions
+        emitter, toggle, include = actions[0].actions
+        self.assertEqual(toggle.name, 'depth_module.emitter_on_off')
+        self.assertIs(toggle.value, False)
         self.assertEqual(emitter.name, 'depth_module.emitter_enabled')
         self.assertIs(type(emitter.value), int)
         self.assertEqual(emitter.value, 0)

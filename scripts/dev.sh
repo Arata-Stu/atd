@@ -539,7 +539,9 @@ template = (root / 'docker/Dockerfile.realsense455').read_text()
 setting = 'ARG REALSENSE_CUDA_MODE=off\n'
 if template.count(setting) != 1:
     sys.exit('エラー: RealSense SDK CUDA の既定値を識別できません')
-driver_patch = (root / 'docker/patches/realsense-ros-ir-publish-counters.patch').read_bytes()
+driver_patch = b''.join((root / 'docker/patches' / name).read_bytes() for name in (
+    'realsense-ros-ir-publish-counters.patch', 'realsense-ros-emitter.patch',
+    'atd_emitter_driver.hpp', 'atd_emitter_split.hpp'))
 driver_dockerfile = template.replace(setting, f'ARG REALSENSE_CUDA_MODE={mode}\n')
 driver_dockerfile += '\n# RealSense driver patch SHA-256: ' + hashlib.sha256(driver_patch).hexdigest() + '\n'
 outputs.append((destination / 'Dockerfile.realsense455', driver_dockerfile.encode()))

@@ -99,16 +99,19 @@ def description(manual=False, localization=False, camera=True, autonomous=False,
     ftg_streams = ('enable_infra1', 'enable_infra2', 'enable_depth', 'enable_gyro') if ftg else ()
     if ftg:
         defaults.update({key: 'true' for key in ftg_streams})
-        defaults.update(infra_profile='640x480x30', depth_profile='640x480x30',
-                        ftg_config='', ftg_depth_preview='false', ftg_depth_filter='false', ftg_vertical_scan='false',
+        defaults.update(ftg_config='', ftg_depth_preview='false', ftg_depth_filter='false', ftg_vertical_scan='false',
                         ftg_eye_level='false', ftg_floor_imu='false', ftg_emitter='false',
                         ftg_odometry_topic='', ftg_target_speed_mps='', ftg_throttle_max='',
                         ftg_drive_port='', auto_calibration_path='/data/results/runs/vehicle/auto_drive.yaml')
+    elif camera:
+        defaults['camera_emitter'] = 'false'
     arguments = {key: LaunchConfiguration(key) for key in defaults}
     boolean_choices = ('joy_drive', 'joy_modes', 'receiverless', 'ftg_depth_preview',
-                       'ftg_depth_filter', 'ftg_vertical_scan', 'ftg_eye_level', 'ftg_floor_imu', 'ftg_emitter')
+                       'ftg_depth_filter', 'ftg_vertical_scan', 'ftg_eye_level', 'ftg_floor_imu')
     actions = [DeclareLaunchArgument(key, default_value=value,
                                      choices=(['true'] if key in ftg_streams else
+                                              ['false', 'true', 'alternating'] if key == 'ftg_emitter' else
+                                              ['false', 'alternating'] if key == 'camera_emitter' else
                                               ['default', 'separate', 'shared'] if key == 'recording_placement' else
                                               ['true', 'false'] if key in boolean_choices else None))
                for key, value in defaults.items()]
@@ -119,8 +122,7 @@ def description(manual=False, localization=False, camera=True, autonomous=False,
     if camera:
         camera_args = {'config': arguments['camera_config'], 'serial': arguments['camera_serial'],
                        'diagnostics_period': arguments['diagnostics_period'],
-                       # 地図記録や自己位置推定に外側の launch 設定を引き継がない。
-                       'emitter_enabled': arguments['ftg_emitter'] if ftg else 'false',
+                       'emitter_enabled': arguments['ftg_emitter' if ftg else 'camera_emitter'],
                        **{key: arguments[key] for key in CAMERA_ARGUMENTS}}
         if localization:
             sensor_target = camera_args['target_container'] = '/atd_localization_container'
@@ -134,7 +136,8 @@ def description(manual=False, localization=False, camera=True, autonomous=False,
             def start_manual_camera(context):
                 rpm_actions, target = manual_rpm_actions(context)
                 placement = arguments['recording_placement'].perform(context)
-                if placement != 'default' and not target:
+                if not target and (placement != 'default' or
+                                   arguments['camera_emitter'].perform(context) == 'alternating'):
                     container, target = d455_container()
                     rpm_actions.append(container)
                 if target:

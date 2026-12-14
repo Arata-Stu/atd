@@ -44,13 +44,15 @@ usage() {
     scripts/bringup.sh localization line:=custom
     scripts/bringup.sh localization lookahead_time_s:=0.5 max_lookahead_m:=2.0
     scripts/bringup.sh autonomous
-    scripts/bringup.sh ftg-floor-imu ftg_emitter:=true
+    scripts/bringup.sh ftg-floor-imu ftg_emitter:=alternating infra_profile:=640x480x90
+    scripts/bringup.sh localization camera_emitter:=alternating
     scripts/bringup.sh autonomous map_id:=course_a line:=centerline max_speed_mps:=0.4
     scripts/bringup.sh input recording:=false
     scripts/bringup.sh gazebo
 
 FTG は対話端末かつ launch 引数なしなら D455 の IR エミッターを選べます。
-ftg_emitter:=true|false で今回のみ ON/OFF を指定できます（既定 OFF）。地図走行・記録用の設定は変わりません。
+ftg_emitter:=true|false|alternating で今回のみ ON/OFF/交互を指定できます（既定 OFF）。
+manual / d455 / localization / 地図走行では camera_emitter:=alternating で交互発光します（既定 OFF）。
 d455/manual は対話端末かつlaunch引数なしなら設定TUIへ進みます。
 manual の設定TUIでは「記録プロファイル」を選べます。
 launch引数あり・非TTYでは保存設定/指定値で直接起動し、--configureで明示編集できます。
@@ -147,10 +149,17 @@ for task_arg in ${task_launch_arguments[@]+"${task_launch_arguments[@]}"}; do
         ftg_emitter:=*)
             [[ "$task_launch" == ftg.launch.py ]] || fail 'ftg_emitter は FTG 構成で使用してください'
             $task_emitter_seen && fail 'ftg_emitter が重複しています'
-            [[ "$task_arg" == ftg_emitter:=true || "$task_arg" == ftg_emitter:=false ]] || fail 'ftg_emitter は true または false を指定してください'
+            case "$task_arg" in ftg_emitter:=true|ftg_emitter:=false|ftg_emitter:=alternating) ;;
+                *) fail 'ftg_emitter は true / false / alternating を指定してください' ;; esac
             task_emitter_seen=true ;;
-        emitter_enabled:=*|depth_module.emitter_enabled:=*)
-            fail 'エミッターは FTG 構成で ftg_emitter:=true または false を指定してください' ;;
+        camera_emitter:=*)
+            case "$task_profile" in manual|d455|localization|autonomous) ;;
+                *) fail 'camera_emitter は manual / d455 / localization / 地図走行で指定してください' ;; esac
+            $task_emitter_seen && fail 'camera_emitter が重複しています'
+            [[ "$task_arg" == camera_emitter:=false || "$task_arg" == camera_emitter:=alternating ]] || fail 'camera_emitter は false / alternating を指定してください'
+            task_emitter_seen=true ;;
+        emitter_enabled:=*|depth_module.emitter_enabled:=*|depth_module.emitter_on_off:=*|atd_emitter_split:=*)
+            fail 'エミッターは ftg_emitter または camera_emitter で指定してください' ;;
         ftg_floor_imu:=*)
             case "$task_profile" in
                 ftg|ftg-depth|ftg-scan|ftg-eye|ftg-drive|ftg-drive-depth|ftg-drive-eye) ;;
@@ -174,7 +183,11 @@ done
 if ! $task_dry_run && ! $task_configure && [[ "$task_launch" == ftg.launch.py && -t 0 && -t 1 ]] &&
     ((${#task_launch_arguments[@]} == 0)); then
     task_emitter="$(atd_bringup_choose_ftg_emitter)" || exit 0
-    case "$task_emitter" in true|false) task_launch_arguments+=("ftg_emitter:=$task_emitter") ;; *) exit 0 ;; esac
+    case "$task_emitter" in
+        true|false|alternating) task_launch_arguments+=("ftg_emitter:=$task_emitter") ;;
+        alternating90) task_launch_arguments+=(ftg_emitter:=alternating infra_profile:=640x480x90) ;;
+        *) exit 0 ;;
+    esac
 fi
 case "$task_profile" in
     ftg-floor-imu) task_launch_arguments+=(ftg_eye_level:=true ftg_floor_imu:=true) ;;

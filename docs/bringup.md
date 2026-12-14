@@ -67,16 +67,29 @@ Jetson の評価起動でも、既定の `/data/results/runs/vehicle/ftg.yaml` �
 
 ### FTG で D455 の IR エミッターを切り替える
 
-「自動走行」で FTG 評価・床面校正・FTG 低速走行のいずれかを選ぶと、今回の起動に使う IR エミッターの OFF / ON を選べる。対話端末でプロファイル名だけを指定した場合も同じ。launch 引数を指定した場合や非対話起動では選択画面を省略し、`ftg_emitter:=true` を指定したときだけ ON にする。Depth 配信はどちらでも有効。選択は `d455.yaml` に保存せず、地図記録・自己位置推定・地図走行では OFF を要求する。
+「自動走行」で FTG 評価・床面校正・FTG 低速走行を選ぶと、起動ごとに OFF（既定）・ON・交互 60 Hz・交互 90 Hz を選べる。対話端末でプロファイル名だけを指定した場合も同じ。launch 引数を渡すと選択を省略する。選択は `d455.yaml` に保存しない。
 
-床面校正で比較する場合は、同じ場所に停車したまま以下を一つずつ起動し、切り替える前に Ctrl+C で終了する。
+| FTG の指定 | 左右 IR と Depth の入力 | 左右 IR の選別 | Depth の選別 |
+| --- | --- | --- | --- |
+| `ftg_emitter:=false` / `true` | 既定 640×480 @ 30 Hz | 全フレーム | 全フレーム |
+| `ftg_emitter:=alternating` | 640×480 @ 60 Hz | 消灯時、約 30 組/秒 | 点灯時、約 30 枚/秒 |
+| 上記に `infra_profile:=640x480x90` を追加 | 640×480 @ 90 Hz | 消灯時、約 45 組/秒 | 点灯時、約 45 枚/秒 |
+
+交互発光は試験機能。初回は Jetson と Notebook で使用中の処理と既存コンテナを終了し、それぞれのホストで `./scripts/dev.sh --build` を実行する。Jetson は続けて `./scripts/build.sh --packages-up-to atd_bringup`、Notebook はコンテナ内で `atd-web prepare` 後に Web を再起動する。
+
+まず同じ場所に停車したまま、車両出力のない床面校正で比較する。切替前に Ctrl+C で終了する。
 
 ```bash
+./scripts/bringup.sh ftg-floor-imu ftg_emitter:=alternating
 ./scripts/bringup.sh ftg-floor-imu ftg_emitter:=true
 ./scripts/bringup.sh ftg-floor-imu ftg_emitter:=false
 ```
 
-起動ログは要求値を示す。Jetson の Docker 内で `ros2 param get /camera/camera depth_module.emitter_enabled` を使うとドライバーの設定値（1 が ON、0 が OFF）を確認できる。「床＋IMU」で表示画素の欠測率と床面の推定結果を比較する。
+- Notebook の「ライブ → 詳細・設定 → RealSense D455 → 交互発光」で確認する。上の表は選別前の SDK 入口、下の Hz は選別した組数・枚数を診断間隔で割った値。ROS の購読先で受け取った枚数は別途確認する。診断には既定の `diagnostics_period:=1.0` を使う。
+- 履歴は右が最新。正常時は `010101…` または `101010…` で、直近区間の切替数が比較数に一致し、両方の Hz が入力の約半分になる。欠番 `-`、状態不明・重複 `?`、組内不一致 `X` の前後は比較しない。未完の組や番号のない入力は累計も見る。機器番号が戻ったまま遅着が増え続ける場合はカメラを再起動する。
+- 「交互を確認」はメタデータの判定。平坦で模様の少ない床で、ON の方が左 IR の明暗差や Depth 有効率が大きくなるかを確認する。「走行モニター → FTG → 床＋IMU」で固定 ON 時の床断面とも比較する。照明・材質・露光にも左右される。傾向が逆なら実発光との対応を確認するまで走行には使わない。
+
+`manual` / `d455` / `localization` / `autonomous` は既定 OFF。`camera_emitter:=alternating` で同じ選別を明示できる。`d455` 単独に Web bridge は含まれない。自己位置推定で確認する例は `./scripts/bringup.sh localization camera_emitter:=alternating infra_profile:=640x480x90`。交互発光で変わるのはセンサー供給であり、FTG と地図走行のプランナーはそれぞれ従来の構成を使う。左右 IR と Depth の撮影時刻は入力 1 フレーム分ずれる。両方を同時刻として扱わない。
 
 ### Depth 可視化と床の高さの確認
 

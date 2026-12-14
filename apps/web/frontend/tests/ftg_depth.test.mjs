@@ -47,3 +47,30 @@ test('show planner half-degree bins including an empty scan, with camera offset'
   assert.equal(hits[0].p[0],.525);
   assert.ok(Math.abs(hits[1].p[1]-Math.SQRT1_2)<1e-10);
 });
+
+test('level-floor gravity constraint uses the same depth and keeps the old estimator independent',()=>{
+  for (const [h,a,b] of [[.012,.014,-.009],[-.01,-.012,.015],[0,0,0]]) {
+    const d=plane(h,a,b);
+    const up=[-a,-b,1].map(v=>v/Math.hypot(a,b,1));
+    const original=analyse(d), paired=analyse({...d,floor_imu:{state:'ok',up}});
+    assert.equal(original.imuFloor,null);
+    assert.equal(paired.floor.offset,original.floor.offset);
+    assert.ok(Math.abs(paired.imuFloor.offset-h)<.001);
+    assert.ok(Math.abs(paired.imuFloor.forward-a)<1e-9);
+    assert.ok(Math.abs(paired.imuFloor.left-b)<1e-9);
+    assert.equal(analyse({...d,floor_imu:{state:'motion'}}).imuFloor,null);
+    assert.equal(analyse({...d,mm:'0000'.repeat(128*96),floor_imu:{state:'ok',up}}).imuFloor,null);
+    assert.equal(analyse({...d,floor_imu:{state:'ok',up:[0,0,-1]}}).imuFloor,null);
+  }
+});
+test('floor comparison statistics report height, slope signs and spread',async()=>{
+  const {reading,floorStats}=await import('../src/ftg_depth.ts');
+  const d=plane(.012,.014,-.009);
+  const [height,a,b]=reading(d.origin,analyse(d).floor);
+  assert.ok(Math.abs(height-128)<2 && a>0 && b<0);
+  const stats=floorStats([[128,1,0],[130,0,0],[127,-1,0]]);
+  assert.equal(stats[0].median,128);
+  assert.equal(stats[1].median,0);
+  assert.equal(stats[2].sd,0);
+  assert.ok(Math.abs(stats[1].sd-Math.sqrt(2/3))<1e-10);
+});

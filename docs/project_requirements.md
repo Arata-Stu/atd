@@ -161,6 +161,7 @@ bag の記録対象や各 bag の topic / frame は実データに合わせて�
 - profile 一覧は `scripts/lib/bringup.sh` に置き、各 ROS package の実装済み launch と対応させる。D455と車体TFの統合起動を `atd_bringup` に実装する。低速自動走行は同じ観測の自己位置・操舵・速度指令を照合し、Pico の HOST 許可中だけ出力する。[bringup の操作](bringup.md)に現在の対象と拡張方針を記録する。
 - 地図なし FTG は `ftg` の評価と `ftg-drive` の低速前進を提供する。低速前進は Jetson で起動時の目標車速・スロットル上限を受け取り、RPM＋IMU 車速を使った PI 制御を行う。Pico の HOST 許可と切替後の有効な進路・車速を出力条件とする。[FTG 低速走行](bringup.md#ftg-の低速走行)
 - FTG の評価・低速走行で、Notebook のライブ画面から余裕幅・片壁との距離・候補数・確認間隔を調整できる。同一フレームでの比較、Jetson への一括適用、次回起動用の保存を分ける。操作権・目標速度・スロットル・制動校正はこの機能の対象外。[操作手順](bringup.md#ftg-のリアルタイム調整)
+- 静止時の床面確認は従来の Depth 単独に加え、D455 の加速度・ジャイロを使う観測モードを選択できる。Web で同一フレームの推定高と傾斜を5秒間比較する。測定だけでは設定を変更しない。選択した結果の Z・ロール・ピッチを確認し、明示操作で車両配置に保存できる。FTG と地図走行に共通の静的 TF は次回起動で反映する。[床面比較](bringup.md#床面を-depth-単独と-imu-併用で比較する)
 - 目線スキャンは `ftg-eye` で評価し、`ftg-drive-eye` で低速走行に使う。光学中心の上下20 mmで進路を選び、車体干渉には全高の実測点を使う。移動量に依存せず、単一フレームの Depth と現在の車速・ヨーレートで判定する。
 - `ftg-depth`、`ftg-drive-depth`、`ftg-scan`、`ftg-eye`、`ftg-drive-eye` は観測用に間引いた Depth のコピーと転送を許容する。Notebook で 2D スキャン、単一フレームの 3D 点群、Depth 画像、床断面を表示する。床の高さと傾斜は校正確認用の推定で、走行判定や保存値を変更しない。[Depth 可視化](bringup.md#depth-可視化と床の高さの確認)
 - setup・Docker・Python・VGL・Web UI・bringup のスクリプト実装と、Docker / ROS / GPU / 実機での結合確認は分けて扱う。

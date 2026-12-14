@@ -125,8 +125,20 @@ def depth_sample(data, stamp):
             or not isinstance(axes, list) or len(axes) != 3 or not all(map(vector, axes))
             or any(not finite(data.get(key)) or data[key] <= 0 for key in ('rear_axle_m', 'body_m'))):
         return None
-    return dict(stamp_s=t * 1e-9, width=w, height=h, step=step, mm=mm, intrinsics=k,
-                axes=axes, origin=origin, rear_axle_m=data['rear_axle_m'], body_m=data['body_m'])
+    result = dict(stamp_s=t * 1e-9, width=w, height=h, step=step, mm=mm, intrinsics=k,
+                  axes=axes, origin=origin, rear_axle_m=data['rear_axle_m'], body_m=data['body_m'])
+    imu = data.get('floor_imu')
+    if isinstance(imu, dict):
+        state = imu.get('state')
+        if state in ('accel', 'gyro', 'tf', 'motion', 'orientation'):
+            result['floor_imu'] = {'state': state}
+        elif (state == 'ok' and vector(imu.get('up')) and imu['up'][2] > .98
+              and abs(sum(n*n for n in imu['up']) - 1) < 1e-5
+              and all(type(imu.get(k)) is int and 20 <= imu[k] <= 512 for k in ('accel_samples', 'gyro_samples'))
+              and finite(imu.get('rms')) and 0 <= imu['rms'] <= .18
+              and finite(imu.get('peak')) and 0 <= imu['peak'] <= .05):
+            result['floor_imu'] = {k: imu[k] for k in ('state', 'up', 'accel_samples', 'gyro_samples', 'rms', 'peak')}
+    return result
 
 
 def geometry(data):

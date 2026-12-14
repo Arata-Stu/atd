@@ -593,6 +593,45 @@ void foreground_and_clearance()
     "vehicle must turn away from an obstructed side");
 }
 
+void floor_imu()
+{
+  constexpr int64_t t = 2'000'000'000;
+  const Axes optical{{{0., -1., 0.}, {0., 0., -1.}, {1., 0., 0.}}};
+  const auto samples = [&](XYZ accel, double rate) {
+      FloorImuWindow window;
+      for (int i = 0; i <= 200; ++i) {
+        const auto stamp = t - 500'000'000 + i * 2'500'000;
+        if (i % 2 == 0) {window.push(true, "accel", stamp, accel, true);}
+        window.push(false, "gyro", stamp, {rate, 0., 0.}, true);
+      }
+      return window;
+    };
+  auto window = samples({.0981, -9.81, -.14715}, 0.);
+  const auto g = window.measure(t, optical);
+  check(std::string(g.state) == "ok" && g.accel_samples == 101 && g.gyro_samples == 201 &&
+    std::abs(g.up[0] / g.up[2] + .015) < 1e-8 && std::abs(g.up[1] / g.up[2] + .01) < 1e-8,
+    "specific force rotated to vehicle up and aligned with Depth");
+  const auto camera = model(90.);
+  const std::vector<float> pixels(camera.width * camera.height, 1.f);
+  const auto image = depth(camera, pixels);
+  check(depth_json(image, camera, t, .036, .17, g).find("\"floor_imu\":{\"state\":\"ok\"") !=
+    std::string::npos && depth_json(image, camera, t, .036, .17).find("floor_imu") == std::string::npos,
+    "IMU preview is opt-in");
+  window.push(false, "gyro", t + 1, {1., 0., 0.}, true);
+  check(std::string(window.measure(t, optical).state) == "ok", "future IMU cannot affect this Depth");
+  check(std::string(window.measure(t + 1, optical).state) == "motion", "gyro motion rejected");
+  check(std::string(window.measure(t + 50'000'000, optical).state) == "accel", "stale sample rejected");
+  window.push(true, "different", t + 1, {0., -9.81, 0.}, true);
+  check(std::string(window.measure(t + 1, optical).state) == "accel", "do not mix IMU frames");
+  check(std::string(samples({0., 9.81, 0.}, 0.).measure(t, optical).state) == "orientation",
+    "upside down gravity rejected");
+  check(std::string(samples({0., -8., 0.}, 0.).measure(t, optical).state) == "motion",
+    "abnormal gravity rejected");
+  auto missing = samples({0., -9.81, 0.}, 0.);
+  missing.push(false, "gyro", t+1, {}, false);
+  check(std::string(missing.measure(t+1, optical).state) == "gyro", "unavailable gyro rejected");
+}
+
 void tuning()
 {
   Settings settings;
@@ -633,6 +672,7 @@ void tuning()
 
 int main()
 {
+  floor_imu();
   tuning();
   depth_encoding_and_unknown();
   diagnostics();

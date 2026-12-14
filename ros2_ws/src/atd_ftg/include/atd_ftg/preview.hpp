@@ -1,7 +1,7 @@
 #ifndef ATD_FTG__PREVIEW_HPP_
 #define ATD_FTG__PREVIEW_HPP_
 
-#include "atd_ftg/planner.hpp"
+#include "atd_ftg/floor_imu.hpp"
 
 namespace atd_ftg
 {
@@ -10,7 +10,7 @@ std::string decision_summary(const Plan & plan);
 
 std::string depth_json(
   const DepthView & image, const CameraModel & model, int64_t stamp_ns,
-  double rear_axle_height, double body_height);
+  double rear_axle_height, double body_height, std::optional<FloorImu> imu = std::nullopt);
 
 std::string preview_json(
   const std::string & frame, int64_t stamp_ns, const GapPlanner & planner, const Plan & plan,

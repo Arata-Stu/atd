@@ -102,6 +102,16 @@ class EntryTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.args()[-6:], ['ros2', 'launch', 'atd_bringup', 'ftg.launch.py', speed, throttle])
 
+    def test_ftg_floor_imu_preview_is_opt_in_and_has_no_drive_limits(self):
+        result = self.invoke('bringup.sh', '--dry-run', 'ftg-floor-imu')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.args()[-4:], ['ftg.launch.py', 'ftg_eye_level:=true',
+                                           'ftg_floor_imu:=true', 'ftg_depth_preview:=true'])
+        for arg in ('ftg_throttle_max:=0.1', 'ftg_target_speed_mps:=0.3', 'ftg_floor_imu:=false'):
+            self.assertNotEqual(self.invoke('bringup.sh', '--dry-run', 'ftg-floor-imu', arg).returncode, 0)
+        for profile in ('input', 'manual'):
+            self.assertNotEqual(self.invoke('bringup.sh', '--dry-run', profile, 'ftg_floor_imu:=true').returncode, 0)
+
     def test_ftg_eye_preview_without_vehicle_output(self):
         result = self.invoke('bringup.sh', '--dry-run', 'ftg-eye')
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -326,6 +336,8 @@ esac
         for arguments, selected, expected in (
                 ((), 'true', ['choose_localization_map', '--autonomous', 'joy_modes:=true']),
                 ((), 'ftg', ['atd_bringup', 'ftg.launch.py']),
+                ((), 'ftg-floor-imu', ['ftg.launch.py', 'ftg_eye_level:=true', 'ftg_floor_imu:=true',
+                                       'ftg_depth_preview:=true']),
                 ((), 'ftg-drive-eye', ['ftg.launch.py', 'ftg_eye_level:=true', 'ftg_depth_preview:=true',
                                        'ftg_target_speed_mps:=0.3', 'ftg_throttle_max:=0.08']),
                 (('autonomous', 'map_id:=track', 'line:=centerline'), 'false',

@@ -142,7 +142,7 @@ std::string decision_summary(const Plan & plan)
 // Scaled intrinsics preserve the exact ray, including an off-centre principal point.
 std::string depth_json(
   const DepthView & image, const CameraModel & model, int64_t stamp_ns,
-  double rear_axle_height, double body_height)
+  double rear_axle_height, double body_height, std::optional<FloorImu> imu)
 {
   if (!model.width || !model.height || !(model.fx > 0.) || !(model.fy > 0.) ||
     !std::isfinite(model.fx) || !std::isfinite(model.fy) ||
@@ -172,7 +172,17 @@ std::string depth_json(
     const auto & a = model.axes[i];
     out << (i ? ",[" : "[") << a[0] << ',' << a[1] << ',' << a[2] << ']';
   }
-  out << "],\"mm\":\"" << pixels << "\"}";
+  out << ']';
+  if (imu) {
+    out << ",\"floor_imu\":{\"state\":" << std::quoted(imu->state);
+    if (imu->up[2] > .98) {
+      out << ",\"up\":[" << imu->up[0] << ',' << imu->up[1] << ',' << imu->up[2] <<
+        "],\"accel_samples\":" << imu->accel_samples << ",\"gyro_samples\":" << imu->gyro_samples <<
+        ",\"rms\":" << imu->rms << ",\"peak\":" << imu->peak;
+    }
+    out << '}';
+  }
+  out << ",\"mm\":\"" << pixels << "\"}";
   return std::move(out).str();
 }
 

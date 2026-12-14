@@ -154,3 +154,18 @@ def test_variable_candidates_and_same_frame_comparison():
     payload['diagnostics']['total'] = 39
     sample = observation(json.dumps(payload), 'writer')
     assert 'comparison' not in sample and sample['diagnostics'] is None
+
+
+def test_stationary_imu_is_optional_and_validated_with_its_depth():
+    from atd_web_bridge.ftg_preview import depth_sample
+    depth = dict(stamp_ns=100, width=1, height=1, step=1, mm='0100', intrinsics=[1, 1, 0, 0],
+                 axes=[[0, -1, 0], [0, 0, -1], [1, 0, 0]], origin=[.2, 0, .14], rear_axle_m=.036, body_m=.16)
+    plain = depth_sample(depth, 100)
+    assert 'floor_imu' not in plain
+    imu = dict(state='ok', up=[0, 0, 1], accel_samples=101, gyro_samples=201, rms=.05, peak=.01)
+    assert depth_sample(dict(depth, floor_imu=imu), 100)['floor_imu'] == imu
+    for invalid in (dict(up=[0, 0, -1]), dict(up=[0, 0, 2]), dict(accel_samples=1),
+                    dict(rms=float('nan')), dict(peak=1.), dict(state='unknown')):
+        assert depth_sample(dict(depth, floor_imu={**imu, **invalid}), 100) == plain
+    assert depth_sample(dict(depth, floor_imu={'state': 'tf'}), 100)['floor_imu'] == {'state': 'tf'}
+    assert depth_sample(dict(depth, floor_imu=imu), 200_000_000) is None

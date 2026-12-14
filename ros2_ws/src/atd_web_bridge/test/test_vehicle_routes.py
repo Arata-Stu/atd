@@ -99,6 +99,43 @@ class VehicleRoutesTests(unittest.TestCase):
         value = self.dispatch('/vehicle/profile')
         return self.dispatch('/vehicle/profile', 'PUT', {'profile': self.profile, 'revision': value['revision']})
 
+    def test_floor_correction_requires_same_active_camera_and_preserves_other_fields(self):
+        path = '/vehicle/profile'
+        self.profile['camera'] = dict(enabled=True, source='manual', translation_m=dict(x=.25, y=-.03, z=.1),
+                                      rotation_rpy_rad=dict(roll=0., pitch=.01, yaw=.03))
+        self.save()
+        self.status()
+        self.assertIsNone(self.dispatch(path)['camera_tf_instance'])
+        frames = ['rear_axle', 'front_axle', 'camera_link']
+        self.status(published_frames=frames)
+        base = self.dispatch(path)
+        self.assertEqual(base['camera_tf_instance'], 'static-node-1')
+        patch = dict(z=.095, roll=.01, pitch=-.02)
+        body = dict(camera_tf_instance=base['camera_tf_instance'], revision=base['revision'], floor_correction=patch)
+        for invalid in [dict(instance_id='other'), dict(revision='old'), dict(camera_tf_instance='other'),
+                        dict(floor_correction={**patch, 'yaw': .1}), dict(floor_correction={**patch, 'z': None}),
+                        dict(profile=self.profile)]:
+            with self.assertRaises(ValueError):
+                self.dispatch(path, 'PUT', {**body, **invalid})
+        for changes in [dict(source_age_s=90.), dict(profile_path='/other'), dict(tf_published=False),
+                        dict(instance_id='restarted'), dict(published_frames=[])]:
+            self.status(**{'published_frames': frames, **changes})
+            with self.assertRaises(ValueError):
+                self.dispatch(path, 'PUT', body)
+        self.status(published_frames=frames)
+        self.assertEqual(self.dispatch(path)['profile'], self.profile)
+        result = self.dispatch(path, 'PUT', body)
+        self.assertTrue(result['pending_restart'])
+        self.assertEqual(result['active_profile'], self.profile)
+        expected = copy.deepcopy(self.profile)
+        expected['camera']['translation_m']['z'] = .095
+        expected['camera']['rotation_rpy_rad'].update(roll=.01, pitch=-.02)
+        self.assertEqual(result['profile'], expected)
+        with self.assertRaises(ValueError):
+            self.dispatch(path, 'PUT', {**body, 'revision': result['revision']})
+        self.status(published_frames=frames, instance_id='new', active_profile=expected)
+        self.assertTrue(self.dispatch(path)['applied'])
+
     def test_setup_progress_reads_only_configured_files_on_jetson(self):
         root = self.node.vehicle_profiles.path.parent
         self.node.identity['environment'] = 'jetson'

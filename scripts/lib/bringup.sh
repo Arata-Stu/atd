@@ -15,6 +15,7 @@ atd_bringup_profiles() {
         $'ftg-depth\tjetson\tatd_bringup\tftg.launch.py\tFTG評価＋Depth可視化（車両出力なし）\tplain' \
         $'ftg-scan\tjetson\tatd_bringup\tftg.launch.py\tFTG評価＋高さ集約スキャン（車両出力なし）\tplain' \
         $'ftg-eye\tjetson\tatd_bringup\tftg.launch.py\tFTG評価＋目線スキャン（車両出力なし）\tplain' \
+        $'ftg-floor-imu\tjetson\tatd_bringup\tftg.launch.py\t床面校正 · Depth単独／Depth＋IMU 比較（目線スキャン、車両出力なし）\tplain' \
         $'ftg-drive\tjetson\tatd_bringup\tftg.launch.py\tFTG低速走行（目標車速とスロットル上限を指定）\tftg-drive' \
         $'ftg-drive-depth\tjetson\tatd_bringup\tftg.launch.py\tFTG低速走行＋Depth可視化（目標車速・スロットル上限を指定）\tftg-drive' \
         $'ftg-drive-eye\tjetson\tatd_bringup\tftg.launch.py\tFTG低速走行＋目線スキャン（Depth可視化、目標車速・スロットル上限を指定）\tftg-drive' \
@@ -70,7 +71,7 @@ atd_bringup_rows() {
 }
 
 atd_bringup_choose_autonomous() {
-    atd_bringup_pick $'autonomous\t地図走行\n'"$(atd_bringup_rows jetson ftg ftg-depth ftg-drive ftg-drive-depth ftg-scan ftg-eye ftg-drive-eye)" '自動走行方式を選択'
+    atd_bringup_pick $'autonomous\t地図走行\n'"$(atd_bringup_rows jetson ftg ftg-depth ftg-drive ftg-drive-depth ftg-scan ftg-eye ftg-drive-eye ftg-floor-imu)" '自動走行方式を選択'
 }
 
 atd_bringup_choose_joy_modes() {

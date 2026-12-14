@@ -1,7 +1,10 @@
 // Camera optical coordinates use right, down, forward. The FTG transform already
 // includes rear axle height, so z=0 is the expected floor, not the axle.
 export type XYZ = [number, number, number];
+export type FloorImu = {state:'accel'|'gyro'|'tf'|'orientation'|'motion'} |
+  {state:'ok'; up:XYZ; accel_samples:number; gyro_samples:number; rms:number; peak:number};
 export interface DepthFrame {
+  floor_imu?:FloorImu;
   scan_mm?:number[];
   stamp_s:number; width:number; height:number; step:number; mm:string;
   origin:XYZ; axes:[XYZ,XYZ,XYZ]; intrinsics:[number,number,number,number];
@@ -57,9 +60,8 @@ function fit(samples:XYZ[]) {
   return {forward,left,at:(u:number,v:number)=>z+forward*(u-x)+left*(v-y)};
 }
 
-// Diagnostic only: equal weight per 5 cm cell; deterministic RANSAC followed
-// by least squares. Reject narrow strips and walls, never update calibration.
-export function estimateFloor(points:CloudPoint[], origin:XYZ) {
+// Equal weight per 5 cm cell for both diagnostic fits.
+function floorCells(points:CloudPoint[], origin:XYZ) {
   const cells=new Map<number,XYZ>();
   for(const {p} of points) {
     const [x,y,z]=p;
@@ -67,7 +69,10 @@ export function estimateFloor(points:CloudPoint[], origin:XYZ) {
     const key=Math.floor(x*20)*100+Math.floor(y*20);
     if(!cells.has(key)) cells.set(key,p);
   }
-  const all=[...cells.values()];
+  return [...cells.values()];
+}
+
+function fitDepth(all:XYZ[], origin:XYZ) {
   if(all.length<48) return null;
   let seed=97;
   const pick=()=>all[(seed=seed*16807%2147483647)%all.length];
@@ -78,8 +83,11 @@ export function estimateFloor(points:CloudPoint[], origin:XYZ) {
     const group=all.filter(([x,y,z])=>Math.abs(z-m.at(x,y))<=.012);
     if(group.length>best.length) best=group;
   }
+  return checkedPlane(all, best, origin, fit(best));
+}
+
+function checkedPlane(all:XYZ[], best:XYZ[], origin:XYZ, model:ReturnType<typeof fit>) {
   if(best.length<48 || best.length<all.length*.55) return null;
-  const model=fit(best);
   if(!model || Math.hypot(model.forward,model.left)>.2) return null;
   const xs=best.map(p=>p[0]).sort((a,b)=>a-b), ys=best.map(p=>p[1]).sort((a,b)=>a-b);
   const i=Math.floor(best.length*.05), j=best.length-1-i;
@@ -91,15 +99,55 @@ export function estimateFloor(points:CloudPoint[], origin:XYZ) {
   return {...model,offset,rms,from:xs[i],to:xs[j],cells:best.length};
 }
 
+export function estimateFloor(points:CloudPoint[], origin:XYZ) {
+  return fitDepth(floorCells(points,origin),origin);
+}
+
+function median(values:number[]) {
+  const sorted=values.slice().sort((a,b)=>a-b);
+  const mid=Math.floor(sorted.length/2);
+  return sorted.length%2 ? sorted[mid] : (sorted[mid-1]+sorted[mid])/2;
+}
+
+// On level ground the specific force is normal to the floor. Estimate only
+// the intercept from Depth, independently of the unconstrained plane fit.
+function fitLevel(all:XYZ[], origin:XYZ, up:XYZ) {
+  if(all.length<48 || !(up[2]>.98) || !up.every(Number.isFinite)) return null;
+  const forward=-up[0]/up[2], left=-up[1]/up[2];
+  const height=([x,y,z]:XYZ)=>z-forward*(x-origin[0])-left*(y-origin[1]);
+  const seed=median(all.map(height));
+  const best=all.filter(p=>Math.abs(height(p)-seed)<=.012);
+  if(best.length<48) return null;
+  const offset=median(best.map(height));
+  const at=(x:number,y:number)=>offset+forward*(x-origin[0])+left*(y-origin[1]);
+  return checkedPlane(all,best,origin,{forward,left,at});
+}
+
+export type FloorReading = [heightMm:number, forwardDeg:number, leftDeg:number];
+export function reading(origin:XYZ, plane:ReturnType<typeof estimateFloor>):FloorReading|null {
+  if(!plane) return null;
+  return [(origin[2]-plane.offset)*1000, Math.atan(plane.forward)*180/Math.PI, Math.atan(plane.left)*180/Math.PI];
+}
+
+export function floorStats(rows:FloorReading[]) {
+  return [0,1,2].map(i=>{
+    const values=rows.map(row=>row[i]);
+    const mean=values.reduce((s,a)=>s+a,0)/values.length;
+    return {median:median(values),sd:Math.sqrt(values.reduce((s,a)=>s+(a-mean)**2,0)/values.length)};
+  });
+}
+
 export function analyse(d:DepthFrame) {
   const points=unproject(d);
-  const floor=estimateFloor(points,d.origin);
+  const cells=floorCells(points,d.origin);
+  const floor=fitDepth(cells,d.origin);
+  const imuFloor=d.floor_imu?.state==='ok' ? fitLevel(cells,d.origin,d.floor_imu.up) : null;
   const returns=d.scan_mm ? d.scan_mm.flatMap((mm,i)=>{
     if (!mm) return [];
     const a=(i-180)*Math.PI/360, range=mm/1000;
     const p:XYZ=[d.origin[0]+range*Math.cos(a), d.origin[1]+range*Math.sin(a), d.origin[2]];
     return [{p,range}];
   }) : scan(points,d.origin,.012,d.body_m+.025);
-  return {points, floor, returns, missing:1-points.length/(d.width*d.height)};
+  return {points, floor, imuFloor, returns, missing:1-points.length/(d.width*d.height)};
 }
 export type DepthAnalysis = ReturnType<typeof analyse>;

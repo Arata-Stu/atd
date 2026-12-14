@@ -261,11 +261,31 @@ class VehicleProfileStore:
             matching_path = isinstance(path, str) and bool(path) and Path(path).expanduser().resolve() == self.path.resolve()
             applied = bool(saved and status and not status.get('stale') and status.get('profile_valid') is True
                            and status.get('tf_published') is True and matching_path and active == value)
+            camera_tf = (applied and value['camera']['enabled'] and isinstance(status.get('published_frames'), list)
+                         and vehicle_profiles.FRAMES['camera'] in status['published_frames'])
             return {'profile': value, 'revision': revision(value), 'saved': saved, 'path': str(self.path),
+                    'camera_tf_instance': status.get('instance_id') if camera_tf else None,
                     'applied': applied, 'pending_restart': bool(saved and not applied), 'active_profile': active,
                     'frames': dict(vehicle_profiles.FRAMES), 'dimension_fields': list(vehicle_profiles.DIMENSIONS),
                     'sources': list(vehicle_profiles.SOURCES),
                     'cad_reference': copy.deepcopy(vehicle_profiles.CAD_REFERENCE)}
+
+    def save_floor_correction(self, body, state):
+        """測定時と同じ静的 TF が有効な場合だけ、床から求まる3値を更新する。"""
+        with self.lock:
+            current = self.read(state)
+            node = current['camera_tf_instance']
+            if not node or body.get('camera_tf_instance') != node:
+                raise ValueError('カメラ TF を確認できないか、起動状態が変わりました。適用状態を確認して再測定してください')
+            patch = body['floor_correction']
+            if (not isinstance(patch, dict) or set(patch) != {'z', 'roll', 'pitch'}
+                    or set(body) != {'floor_correction', 'camera_tf_instance', 'revision', 'instance_id'}):
+                raise ValueError('床面補正には Z・ロール・ピッチだけを指定してください')
+            profile = current['profile']
+            camera = profile['camera']
+            camera['translation_m']['z'] = patch['z']
+            camera['rotation_rpy_rad'].update(roll=patch['roll'], pitch=patch['pitch'])
+            return self.write(profile, body.get('revision'), state)
 
     def write(self, value, expected, state=None):
         with self.lock:

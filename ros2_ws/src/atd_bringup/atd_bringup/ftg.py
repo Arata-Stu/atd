@@ -66,7 +66,7 @@ def measured_parameters(path, vehicle_profile, output_calibration, *, defaults_u
 
 
 def setup_ftg(context):
-    from launch.actions import LogInfo, Shutdown
+    from launch.actions import LogInfo, SetLaunchConfiguration, Shutdown
     from launch.substitutions import LaunchConfiguration
     from launch_ros.actions import ComposableNodeContainer
     from launch_ros.descriptions import ComposableNode
@@ -148,7 +148,16 @@ def setup_ftg(context):
     elif value('ftg_depth_filter') == 'true':
         parameters.append({'depth_filter': True})
         actions.append(LogInfo(msg='FTG 試験設定を有効化。孤立欠測の近傍判定と床面推定を経路計画に使います。'))
-    if value('ftg_depth_preview') == 'true':
+    imu_floor = value('ftg_floor_imu') == 'true'
+    if imu_floor:
+        if value('enable_accel') not in ('', 'true') or value('unite_imu_method') not in ('', '0'):
+            raise ValueError('床面比較には enable_accel:=true と unite_imu_method:=0 が必要です')
+        # Executed before the camera include. Keep saved camera settings unchanged.
+        actions.extend([SetLaunchConfiguration('enable_accel', 'true'),
+                        SetLaunchConfiguration('unite_imu_method', '0'),
+                        LogInfo(msg='床面比較用に D455 の加速度とジャイロを別々に取得します。停車中の観測専用です。')])
+        parameters.append({'floor_imu': True})
+    if imu_floor or value('ftg_depth_preview') == 'true':
         parameters.append({'depth_preview': True})
         actions.append(LogInfo(msg='FTG Depth 可視化有効。間引き画像を最大 5 Hz で観測用にコピーします。'))
     nodes = []
@@ -171,7 +180,8 @@ def setup_ftg(context):
             ('~/depth', '/camera/camera/depth/image_rect_raw'),
             ('~/camera_info', '/camera/camera/depth/camera_info'),
             ('~/odometry', odometry),
-        ], extra_arguments=intra_process))
+        ] + ([('~/accel', '/camera/camera/accel/sample'),
+              ('~/gyro', '/camera/camera/gyro/sample')] if imu_floor else []), extra_arguments=intra_process))
     if drive:
         if not output_calibration.is_absolute() or not output_calibration.is_file():
             raise ValueError('実測の操舵・ブレーキを含む auto_calibration_path が必要です')

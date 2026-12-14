@@ -3,7 +3,7 @@ import type {FtgDepthFilter, FtgSample} from './workspace_types';
 import {project, type DepthFrame, type DepthAnalysis, type XYZ} from './ftg_depth';
 import {limits, missingDetails} from './ftg_diagnostics';
 
-export const modes = {plan:'FTG',scan:'2D スキャン',cloud:'3D 点群',image:'Depth',floor:'床断面'};
+export const modes = {plan:'FTG',scan:'2D スキャン',cloud:'3D 点群',image:'Depth',floor:'床断面',imu:'床＋IMU'};
 export type DepthMode = Exclude<keyof typeof modes,'plan'>;
 type Scene = {sample:FtgSample; d:DepthFrame; analysis:DepthAnalysis; mode:DepthMode};
 const initial = {yaw:.48,pitch:.54,zoom:1};
@@ -40,7 +40,7 @@ function render(canvas:HTMLCanvasElement, {sample,d,analysis,mode}:Scene, view:t
       const uv=project(d,p);
       return uv && uv[0]>=0 && uv[0]<d.width && uv[1]>=0 && uv[1]<d.height ? pixel(uv[0]+.5,uv[1]+.5) : null;
     }
-    if(mode==='floor') return Math.abs(y-oy)<.3 && x>=0 && x<=2.2 ? floorPoint(x,z) : null;
+    if(mode==='floor' || mode==='imu') return Math.abs(y-oy)<.3 && x>=0 && x<=2.2 ? floorPoint(x,z) : null;
     if(mode==='scan') return [w/2-scale*y,h-24-scale*x];
     const f=(x-1.35)*Math.cos(yaw)-y*Math.sin(yaw);
     return [w/2-scale*((x-1.35)*Math.sin(yaw)+y*Math.cos(yaw)),h*.6-scale*(z*Math.cos(pitch)+f*Math.sin(pitch))];
@@ -55,7 +55,7 @@ function render(canvas:HTMLCanvasElement, {sample,d,analysis,mode}:Scene, view:t
       ctx.fillStyle=rangeColors[Math.min(255,Math.floor(depth*51))];
       ctx.fillRect(...pixel(index%d.width,Math.floor(index/d.width)),imageScale+.5,imageScale+.5);
     }
-  } else if(mode==='floor') {
+  } else if(mode==='floor' || mode==='imu') {
     for(let i=-2;i<=4;i++) {
       line(floorPoint(0,i/10),floorPoint(2.2,i/10),i===0?mint:'#28474e');
       text(i*10+' cm',[5,floorPoint(0,i/10)[1]]);
@@ -86,6 +86,12 @@ function render(canvas:HTMLCanvasElement, {sample,d,analysis,mode}:Scene, view:t
       const at=(x:number)=>floorPoint(x,plane.forward*(x-ox)-plane.delta_m);
       ctx.setLineDash([7,4]);
       line(at(.3),at(1.95),'white',2);
+      ctx.setLineDash([]);
+    }
+    const level=analysis.imuFloor;
+    if(mode==='imu' && level) {
+      ctx.setLineDash([5,3]);
+      line(floorPoint(level.from,level.at(level.from,oy)),floorPoint(level.to,level.at(level.to,oy)),'#ff86db',2.8);
       ctx.setLineDash([]);
     }
     dot(floorPoint(ox,oz),4,gold);
@@ -141,6 +147,7 @@ const legends = {
   image:'光軸方向の距離　橙 近 → 青 遠（5 m 以上は同色） · 黒 欠測',
   scan:'カメラから方位ごとに最近点 · 空白は未確認 · 白線は選択経路',
   cloud:'緑 床付近 / 橙 車高内 / 青 上方 / 紫 床下 · ドラッグで回転',
+  imu:'黄 Depth 単独 · 桃破線 Depth＋IMU · 緑 設定床 · 横軸は後輪軸から前方',
   floor:'中央幅 60 cm · 緑 設定床 · 破線 +12 mm · 黄 推定床 · 横軸は後輪軸から前方',
 };
 export function DepthViewer(props:Scene) {
@@ -170,7 +177,7 @@ export function DepthViewer(props:Scene) {
       <button aria-label="拡大" onClick={()=>set(v=>({...v,zoom:Math.min(5,v.zoom*1.3)}))}>＋</button>
       <button onClick={()=>set(initial)}>視点リセット</button>
     </div>}
-    <p>{legends[mode]}{mode==='floor' && sample.diagnostics?.depth_filter?.floor && ' · 白破線 Jetson 推定床'}</p>
+    <p>{legends[mode]}{(mode==='floor' || mode==='imu') && sample.diagnostics?.depth_filter?.floor && ' · 白破線 Jetson 推定床'}</p>
   </div>;
 }
 
@@ -187,7 +194,7 @@ export function DepthInfo({d,analysis,mode}:Omit<Scene,'sample'>) {
     </dl>
     {mode==='scan' && (d.scan_mm ? <p>Jetson の経路判定に使った障害物の最近点。方位 0.5° 刻み。空白は通行可能を意味しません。</p> :
       <p>床上 12 mm 超〜{mm(d.body_m+.025)}、方位 0.5° 刻み。表示用に間引いた Depth から計算。</p>)}
-    <b>床面の推定 · 表示用の間引き画像</b>
+    <b>Depth 単独 · 表示用の間引き画像</b>
     {floor ? <><dl>
       <div><dt>光学中心直下の床ずれ</dt><dd>{floor.offset>0?'+':''}{mm(floor.offset)}</dd></div>
       <div><dt>床からの推定高</dt><dd>{mm(d.origin[2]-floor.offset)}</dd></div>
@@ -200,7 +207,7 @@ export function DepthInfo({d,analysis,mode}:Omit<Scene,'sample'>) {
       <p className="depth-height-alert">推定床の一部が標準判定の +12 mm を超えています。</p>}
     <p>前方 {floor.from.toFixed(2)}〜{floor.to.toFixed(2)} m の範囲から推定。直下は外挿値。正のずれは床が設定より上に見える状態です。</p></> :
       <p>推定保留 · 平らな床の広がりや点数が不足、または傾斜・ばらつきが大きい状態です。</p>}
-    <p>平坦な床で停車して確認してください。机や段差を床と誤認する場合があります。校正値には反映しません。</p>
+    <p>平坦な床で停車して確認してください。机や段差を床と誤認する場合があります。現在値は自動保存されません。</p>
   </div>;
 }
 

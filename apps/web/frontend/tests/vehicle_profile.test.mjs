@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import {floorCorrection} from '../src/vehicle_profile.ts';
 import { VEHICLE_DIMENSIONS, sameVehicleDraft, sameVehicleProfile, vehicleApplied, vehicleBodyPlan, vehicleCadReference, vehicleCameraAxes, vehicleDraft, vehicleDraftProfile, vehicleIdentityMatches, vehicleProfileIssue, vehicleSourceText, vehicleStatusFresh } from '../src/vehicle_profile.ts';
 
 // Synthetic values exercise units and geometry; they are not measurements of this vehicle.
@@ -9,6 +10,28 @@ const profile = () => ({ version: 1,
 const state = active => ({ connected: true, identity: { instance_id: 'bridge-a' }, ready: true,
   status: { profile_valid: true, profile_path: '/qa/vehicle.yaml', active_profile: active, tf_published: true,
     published_frames: ['rear_axle'], instance_id: 'vehicle-a', reason: 'ready', age_s: .1, stale: false } });
+
+test('床面補正で取付角と軸基準のZを復元する。非ゼロのyaw・光学中心のずれを含む',()=>{
+  const old=profile(), axle=.0325;
+  old.camera={enabled:true,source:'manual',translation_m:{x:.21,y:.02,z:.115},
+    rotation_rpy_rad:{roll:.015,pitch:-.02,yaw:.24}};
+  const rotate=(axes,v)=>[0,1,2].map(i=>axes.reduce((s,axis,j)=>s+axis[i]*v[j],0));
+  const offset=[.012,-.038,.004];
+  const axes=vehicleCameraAxes(old);
+  const origin=rotate(axes,offset).map((v,i)=>v+[.21,.02,.115+axle][i]);
+  for(const [roll,pitch,z] of [[.015,-.02,.115],[-.012,.008,.107],[.035,-.04,.116]]){
+    const target=structuredClone(old);
+    Object.assign(target.camera.rotation_rpy_rad,{roll,pitch});
+    const corrected=vehicleCameraAxes(target);
+    const h=z+axle+rotate(corrected,offset)[2];
+    const [x,y,w]=rotate(axes,corrected.map(axis=>axis[2]));
+    const result=floorCorrection(old,origin,axle,h*1000/w,Math.atan(-x/w)*180/Math.PI,Math.atan(-y/w)*180/Math.PI);
+    assert.deepEqual(Object.keys(result).sort(),['pitch','roll','z']);
+    for(const [key,value] of Object.entries({roll,pitch,z})) assert.ok(Math.abs(value-result[key])<1e-10);
+  }
+  assert.equal(floorCorrection(old,origin,NaN,145,0,0),null);
+  assert.equal(floorCorrection(profile(),origin,axle,145,0,0),null);
+});
 
 test('Unmeasured dimensions and camera fields remain blank and null through the UI conversion', () => {
   const value = profile(), draft = vehicleDraft(value);

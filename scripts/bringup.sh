@@ -4,7 +4,7 @@ set -euo pipefail
 
 usage() {
     cat <<'EOF'
-使い方: scripts/bringup.sh [--dry-run] [--configure] [--dds shm|udp] [input|bridge|d455|joy-drive|manual|localization|autonomous|ftg|ftg-depth|ftg-scan|ftg-eye|ftg-drive|ftg-drive-depth|ftg-drive-eye|esc-trial|gazebo] [name:=value ...]
+使い方: scripts/bringup.sh [--dry-run] [--configure] [--dds shm|udp] [input|bridge|d455|joy-drive|manual|localization|autonomous|ftg|ftg-depth|ftg-scan|ftg-eye|ftg-drive|ftg-drive-depth|ftg-drive-eye|ftg-floor-imu|esc-trial|gazebo] [name:=value ...]
 
 引数なし: fzf で起動構成を選択（未導入時は番号選択）
   input      Jetson の Joy・Pico入力、jtop、入力記録待機、観測・設定bridge
@@ -17,6 +17,7 @@ usage() {
   ftg           左右IR・Depthで地図なしFTGの目標を計算（車両出力なし）
   ftg-depth     FTG評価＋Depth可視化（車両出力なし）
   ftg-eye       FTG評価＋目線スキャン、Depth可視化（車両出力なし）
+  ftg-floor-imu 床面校正 · Depth単独／Depth＋IMU 比較（車両出力なし）
   ftg-scan      FTG評価＋高さ集約スキャン、Depth可視化（車両出力なし）
   ftg-drive-depth  FTG低速走行＋Depth可視化
   ftg-drive-eye    FTG低速走行＋目線スキャン、Depth可視化
@@ -124,7 +125,7 @@ fi
 if [[ "$task_profile" == autonomous && "$task_current_host" == jetson && -t 0 && -t 1 ]] &&
     ! $task_dry_run && ! $task_configure && [[ -z "$task_gazebo_dds" ]] && ((${#task_launch_arguments[@]} == 0)); then
     task_profile="$(atd_bringup_choose_autonomous)" || exit 0
-    case "$task_profile" in autonomous|ftg|ftg-depth|ftg-scan|ftg-eye|ftg-drive|ftg-drive-depth|ftg-drive-eye) ;; *) exit 0 ;; esac
+    case "$task_profile" in autonomous|ftg|ftg-depth|ftg-scan|ftg-eye|ftg-drive|ftg-drive-depth|ftg-drive-eye|ftg-floor-imu) ;; *) exit 0 ;; esac
 fi
 task_target="$(atd_bringup_lookup "$task_profile")" || fail "未登録の起動構成: ${task_profile}（--list を参照）"
 IFS=$'\t' read -r task_host task_package task_launch task_setup <<< "$task_target"
@@ -139,6 +140,12 @@ for task_arg in ${task_launch_arguments[@]+"${task_launch_arguments[@]}"}; do
         receiverless:=*)
             [[ "$task_profile" == joy-drive ]] || fail 'receiverless は joy-drive 構成で使用してください'
             [[ "$task_arg" == receiverless:=true || "$task_arg" == receiverless:=false ]] || fail 'receiverless は true または false を指定してください' ;;
+        ftg_floor_imu:=*)
+            case "$task_profile" in
+                ftg|ftg-depth|ftg-scan|ftg-eye|ftg-drive|ftg-drive-depth|ftg-drive-eye) ;;
+                *) fail 'ftg_floor_imu は FTG 構成で使用してください（ftg-floor-imu は指定済み）' ;;
+            esac
+            [[ "$task_arg" == ftg_floor_imu:=true || "$task_arg" == ftg_floor_imu:=false ]] || fail 'ftg_floor_imu は true または false を指定してください' ;;
         ftg_eye_level:=*|ftg_vertical_scan:=*)
             task_key="${task_arg%%:=*}"
             case "$task_profile" in
@@ -154,11 +161,12 @@ for task_arg in ${task_launch_arguments[@]+"${task_launch_arguments[@]}"}; do
     esac
 done
 case "$task_profile" in
+    ftg-floor-imu) task_launch_arguments+=(ftg_eye_level:=true ftg_floor_imu:=true) ;;
     ftg-eye|ftg-drive-eye) task_launch_arguments+=(ftg_eye_level:=true) ;;
     ftg-scan) task_launch_arguments+=(ftg_vertical_scan:=true) ;;
 esac
 case "$task_profile" in
-    ftg-depth|ftg-scan|ftg-eye|ftg-drive-depth|ftg-drive-eye) task_launch_arguments+=(ftg_depth_preview:=true) ;;
+    ftg-depth|ftg-scan|ftg-eye|ftg-drive-depth|ftg-drive-eye|ftg-floor-imu) task_launch_arguments+=(ftg_depth_preview:=true) ;;
 esac
 task_use_setup=false
 if $task_configure; then

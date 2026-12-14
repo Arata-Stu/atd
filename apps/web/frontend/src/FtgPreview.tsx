@@ -1,4 +1,4 @@
-import { memo, useMemo, useState } from 'react';
+import { lazy, memo, Suspense, useMemo, useState } from 'react';
 import { breakdown, explain, limits } from './ftg_diagnostics';
 import type { FtgEvent, FtgSample, LiveStatus } from './workspace_types';
 import { clockText } from './live_timing';
@@ -7,6 +7,7 @@ import {DepthFilterInfo, DepthInfo, DepthViewer, modes} from './FtgDepth';
 import {FtgTuning} from './FtgTuning';
 import './ftg_preview.css';
 
+const FtgFloor = lazy(()=>import('./FtgFloor').then(module=>({default:module.FtgFloor})));
 const labels = {waiting_input:'入力待ち', blocked:'通過可能な進路なし', tracking_gap:'進路を選択'};
 
 const TopView = memo(function TopView({data, event}: {data: FtgSample; event?: FtgEvent}) {
@@ -94,8 +95,8 @@ export function FtgPreview({instance, data, frame, depthFrame, connected, enable
   const showCounts = diag && !waiting;
   const active = event ? view : 'live';
   const hasDepth = current ? current.depth_enabled : depthFrame?.depth_enabled;
-  const panel = !event && hasDepth ? mode : 'plan';
   const d = depthFrame?.depth;
+  const panel = !event && hasDepth ? (mode==='imu' && !d?.floor_imu ? 'floor' : mode) : 'plan';
   const oldDepth = !current?.depth || current.stamp_s !== depthFrame?.stamp_s;
   const analysis = useMemo(()=> d && panel !== 'plan' ? analyse(d) : null, [d, panel === 'plan']);
   const depthTime = d ? clockText(d.stamp_s) : '';
@@ -116,7 +117,7 @@ export function FtgPreview({instance, data, frame, depthFrame, connected, enable
     <div className={'ftg-body'+(editing?' tuning-open':'')}>
       <div className="ftg-top-view">
         <div className="ftg-tabs" aria-label="判定時点">
-          {hasDepth ? (Object.keys(modes) as (keyof typeof modes)[]).map(key =>
+          {hasDepth ? (Object.keys(modes) as (keyof typeof modes)[]).filter(key=>key!=='imu' || d?.floor_imu).map(key =>
             <button key={key} aria-pressed={!event && panel === key} onClick={() => {setMode(key); setView('live');}}>{modes[key]}</button>) :
             <button aria-pressed={active === 'live'} onClick={() => setView('live')}>ライブ</button>}
           {stop && <button aria-pressed={active === 'stop'} onClick={() => setView('stop')}>出力停止時</button>}
@@ -134,6 +135,11 @@ export function FtgPreview({instance, data, frame, depthFrame, connected, enable
           current && !waiting ? '車体基準 · ' + clockText(current.stamp_s) : ''}</p>
       </div>
       <div className="ftg-details">
+        {(panel==='floor' || panel==='imu') && d && analysis &&
+          <Suspense fallback={<p>床面測定を準備中…</p>}>
+            <FtgFloor key={panel+instance} d={d} analysis={analysis} withImu={panel==='imu'} fresh={!oldDepth}
+              instance={instance} moving={Math.abs(current?.input_speed_mps ?? 0)>.02}/>
+          </Suspense>}
         {!event && current?.body && current.tuning && <div className="ftg-width">
           <b>直進断面 · 最狭部</b>
           <dl><div><dt>観測幅</dt><dd>{current.gap && !waiting ? Math.round((current.gap[2]-current.gap[1])*1000)+' mm':'未観測'}</dd></div>

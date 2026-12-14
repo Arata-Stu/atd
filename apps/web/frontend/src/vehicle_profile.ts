@@ -19,6 +19,7 @@ export interface VehicleCadReference {
   source: 'cad_candidate'; path: string; sha256: string; axis_extent_m: { x: number; y: number; z: number }; caveat: string;
 }
 export interface VehicleProfileResult {
+  camera_tf_instance?: string | null;
   connected: boolean; identity?: VehicleIdentity; profile: VehicleProfile; revision: string; saved: boolean;
   path: string; applied: boolean; pending_restart: boolean; active_profile: VehicleProfile | null;
   frames: { base: string; rear_axle: string; front_axle: string; camera: string };
@@ -135,6 +136,25 @@ export function vehicleCameraAxes(profile: VehicleProfile): VehicleVector[] | nu
   if (roll === null || pitch === null || yaw === null) return null;
   const cr = Math.cos(roll), sr = Math.sin(roll), cp = Math.cos(pitch), sp = Math.sin(pitch), cy = Math.cos(yaw), sy = Math.sin(yaw);
   return [[cy * cp, sy * cp, -sp], [cy * sp * sr - sy * cr, sy * sp * sr + cy * cr, cp * sr], [cy * sp * cr + sy * sr, sy * sp * cr - cy * sr, cp * cr]];
+}
+
+// 床法線を camera_link に戻すと、補正後の Rz Ry Rx の第3行になる。
+// これで yaw を固定したまま roll と pitch を求められる。
+export function floorCorrection(profile: VehicleProfile, origin: VehicleVector, axle: number,
+  heightMm: number, forwardDeg: number, leftDeg: number) {
+  if (vehicleProfileIssue(profile) || !profile.camera.enabled || !(axle > 0 && heightMm > 0)
+      || ![...origin, axle, heightMm, forwardDeg, leftDeg].every(Number.isFinite)) return null;
+  const axes = vehicleCameraAxes(profile)!;
+  const {x, y, z} = profile.camera.translation_m;
+  const a = Math.tan(forwardDeg * Math.PI / 180), b = Math.tan(leftDeg * Math.PI / 180);
+  const norm = Math.hypot(a, b, 1);
+  const normalComponent = ([u, v, w]: VehicleVector) => (w - a*u - b*v) / norm;
+  const [nx, ny, nz] = axes.map(normalComponent);
+  if (nz <= 0 || Math.abs(forwardDeg) >= 90 || Math.abs(leftDeg) >= 90) return null;
+  // 光学中心から床への垂直距離と、取付原点から光学中心への変位の鉛直成分。
+  const offset = normalComponent([origin[0] - x!, origin[1] - y!, origin[2] - axle - z!]);
+  return {z: heightMm / (1000 * norm) - axle - offset,
+    roll: Math.atan2(ny, nz), pitch: Math.atan2(-nx, Math.hypot(ny, nz))};
 }
 export function vehicleBodyPlan(profile: VehicleProfile): { rear: number; front: number; halfWidth: number } | null {
   const length = profile.dimensions.body_length.value_m, width = profile.dimensions.body_width.value_m, rear = profile.dimensions.rear_overhang.value_m;

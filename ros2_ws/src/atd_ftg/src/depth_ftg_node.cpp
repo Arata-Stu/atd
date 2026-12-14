@@ -22,6 +22,7 @@
 #include <rclcpp_components/register_node_macro.hpp>
 #include <sensor_msgs/msg/camera_info.hpp>
 #include <sensor_msgs/msg/image.hpp>
+#include <sensor_msgs/msg/imu.hpp>
 #include <std_msgs/msg/string.hpp>
 #include <tf2/exceptions.hpp>
 #include <tf2_ros/buffer.hpp>
@@ -32,6 +33,7 @@ namespace atd_ftg
 namespace
 {
 using Image = sensor_msgs::msg::Image;
+using Imu = sensor_msgs::msg::Imu;
 using CameraInfo = sensor_msgs::msg::CameraInfo;
 using Odometry = nav_msgs::msg::Odometry;
 using Twist = geometry_msgs::msg::TwistStamped;
@@ -128,6 +130,20 @@ public:
     last_compare_ = get_parameter("ftg_compare").as_integer_array();
 
     const auto sensor = rclcpp::SensorDataQoS().keep_last(1);
+    if (declare_parameter("floor_imu", false, fixed) && depth_preview_) {
+      floor_imu_.emplace();
+      const auto imu_qos = rclcpp::SensorDataQoS().keep_last(128);
+      accel_sub_ = create_subscription<Imu>("~/accel", imu_qos, [this](Imu::ConstSharedPtr m) {
+          const auto & a = m->linear_acceleration;
+          floor_imu_->push(true, m->header.frame_id, stamp_ns(m->header.stamp),
+            {a.x, a.y, a.z}, m->linear_acceleration_covariance[0] >= 0.);
+        });
+      gyro_sub_ = create_subscription<Imu>("~/gyro", imu_qos, [this](Imu::ConstSharedPtr m) {
+          const auto & w = m->angular_velocity;
+          floor_imu_->push(false, m->header.frame_id, stamp_ns(m->header.stamp),
+            {w.x, w.y, w.z}, m->angular_velocity_covariance[0] >= 0.);
+        });
+    }
     depth_sub_ = create_subscription<Image>(
       "~/depth", sensor, [this](Image::ConstSharedPtr message) {depth_ = std::move(message);});
     info_sub_ = create_subscription<CameraInfo>(
@@ -157,6 +173,29 @@ private:
       optical_axes({rotation.x, rotation.y, rotation.z, rotation.w})};
   }
 
+  std::optional<FloorImu> floor_observation()
+  {
+    if (!floor_imu_) {return std::nullopt;}
+    const auto & frame = floor_imu_->accel_frame();
+    if (frame.empty()) {return FloorImu{"accel"};}
+    const auto t = stamp_ns(depth_->header.stamp);
+    if (odometry_ && odometry_->child_frame_id == base_ &&
+      std::abs(stamp_ns(odometry_->header.stamp) - t) <= COMMAND_AGE_NS &&
+      std::abs(odometry_->twist.twist.linear.x) > .02)
+    {
+      return FloorImu{"motion"};
+    }
+    try {
+      const auto q = transforms_.lookupTransform(base_, frame,
+        rclcpp::Time(depth_->header.stamp, get_clock()->get_clock_type())).transform.rotation;
+      return floor_imu_->measure(t, optical_axes({q.x, q.y, q.z, q.w}));
+    } catch (const tf2::TransformException &) {
+      return FloorImu{"tf"};
+    } catch (const std::invalid_argument &) {
+      return FloorImu{"tf"};
+    }
+  }
+
   std::string sample_depth(const Plan & plan)
   {
     if (!depth_preview_) {return {};}
@@ -171,7 +210,7 @@ private:
       const DepthView image(depth_->width, depth_->height, depth_->step,
         depth_encoding(depth_->encoding), depth_->is_bigendian, depth_->data);
       return depth_json(image, model, stamp_ns(depth_->header.stamp),
-        rear_axle_height_, planner_->settings().body_height);
+        rear_axle_height_, planner_->settings().body_height, floor_observation());
     } catch (const std::exception & error) {
       RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 5000, "Depth 表示待ち %s", error.what());
       return "null";
@@ -419,6 +458,8 @@ private:
   Image::ConstSharedPtr depth_, last_planned_;
   CameraInfo::ConstSharedPtr calibration_;
   Odometry::ConstSharedPtr odometry_;
+  std::optional<FloorImuWindow> floor_imu_;
+  rclcpp::Subscription<Imu>::SharedPtr accel_sub_, gyro_sub_;
   rclcpp::Subscription<Image>::SharedPtr depth_sub_;
   rclcpp::Subscription<CameraInfo>::SharedPtr info_sub_;
   rclcpp::Subscription<Odometry>::SharedPtr odometry_sub_;

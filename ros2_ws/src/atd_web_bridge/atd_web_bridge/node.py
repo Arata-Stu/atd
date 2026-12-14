@@ -838,6 +838,8 @@ class BridgeNode(ObservationNode):
             if path == '/vehicle/profile' and method == 'GET':
                 return self.vehicle_profiles.read(self.cache.vehicle_status())
             if path == '/vehicle/profile' and method == 'PUT':
+                if 'floor_correction' in body:
+                    return self.vehicle_profiles.save_floor_correction(body, self.cache.vehicle_status())
                 return self.vehicle_profiles.write(body.get('profile'), body.get('revision'), self.cache.vehicle_status())
             if path == '/recording/status' and method == 'GET':
                 return self.cache.recording_status()

@@ -631,6 +631,17 @@ class CompositionTests(unittest.TestCase):
                 _, planner = debug.composable_node_descriptions
                 self.assertEqual(planner.parameters[-1], {'depth_preview': True})
                 self.assertEqual(arguments['ftg_depth_filter'], 'false')
+                self.assertEqual(arguments['ftg_floor_imu'], 'false')
+                compare = setup(dict(arguments, ftg_floor_imu='true'))
+                self.assertIn(('enable_accel', 'true'), [item.args for item in compare[:-1]])
+                self.assertIn(('unite_imu_method', '0'), [item.args for item in compare[:-1]])
+                _, observer = compare[-1].composable_node_descriptions
+                self.assertEqual(observer.parameters[-2:], [{'floor_imu': True}, {'depth_preview': True}])
+                self.assertEqual(dict(observer.remappings)['~/accel'], '/camera/camera/accel/sample')
+                self.assertEqual(dict(observer.remappings)['~/gyro'], '/camera/camera/gyro/sample')
+                for override in ({'enable_accel': 'false'}, {'unite_imu_method': '2'}):
+                    with self.assertRaisesRegex(ValueError, 'enable_accel'):
+                        setup(dict(arguments, ftg_floor_imu='true', **override))
                 self.assertEqual(arguments['ftg_eye_level'], 'false')
                 eye = setup(dict(arguments, ftg_eye_level='true', ftg_depth_preview='true'))[-1]
                 _, eye_planner = eye.composable_node_descriptions

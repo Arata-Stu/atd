@@ -1,5 +1,10 @@
 #!/usr/bin/python3
+import sys
+
+from atd_localization.bag_source import require_offline_tools
 from atd_localization.replay import main
 
 if __name__ == '__main__':
+    if not any(arg in ('-h', '--help') for arg in sys.argv[1:]):
+        require_offline_tools()
     raise SystemExit(main())

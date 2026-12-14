@@ -2,6 +2,8 @@
 
 import json
 import shlex
+import shutil
+import subprocess
 import unittest
 
 from python_env_fixture import PROJECT, PythonEnvironmentFixture
@@ -57,6 +59,70 @@ class BuildRuntimeTests(PythonEnvironmentFixture, unittest.TestCase):
                 arguments = self.build()['args']
                 self.assertEqual(arguments.count('--symlink-install'), 1)
                 self.assertEqual(arguments[arguments.index('--cmake-args') + 2:], ['-DCMAKE_BUILD_TYPE=Release'])
+
+    def test_jetson_default_and_full_build_keep_explicit_overrides(self):
+        jetson = {'ATD_SERIAL_ACCESS': '1', 'ATD_TEST_ARCH': 'aarch64'}
+        vehicle = '-C' + str(self.script.parent / 'lib/vehicle.cmake')
+        full = '-C' + str(self.script.parent / 'lib/full.cmake')
+        result = self.invoke('--packages-up-to', 'atd_bringup', env=jetson)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        build = self.build()
+        self.assertIn(vehicle, build['args'])
+        self.assertIn('sequential', build['args'])
+        self.assertEqual(build['env']['MAKEFLAGS'], '-j2')
+        self.assertEqual(build['env']['CMAKE_BUILD_PARALLEL_LEVEL'], '2')
+        override = '-DBUILD_TESTING:BOOL=OFF'
+        result = self.invoke('--full', '--package-workers=3', '--cmake-args', override, env=jetson)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        build = self.build()
+        self.assertNotIn(vehicle, build['args'])
+        self.assertNotIn('--full', build['args'])
+        self.assertLess(build['args'].index(full), build['args'].index(override))
+        self.assertIn('parallel', build['args'])
+        self.assertEqual(build['env']['MAKEFLAGS'], '-j1')
+        for flags in (('--executor', 'parallel'), ('--parallel-workers=2',)):
+            result = self.invoke(*flags, env=jetson)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertNotIn('sequential', self.build()['args'])
+            self.assertIsNone(self.build()['env']['MAKEFLAGS'])
+
+    def test_jetson_explicit_ndt_build_and_individual_cmake_switches(self):
+        for option in ('-DATD_ENABLE_CUDA_NDT=ON', '-DATD_CUNDT_LIBRARY:FILEPATH=/tmp/lib.so',
+                       '-DATD_ENABLE_CUDA_NDT=OFF', '-DATD_CUNDT_LIBRARY='):
+            with self.subTest(option=option):
+                result = self.invoke('--jobs', '1', '--cmake-args=' + option, env={'ATD_SERIAL_ACCESS': '1'})
+                self.assertEqual(result.returncode, 0, result.stderr)
+                build = self.build()
+                self.assertEqual(build['env']['MAKEFLAGS'], '-j1')
+                self.assertIn(option, build['args'])
+                self.assertEqual('-DATD_BUILD_OFFLINE_TOOLS=ON' in build['args'],
+                                 option.endswith(('ON', '.so')))
+        result = self.invoke('--cmake-args', '-DATD_ENABLE_CUDA_NDT=ON', '-DATD_BUILD_OFFLINE_TOOLS:BOOL=OFF',
+                             env={'ATD_SERIAL_ACCESS': '1'})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn('-DATD_BUILD_OFFLINE_TOOLS=ON', self.build()['args'])
+
+    @unittest.skipUnless(shutil.which('cmake'), 'cmake is required')
+    def test_reusing_one_build_directory_restores_vehicle_settings_after_full_build(self):
+        source = self.root / 'project'
+        source.mkdir()
+        (source / 'CMakeLists.txt').write_text(
+            'cmake_minimum_required(VERSION 3.16)\nproject(profile NONE)\n'
+            'option(ATD_BUILD_OFFLINE_TOOLS "offline" ON)\noption(BUILD_TESTING "tests" ON)\n'
+            'file(WRITE "${CMAKE_BINARY_DIR}/flags" "${ATD_BUILD_OFFLINE_TOOLS}/${BUILD_TESTING}")\n')
+        build = self.root / 'build'
+        for flags, expected in ((('--full',), 'ON/ON'), ((), 'OFF/OFF'),
+                                (('--cmake-args', '-DBUILD_TESTING=ON'), 'OFF/ON'),
+                                (('--full', '--cmake-args', '-DBUILD_TESTING=OFF'), 'ON/OFF'),
+                                ((), 'OFF/OFF')):
+            with self.subTest(flags=flags):
+                result = self.invoke(*flags, env={'ATD_SERIAL_ACCESS': '1'})
+                self.assertEqual(result.returncode, 0, result.stderr)
+                options = [arg for arg in self.build()['args'] if arg.startswith(('-C', '-D'))]
+                result = subprocess.run(['cmake', '-S', source, '-B', build, *options],
+                                        text=True, capture_output=True)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual((build / 'flags').read_text(), expected)
 
     def test_jobs_limits_cmake_build_with_one_package_at_a_time(self):
         result = self.invoke('--packages-select', 'atd_example', '--jobs', '3',

@@ -17,6 +17,16 @@ Jetson ホストの ATD checkout で実行する。起動時に地図を選択�
 
 運転はプロポと Pico が担当する。Notebook の ATD Studio「ライブ」で Jetson に接続し、選んだ地図の Raceline、現在位置・向き、符号付き前後速度、追跡状態を確認する。
 
+Jetson の通常の `atd build` は `ATD_BUILD_OFFLINE_TOOLS=OFF` で、ライブ自己位置推定、RPM＋IMU オドメトリ、VGL の手動要求、Web bridge 用の `observation_node` をビルドする。ステレオ bag 入力、NDT 再生、地図の XY 投影と NDT の C++ テストを省く。共通の Python モジュール、設定、起動ファイルと RPM の比較コマンドは維持する。Notebook と CMake 単体の既定は `ON`。
+
+Jetson で再生用ツールも使う場合は次を実行する。テストも含める場合は `atd build --full --packages-up-to atd_localization` を使う。
+
+```bash
+atd build --packages-up-to atd_localization --cmake-args -DATD_BUILD_OFFLINE_TOOLS=ON
+```
+
+通常ビルドに戻すと、以前の実行ファイルが install に残ることがある。`replay_ndt` と `validate_bag` は現在の構成を `share/atd_localization/offline_tools` で確認し、無効ならビルド方法を表示する。CUDA・cuNDT の設定は CMake キャッシュに残り、オフライン処理を再度有効にすると適用される。
+
 ### D455 から自己位置出力までの遅延を測る
 
 Jetson の標準の `localization` を使う。停車したまま測る場合は、保存地図で初期照合できる場所・向きに車両を置く。別ターミナルから同じ ATD コンテナに接続して実行する。計測用スクリプトは CameraInfo、cuVSLAM の odometry と status、地図上の自己位置の status のみ購読する。画像本体の追加購読や Docker イメージの再ビルドは不要。
@@ -186,7 +196,7 @@ atd bringup manual enable_depth:=true joy_drive:=false \
   recording_config:=/workspaces/atd/ros2_ws/src/atd_recording/config/ndt_replay.yaml
 ```
 
-`libpcl-dev` が入っていない既存 ATD イメージは `atd dev --build` で再ビルドする。CPU 版の初回は ATD コンテナ内で `atd ros2-build --packages-up-to atd_localization` を実行する。依存先がビルド済みで、NDT の変更を反映するだけなら `atd ros2-build --packages-select atd_localization` を使う。同じ変更を TUI でビルド済みなら、そのまま再生できる。
+`libpcl-dev` が入っていない既存 ATD イメージは `atd dev --build` で再ビルドする。CPU 版の初回は ATD コンテナ内で `atd build --packages-up-to atd_localization --cmake-args -DATD_BUILD_OFFLINE_TOOLS=ON` を実行する。依存先がビルド済みで、NDT の変更を反映するだけなら `--packages-up-to` を `--packages-select` に置き換える。CPU 版だけで再生するには `atd replay ndt --backend pcl` を使う。
 
 ATD のビルドは `--symlink-install` と `Release` が既定。一部の Python・設定ファイルの編集をリンク経由で反映できる。NDT の C++ ソースを更新した場合はコンパイルが必要。
 
@@ -195,7 +205,7 @@ ATD のビルドは `--symlink-install` と `Release` が既定。一部の Pyth
 CUDA Toolkit（`nvcc` を含む）が入った ATD コンテナでビルドする。Arata の RTX 4060 は `sm_89`、Jetson Orin は `sm_87`。GPU に合わせて `CMAKE_CUDA_ARCHITECTURES` を指定できる。過去に cuPCL を指定したビルドキャッシュでも、下の例は ATD の CUDA 実装を単独で追加する。
 
 ```bash
-atd ros2-build --packages-select atd_localization --cmake-args \
+atd ros2-build --full --packages-select atd_localization --cmake-args \
   -DATD_ENABLE_CUDA_NDT=ON -DCMAKE_CUDA_ARCHITECTURES=89 \
   -DATD_CUNDT_LIBRARY= -DATD_CUNDT_INCLUDE_DIR=
 

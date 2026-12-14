@@ -20,7 +20,14 @@ atd
 
 **初期設定の続きを確認するには `atd setup-status` を実行する。** Notebook の ATD Studio では「セットアップ」に両機の進捗が並ぶ。車両 TF、出力校正、地図などの未完了項目から次の作業へ進める。[進捗の見方](docs/setup/README.md#進捗と次の作業)
 
-ビルドはメニュー・直接実行とも `--symlink-install` と CMake の `Release` を既定とする。ビルド型は `--cmake-args -DCMAKE_BUILD_TYPE=Debug` などで指定できる。メニューでは対象を選んだ後、同時にビルドするパッケージ数を入力する（Enter で1）。例えば8を入力すると `--package-workers 8` が付き、各 CMake ビルドは1ジョブで動く。パッケージ内を並列化する場合は `atd ros2-build --jobs 8`、colcon の既定に任せる場合は `atd ros2-build` を直接実行する。
+ビルドはメニュー・直接実行とも `--symlink-install` と CMake の `Release` を既定とする。`atd build` と `atd ros2-build` は同じ処理を実行する。
+
+| 環境 | 通常のビルド | メニューで並列数を入力せず Enter |
+| --- | --- | --- |
+| Jetson | 走行・記録・監視用。点群取得、ステレオ bag 入力、NDT 再生、Gazebo、テストのビルドを省く | パッケージを順に処理し、パッケージ内は最大 2 ジョブ |
+| Notebook | 従来どおりオフライン処理とテストも含む。直接実行時の並列数は colcon に従う | 1 パッケージ、1 ジョブ |
+
+Jetson で再生やテストも含める場合は、メニューの「全機能」または `atd build --full` を選ぶ。メニューで数値を入力すると、その数のパッケージを同時処理し、各パッケージは 1 ジョブでビルドする。[ビルド対象・並列数の切り替え](docs/python_environments.md#ros-2-のビルド対象と並列数)
 
 ホストでは `dev` のすぐ下の `docker-build` で Docker イメージを再ビルドして入室できる。`atd docker-build` は `atd dev --build` と同じ処理を行う。同名のコンテナが稼働中なら先に終了する。Python 環境の操作はメニューから省き、`atd python` で直接開く。
 

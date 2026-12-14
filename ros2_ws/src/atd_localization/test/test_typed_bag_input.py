@@ -1,9 +1,30 @@
 import sys
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace as NS
 import unittest
 from unittest.mock import Mock, patch
 
 from atd_localization.replay_player import TypedBagInput
+from atd_localization.bag_source import require_offline_tools
+
+
+class OfflineToolsTests(unittest.TestCase):
+    def test_current_install_mode_takes_precedence_over_leftover_binaries(self):
+        with TemporaryDirectory() as folder:
+            share = Path(folder) / 'share/atd_localization'
+            share.mkdir(parents=True)
+            binary = Path(folder) / 'lib/atd_localization/ndt_bag_replay'
+            binary.parent.mkdir(parents=True)
+            binary.touch()
+            module = NS(get_package_share_directory=lambda name: str(share))
+            with patch.dict(sys.modules, {'ament_index_python.packages': module}):
+                require_offline_tools()  # package built before the option existed
+                (share / 'offline_tools').write_text('0')
+                with self.assertRaisesRegex(SystemExit, 'ATD_BUILD_OFFLINE_TOOLS=ON'):
+                    require_offline_tools()
+                (share / 'offline_tools').write_text('1')
+                require_offline_tools()
 
 
 class TypedBagInputTests(unittest.TestCase):

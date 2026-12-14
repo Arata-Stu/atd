@@ -45,6 +45,26 @@ ROS package の build は独立した [`scripts/build.sh`](../scripts/build.sh) 
 TUI・CLI とも `--symlink-install` と `CMAKE_BUILD_TYPE=Release` が既定。ビルド型の明示指定を優先する。既存 workspace の切り替え時は再コンパイルが発生する場合がある。以前の `build`・`install` とリンクの配置が衝突した場合は、ビルドや ROS ノードを終了してから両ディレクトリを別名で退避し、改めてビルドする。
 両コマンドは共通の環境準備処理を利用し、ROS 用 Python の ABI 確認・uv による同期・ROS 環境の有効化・DDS 設定の維持を共有する。従来の `python.sh ros build` / `atd-python ros build` は廃止し、ビルドには `build.sh` / `atd-build` を使用する。
 専用コマンドと共通処理を導入した構成へ更新するときは、利用中の処理を終了し、`./scripts/dev.sh --build` で Docker イメージを更新・コンテナを再作成する。
+
+### ROS 2 のビルド対象と並列数
+
+`atd build`、`atd ros2-build`、`./scripts/build.sh`、コンテナ内の `atd-build` は同じビルド設定を使う。`dev.sh` が Jetson コンテナに渡す `ATD_SERIAL_ACCESS=1` を使って車載用の既定値を選ぶ。既存のビルド実行中には切り替わらない。
+
+| Jetson での使い方 | 効果 |
+| --- | --- |
+| `atd build` | 車載用。点群取得・ステレオ bag 入力・NDT 再生・Gazebo の C++ 処理とテストを省く。カメラ、通信監視、車両 I/O、自己位置推定、計画・制御、記録と共有設定を維持する |
+| `atd build --full` | オフライン処理とテストを有効化する。テストの実行は別操作 |
+| `atd build --packages-up-to atd_localization --cmake-args -DATD_BUILD_OFFLINE_TOOLS=ON` | NDT 比較やステレオ bag 入力が必要な場合に、依存先を含めて再生用ツールもビルドする |
+| `atd build --packages-up-to atd_monitoring --cmake-args -DBUILD_TESTING=ON` | 通信監視のテストもビルドする |
+
+Jetson は通常・全機能とも `--jobs 2` が既定。メモリに余裕がなければ `--jobs 1` に下げる。メニューでの数値入力は `--package-workers N` に相当し、最大 N パッケージを各 1 ジョブで処理する。`--jobs`、`--package-workers`、colcon の `--executor` / `--parallel-workers` を明示した場合は自動の並列指定を加えない。
+
+車載用・全機能の切り替えは今回選択したパッケージに適用する。毎回の `--cmake-args` による明示指定を優先する。CUDA NDT の有効化や cuNDT のパスを明示するとオフライン処理も有効になる。通常の車載ビルドに戻しても、以前の実行ファイルやテスト結果は自動削除しない。Jetson の `atd replay ndt` は現在のビルド設定を確認し、再生機能を省略した場合はビルド方法を表示する。
+
+Notebook の通常ビルドでは CMake の既定値や既存のキャッシュを維持する。オフライン処理とテストをまとめて再有効化する場合は `--full` が使える。
+
+### シェルと環境の同期
+
 通常の `atd-shell` は ROS 2 のシステム環境を保ち、用途別環境を自動では有効化しない。`shell` を終了すれば呼び出し元の環境へ戻る。
 ROS 2 用環境は Docker 起動時に root hook から `gosu admin` を通して自動同期する。通常ユーザーの権限で同期することで、venv・cache をその後も手動操作できる所有者に保つ。起動時に学習用環境は同期せず、`train sync`・`train run`・`train shell` で必要時に準備する。
 

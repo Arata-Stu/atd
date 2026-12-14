@@ -46,7 +46,7 @@ public:
       bytes, metadata.from_intra_process ? 0 : metadata.source_timestamp);
   }
   Scope start(
-    const builtin_interfaces::msg::Time & stamp = {}, bool valid = true,
+    const builtin_interfaces::msg::Time & stamp = builtin_interfaces::msg::Time{}, bool valid = true,
     uint64_t bytes = 0) const noexcept
   {
     if (!channel_) {return Scope();}

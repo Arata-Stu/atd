@@ -2,6 +2,8 @@
 
 Jetson 内でセンサ・入力・車両 I/O を起動する。`joy-drive` と `manual` は 操作権スイッチ（標準車両は CH5）でプロポ／DualSense を切り替え、記録 manager は Joy・プロポの開始操作を待つ。
 
+`ATD_BUILD_OFFLINE_TOOLS=OFF` の車載向けビルドでは、Gazebo 用の実行ファイルとセンサー受信 component、点群取得の `capture_collector` と専用入口 `capture_snapshot` を省く。D455 の実機照会、車載の起動設定、通信監視、共通 Python モジュールは引き続き使える。Notebook で Gazebo・点群取得を使う場合は `ON` でビルドする。
+
 | launch | 内容 |
 | --- | --- |
 | `gazebo.launch.py` | Notebook の Gazebo が配信する `/clock` と左右画像で cuVSLAM ステレオ VO を起動する。[起動と確認](../../../docs/gazebo_monza.md#gazebo-の時刻で-cuvslam-を起動する) |

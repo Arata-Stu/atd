@@ -82,6 +82,7 @@ usage() {
 
 例: atd docker-build
     atd ros2-build --jobs 4 --packages-up-to atd_bringup
+    atd build --full --packages-up-to atd_localization
     atd ros2-build --package-workers 8
     atd setup-status
     atd bluetooth status
@@ -223,7 +224,11 @@ run_from_menu() {
     local -a options=()
     case "$key" in
         ros2-build)
-            options=(all 'ワークスペース全体')
+            if [[ "$host" = jetson ]]; then
+                options=(all '車載用（走行・記録・監視）' full '全機能（点群取得・bag 再生・Gazebo・テスト含む）')
+            else
+                options=(all 'ワークスペース全体')
+            fi
             for manifest in "$scripts_dir"/../ros2_ws/src/atd_*/package.xml; do
                 [[ -f "$manifest" ]] || continue
                 package="${manifest%/package.xml}"
@@ -260,11 +265,23 @@ run_from_menu() {
     case "$key/$action" in
         ros2-build/*)
             local workers
-            if [[ "$action" != all ]]; then set -- "$@" --packages-up-to "$action"; fi
+            case "$action" in
+                all) ;;
+                full) set -- "$@" --full ;;
+                *) set -- "$@" --packages-up-to "$action" ;;
+            esac
             while true; do
-                printf '同時にビルドするパッケージ数（Enter で 1、q で戻る）> ' >&2
+                if [[ "$host" = jetson ]]; then
+                    printf 'Enter でパッケージ内 2 並列、数値で同時ビルドするパッケージ数を指定、q で戻る > ' >&2
+                else
+                    printf '同時にビルドするパッケージ数（Enter で 1、q で戻る）> ' >&2
+                fi
                 IFS= read -r workers || return 0
                 [[ "$workers" != q ]] || return 0
+                if [[ "$host" = jetson && -z "$workers" ]]; then
+                    "$@" --jobs 2
+                    return
+                fi
                 workers="${workers:-1}"
                 if [[ "$workers" =~ ^[1-9][0-9]*$ ]]; then break; fi
                 printf '正の整数を入力してください。\n' >&2

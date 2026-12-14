@@ -167,11 +167,13 @@ def setup(context):
 
 
 def generate_launch_description():
+    from atd_bringup.monitor_launch import monitoring_actions
     defaults = dict(line='raceline', results_root='/data/results', engine_dir='', feedforward_path='', run_dir='',
                     max_speed_mps='1.5', full_throttle_speed_mps='', **asdict(LookaheadConfig()),
                     **{'speed_' + k: v for k, v in asdict(PIDConfig()).items()})
     defaults['min_lookahead_m'] = ''
     return LaunchDescription([
+        *monitoring_actions('gazebo-closed-loop'),
         DeclareLaunchArgument('map_id'),
         DeclareLaunchArgument('map_correction_source', default_value='cuvslam', choices=['cuvslam', 'vgl']),
         DeclareLaunchArgument('vgl_frequency', default_value='1.0'),

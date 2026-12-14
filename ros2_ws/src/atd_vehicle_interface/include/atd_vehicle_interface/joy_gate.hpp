@@ -14,6 +14,7 @@ public:
   JoyGate() = default;
   explicit JoyGate(bool require_enable) : require_enable_(require_enable) {}
   static constexpr int64_t kTimeoutNs = 250000000;
+  int64_t dispatch_stamp{};  // Source of a successful drive() call in the current step only.
   bool active() const {return active_ && !interrupted_;}
 
   void invalidate()
@@ -84,6 +85,7 @@ public:
   template<typename Board>
   const char * step(Board & board, const std::optional<BoardSample> & sample, int64_t wall, int64_t steady)
   {
+    dispatch_stamp = 0;
     if (interrupted_) {
       stop(board);
       interrupted_ = false;
@@ -135,6 +137,7 @@ public:
       stop(board);
       return "プロポの操作権スイッチの HOST 選択を待機中";
     }
+    dispatch_stamp = stamp_;
     return require_enable_ ? "DualSense 手動運転中（受信機なし）" : "DualSense 手動運転中（操作権スイッチ HOST）";
   }
 

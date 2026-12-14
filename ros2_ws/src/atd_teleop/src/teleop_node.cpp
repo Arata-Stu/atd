@@ -1,3 +1,4 @@
+#include "atd_monitoring/monitor.hpp"
 #include "atd_teleop/core.hpp"
 
 #include <yaml-cpp/yaml.h>
@@ -148,7 +149,11 @@ public:
     event_pub_ = create_publisher<atd_interfaces::msg::OperatorEvent>("teleop/events", qos);
     status_pub_ = create_publisher<std_msgs::msg::String>("teleop/status", qos);
     joy_sub_ = create_subscription<sensor_msgs::msg::Joy>("joy", qos,
-      [this](sensor_msgs::msg::Joy::ConstSharedPtr message) {input(*message);});
+      [this](sensor_msgs::msg::Joy::ConstSharedPtr message, const rclcpp::MessageInfo & info) {
+        auto scope = joy_metric_.receive(message->header.stamp, info);
+        input(*message);
+      });
+    joy_metric_ = monitor_.add("joy_raw", "receive", joy_sub_->get_topic_name());
     ready_sub_ = create_subscription<std_msgs::msg::Bool>("joy/ready", qos,
       [this](std_msgs::msg::Bool::ConstSharedPtr message) {
         core_.ready(message->data, steady_now());
@@ -188,6 +193,9 @@ public:
   }
 
 private:
+  atd_monitoring::Monitor monitor_{*this};
+  atd_monitoring::Metric joy_metric_;
+
   bool load_profile()
   {
     try {

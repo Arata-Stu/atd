@@ -42,7 +42,7 @@ def estimated_only_config(preset, directory):
 
 
 def run_session(node, bag, rate, rviz_config, ground_truth=None, result=None, *,
-                slam_max_map_size=0, imu=None, rgbd=False):
+                slam_max_map_size=0, imu=None, rgbd=False, monitoring='off'):
     from .replay_readiness import wait_and_resume
 
     with ExitStack() as children:
@@ -61,6 +61,8 @@ def run_session(node, bag, rate, rviz_config, ground_truth=None, result=None, *,
             launch_args.extend(['tracking_mode:=1', f'imu_frame:={imu.frame}', f'imu_frequency:={imu.frequency}'])
         if rgbd:
             launch_args.append('tracking_mode:=2')
+        if monitoring != 'off':
+            launch_args.append('monitoring:=' + monitoring)
         launch = start(launch_args)
         rviz = None
         if rviz_config is not None:
@@ -140,7 +142,7 @@ def run_session(node, bag, rate, rviz_config, ground_truth=None, result=None, *,
                     spin_overlay(timeout_sec=.05)
 
 
-def run(bag, rate, *, slam_max_map_size=0, tracking='vo', headless=False):
+def run(bag, rate, *, slam_max_map_size=0, tracking='vo', headless=False, monitoring='off'):
     from ament_index_python.packages import get_package_share_directory
     from atd_localization.observation_node import ObservationNode
 
@@ -207,7 +209,7 @@ def run(bag, rate, *, slam_max_map_size=0, tracking='vo', headless=False):
                                   metadata_sha256=hashlib.sha256((bag / 'metadata.yaml').read_bytes()).hexdigest())
             reference = f'Gazebo 正解軌跡: {ground_truth}' if ground_truth else '基準軌跡: RPM＋IMU EKF'
             print(f'{reference}\n比較結果の保存先: {result.directory}', flush=True)
-        run_session(node, bag, rate, config, trace, result, slam_max_map_size=slam_max_map_size, imu=imu, rgbd=rgbd)
+        run_session(node, bag, rate, config, trace, result, slam_max_map_size=slam_max_map_size, imu=imu, rgbd=rgbd, monitoring=monitoring)
 
 
 def main(argv=None):
@@ -215,6 +217,8 @@ def main(argv=None):
     parser.add_argument('bag', nargs='?', help='/data/record/rosbags からの相対パス、または絶対パス')
     parser.add_argument('--rate', type=float, default=0.5, help='再生倍率（既定 0.5）')
     parser.add_argument('--headless', action='store_true', help='RViz を開かずに基準軌跡と比較し、bag 末尾で保存して終了')
+    from .monitor_launch import MODES
+    parser.add_argument('--monitoring', choices=MODES, default='off')
     parser.add_argument('--tracking', choices=('vo', 'vio', 'rgbd'), default='vo',
                         help='vo は左右画像（既定）、vio は統合 IMU、rgbd は D455 の Depth を追加')
     parser.add_argument('--slam-max-map-size', type=int, default=0,
@@ -232,7 +236,9 @@ def main(argv=None):
             roots['results_root'] = Path(os.environ['ATD_REPLAY_RESULTS_ROOT']).expanduser().resolve()
         bag = select_bag(args.bag, **roots)
         if bag is not None:
-            run(bag, args.rate, slam_max_map_size=args.slam_max_map_size, tracking=args.tracking, headless=args.headless)
+            options = {'monitoring': args.monitoring} if args.monitoring != 'off' else {}
+            run(bag, args.rate, slam_max_map_size=args.slam_max_map_size, tracking=args.tracking,
+                headless=args.headless, **options)
         return 0
     except KeyboardInterrupt:
         return 130

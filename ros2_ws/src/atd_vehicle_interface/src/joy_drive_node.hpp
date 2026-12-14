@@ -1,5 +1,6 @@
 #pragma once
 
+#include "atd_monitoring/monitor.hpp"
 #include "atd_vehicle_interface/joy_gate.hpp"
 
 #include <algorithm>
@@ -47,6 +48,7 @@ public:
     verified_input.use_intra_process_comm = rclcpp::IntraProcessSetting::Disable;
     command_ = create_subscription<Command>(expected_[0].first, 10,
       [this](Command::ConstSharedPtr cmd, const rclcpp::MessageInfo & info) {
+        auto scope = joy_metric_.receive(cmd->header.stamp, info, 0, cmd->valid);
         const auto & gid = info.get_rmw_message_info().publisher_gid;
         if (!sources_ || !std::equal((*sources_)[0].begin(), (*sources_)[0].end(), gid.data)) {
           gate_.invalidate();
@@ -54,10 +56,15 @@ public:
         }
         gate_.receive(*cmd, wall_ns(), steady_ns());
       }, verified_input);
+    joy_metric_ = monitor_.add("joy_input", "receive", command_->get_topic_name());
+    drive_metric_ = monitor_.add("joy_to_drive", "output");
     timer_ = create_wall_timer(20ms, [this]() {tick();});
   }
 
 private:
+  atd_monitoring::Monitor monitor_{*this};
+  atd_monitoring::Metric joy_metric_, drive_metric_;
+
   using Endpoints = std::array<Gid, sources.size()>;
 
   std::optional<Endpoints> live_sources(int64_t now)
@@ -134,7 +141,9 @@ private:
           return;
         }
       }
-      report(gate_.step(board_, sample, wall_ns(), steady_ns()));
+      const auto reason = gate_.step(board_, sample, wall_ns(), steady_ns());
+      if (gate_.dispatch_stamp) {drive_metric_.output(gate_.dispatch_stamp);}
+      report(reason);
     } catch (const std::exception & error) {
       close();
       next_open_ = now + 1000000000;

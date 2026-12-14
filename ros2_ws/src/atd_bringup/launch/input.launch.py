@@ -11,8 +11,10 @@ from atd_bringup.jetson_stats import jetson_stats_actions
 
 
 def generate_launch_description():
+    from atd_bringup.monitor_launch import monitoring_actions
     input_launch = Path(get_package_share_directory('atd_web_bridge')) / 'launch/input.launch.py'
     return LaunchDescription([
+        *monitoring_actions('input'),
         *jetson_stats_actions(),
         IncludeLaunchDescription(PythonLaunchDescriptionSource(str(input_launch))),
     ])

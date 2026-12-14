@@ -12,11 +12,11 @@ import { LocalizationWorkspace } from './LocalizationWorkspace';
 import { SimulationWorkspace } from './SimulationWorkspace';
 import { MapWorkspace } from './MapWorkspace';
 import { TransferWorkspace } from './TransferWorkspace';
-import { LiveWorkspace } from './LiveWorkspace';
 import { JetsonConnectionDialog } from './JetsonConnectionDialog';
 import type { JetsonConnection } from './JetsonConnectionDialog';
 
 const InputWorkspace = lazy(() => import('./InputWorkspace').then(module => ({ default: module.InputWorkspace })));
+const LiveWorkspace = lazy(() => import('./LiveWorkspace').then(module => ({ default: module.LiveWorkspace })));
 const SetupWorkspace = lazy(() => import('./SetupWorkspace'));
 const BagAnalysisWorkspace = lazy(() => import('./BagAnalysisWorkspace'));
 const VehicleWorkspace = lazy(() => import('./VehicleWorkspace').then(module => ({ default: module.VehicleWorkspace })));

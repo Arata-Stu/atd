@@ -46,6 +46,8 @@ Notebook ホストから準備する場合は、コンテナを起動してか�
 
 ## 保存済み bag の診断
 
+「ライブ → 通信・性能」で Jetson の通信経路・遅延・処理時間、保存した集計を確認できる。Jetson で `atd bringup manual monitoring:=light` などを起動する。保存記録は bringup 終了後も SSH で参照できる。[準備と使い方](../../docs/communication_monitor.md)
+
 「rosbag解析」で bag を選び、「Jetson 負荷解析」の「bag 全体を解析」を押すと、記録済みの `/system/jetson/diagnostics` から RAM 使用率・RAM キャッシュ・Swap 使用量・CPU/GPU 使用率を表示する。時間軸は bag に記録された時刻を使い、bag 先頭を 0 とする。長時間の bag でも時間枠ごとの最大・最小を残し、診断が 2.5 秒を超えて途切れた箇所や指標の欠測を線でつながない。スライダーまたはグラフのクリックで共通時刻を選べる。実行には Notebook のコンテナで `atd-build --packages-up-to atd_web_bridge` と `atd-web prepare` が必要。
 
 「rosbag解析」で Notebook に保存した bag を選び、「ステレオ欠落診断」で録画時の IR fps を指定する。左右の D455 IR 画像の `header.stamp` から推定欠落数、ギャップの位置、時刻の重複・逆行、左右ペアの不一致を表示する。推定は画像の時刻差に基づく。更新後は Notebook のコンテナで `atd-build --packages-up-to atd_web_bridge` と `atd-web prepare` を実行する。

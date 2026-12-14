@@ -30,6 +30,7 @@ BAG を省略すると対話端末で記録を選べます。直接指定する�
 RViz では cuVSLAM の直近の推定姿勢を橙の矢印で表示します。Gazebo の正解軌跡は青で重ねます。
 画像時刻ごとの誤差は /data/results/runs/replay/ に保存し、Notebook UI の「VSLAM 軌跡誤差」で確認できます。
 正解軌跡が2周以上ある周回記録では、再生末尾に cuVSLAM の姿勢グラフで周回間の閉路を照合します。
+--monitoring off|light|diagnostic|trace は通常の cuVSLAM 再生の通信・性能監視（既定 off）。
 --rate 0.5 は半速再生、--dry-run は起動コマンドの表示です。
 --tracking vio は左右画像と /camera/camera/imu を使用します。既定の vo はステレオ画像で追跡します。
 --tracking rgbd は同じ左右 IR と、左 IR に画素が対応する D455 の Depth を使用します。

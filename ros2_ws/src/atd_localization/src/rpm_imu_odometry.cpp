@@ -1,3 +1,4 @@
+#include "atd_monitoring/monitor.hpp"
 #include "rpm_imu_filter.hpp"
 #include <algorithm>
 #include <Eigen/Geometry>
@@ -42,19 +43,35 @@ public:
     rate_walk_ = positive("yaw_rate_walk", 1.);
     output_ = create_publisher<Odom>("/localization/rpm_imu/odom", 10);
     gyro_sub_ = create_subscription<Imu>(declare_parameter<std::string>("gyro_topic", "/camera/camera/gyro/sample"),
-      rclcpp::SensorDataQoS(), [this](Imu::ConstSharedPtr m) {gyro(*m);});
+      rclcpp::SensorDataQoS(), [this](Imu::ConstSharedPtr m, const rclcpp::MessageInfo & info) {
+        auto scope = gyro_metric_.receive(m->header.stamp, info);
+        gyro(*m);
+      });
+    gyro_metric_ = monitor_.add("ekf_gyro", "receive", gyro_sub_->get_topic_name());
+    odom_metric_ = monitor_.add("ekf_odom", "publish", output_->get_topic_name());
     if (model_topic.empty()) {
       pulses_ = positive("pulses_per_meter", 0.);
       pico_serial_ = declare_parameter<std::string>("pico_serial", "");
       wheel_sub_ = create_subscription<Pico>("/vehicle/pico/telemetry", 10,
-        [this](Pico::ConstSharedPtr m) {wheel(*m);});
+        [this](Pico::ConstSharedPtr m, const rclcpp::MessageInfo & info) {
+          auto scope = speed_metric_.receive(m->header.stamp, info);
+          wheel(*m);
+        });
+      speed_metric_ = monitor_.add("ekf_pico", "receive", wheel_sub_->get_topic_name());
     } else {
       speed_sub_ = create_subscription<Speed>(model_topic, rclcpp::SensorDataQoS(),
-        [this](Speed::ConstSharedPtr m) {model_speed(*m);});
+        [this](Speed::ConstSharedPtr m, const rclcpp::MessageInfo & info) {
+          auto scope = speed_metric_.receive(m->header.stamp, info);
+          model_speed(*m);
+        });
+      speed_metric_ = monitor_.add("ekf_model_speed", "receive", speed_sub_->get_topic_name());
     }
   }
 
 private:
+  atd_monitoring::Monitor monitor_{*this};
+  atd_monitoring::Metric gyro_metric_, speed_metric_, odom_metric_;
+
   double positive(const std::string & name, double initial)
   {
     const double v = declare_parameter<double>(name, initial);
@@ -195,6 +212,7 @@ private:
         msg.twist.covariance[6 * twist_indices[i] + twist_indices[j]] = filter_.covariance(i + 3, j + 3);
       }
     }
+    auto scope = odom_metric_.start(msg.header.stamp);
     output_->publish(msg);
   }
 

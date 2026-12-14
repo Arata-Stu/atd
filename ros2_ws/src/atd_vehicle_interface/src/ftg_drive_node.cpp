@@ -1,3 +1,4 @@
+#include "atd_monitoring/monitor.hpp"
 #include "auto_calibration.hpp"
 #include "ftg_handover.hpp"
 #include "ftg_speed.hpp"
@@ -63,18 +64,26 @@ public:
     verified.use_intra_process_comm = rclcpp::IntraProcessSetting::Disable;
     target_sub_ = create_subscription<Target>("/depth_ftg/target_twist", rclcpp::QoS(1),
       [this](Target::ConstSharedPtr message, const rclcpp::MessageInfo & info) {
+        auto scope = plan_metric_.receive(message->header.stamp, info, 0, message->twist.linear.x > 0.);
         plan_ = observation(message->header.stamp, message->header.frame_id, message->twist, info);
       }, verified);
     odom_sub_ = create_subscription<Odometry>("/localization/rpm_imu/odom",
       rclcpp::SensorDataQoS().keep_last(1),
       [this](Odometry::ConstSharedPtr message, const rclcpp::MessageInfo & info) {
+        auto scope = velocity_metric_.receive(message->header.stamp, info);
         velocity_ = observation(message->header.stamp, message->child_frame_id, message->twist.twist, info);
       }, verified);
+    drive_metric_ = monitor_.add("ftg_to_drive", "output");
+    plan_metric_ = monitor_.add("ftg_drive_target", "receive", target_sub_->get_topic_name());
+    velocity_metric_ = monitor_.add("ftg_drive_speed", "receive", odom_sub_->get_topic_name());
     status_ = create_publisher<std_msgs::msg::String>("~/status", rclcpp::SensorDataQoS().keep_last(1));
     timer_ = create_wall_timer(std::chrono::milliseconds(20), [this]() {tick();});
   }
 
 private:
+  atd_monitoring::Monitor monitor_{*this};
+  atd_monitoring::Metric drive_metric_, plan_metric_, velocity_metric_;
+
   static Observation observation(const builtin_interfaces::msg::Time & stamp, const std::string & frame,
     const geometry_msgs::msg::Twist & twist, const rclcpp::MessageInfo & info)
   {
@@ -193,6 +202,7 @@ private:
       return stop("進路または車速の期限が切れたため停止を要求しました", moving);
     }
     if (!board_->drive(steer, throttle)) {return stop("Pico の操作権が解除されました", moving);}
+    drive_metric_.output(plan_.stamp);
     RCLCPP_INFO_THROTTLE(get_logger(), *get_clock(), 1000,
       "FTG 目標 %.3f m/s、車速 %.3f m/s、スロットル指令 %.3f、直近の Pico 報告 ESC %u us",
       plan_.linear, velocity_.linear, throttle, sample->report.esc);

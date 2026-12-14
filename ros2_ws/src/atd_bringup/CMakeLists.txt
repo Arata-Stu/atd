@@ -10,7 +10,7 @@ foreach(node gazebo_closed_loop_log gazebo_lap_map gazebo_control gazebo_closed_
   target_compile_features(${node} PRIVATE cxx_std_20)
   target_link_libraries(${node} nlohmann_json::nlohmann_json)
 endforeach()
-install(PROGRAMS scripts/choose_localization_map scripts/esc_trial_session
+install(PROGRAMS scripts/communication_monitor scripts/choose_localization_map scripts/esc_trial_session
   scripts/replay_vslam scripts/replay_ground_truth
   DESTINATION lib/${PROJECT_NAME})
 install(DIRECTORY config launch DESTINATION share/${PROJECT_NAME})
@@ -22,6 +22,10 @@ if(BUILD_TESTING)
   target_link_libraries(test_gazebo_log_rows nlohmann_json::nlohmann_json
     ${atd_interfaces_TARGETS} ${isaac_ros_visual_slam_interfaces_TARGETS})
   add_test(NAME test_gazebo_log_rows COMMAND test_gazebo_log_rows)
+  foreach(test_name monitor monitor_transport)
+    ament_add_pytest_test(${test_name} test/test_${test_name}.py
+      APPEND_ENV PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}:${CMAKE_CURRENT_SOURCE_DIR}/../atd_web_bridge)
+  endforeach()
   ament_add_pytest_test(planning_line_choice test/test_planning_line_choice.py)
   ament_add_pytest_test(esc_trial_session test/test_esc_trial_session.py)
   ament_add_pytest_test(autonomous_rev6 test/test_autonomous_rev6.py)

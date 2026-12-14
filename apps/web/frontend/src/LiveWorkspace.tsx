@@ -21,6 +21,7 @@ import { ParameterPresetsDialog } from './ParameterPresetsDialog';
 import { tuningNodes } from './drive_tuning';
 import type { TuningTarget } from './drive_tuning';
 import { LiveSpeed } from './LiveSpeed';
+import { CommunicationMonitor } from './CommunicationMonitor';
 import { MapCanvas } from './MapCanvas';
 import { ReferenceLineLegend } from './SpeedLegend';
 import { CaptureMap, GazeboGroundTruthLegend, LookaheadLegend } from './CaptureMap';
@@ -78,21 +79,31 @@ type DisplayedMap = Pick<NonNullable<LiveStatus['localization']>, 'map_id' | 'hd
 
 export function LiveWorkspace(props: LiveProps) {
   const [target, setTarget] = useState<TuningTarget>(() => localStorage.getItem('atd.live.target') === 'gazebo' ? 'gazebo' : 'jetson');
-  return <LiveSession key={target} {...props} target={target} selectTarget={next => {
+  const [view, setView] = useState<'monitor' | 'details' | 'performance'>('monitor');
+  const heading = <div className="live-view-switch">
+    <h2>{props.capture ? '録画用表示' : 'ライブ観測'}</h2>
+    {!props.capture && <div className="live-view-buttons" role="group" aria-label="ライブ表示の切り替え">
+      <button type="button" aria-pressed={view === 'monitor'} onClick={() => setView('monitor')}>走行モニター</button>
+      <button type="button" aria-pressed={view === 'performance'} onClick={() => setView('performance')}>通信・性能</button>
+      <button type="button" aria-pressed={view === 'details'} onClick={() => setView('details')}>詳細・設定</button>
+    </div>}
+  </div>;
+  // 統計を見る間は走行画面の高頻度ポーリングや地図の読込を停止する。
+  if (!props.capture && view === 'performance') return <CommunicationMonitor heading={heading} initialTarget={target}/>;
+  return <LiveSession key={target} {...props} heading={heading} details={!props.capture && view === 'details'} target={target} selectTarget={next => {
     localStorage.setItem('atd.live.target', next);
     setTarget(next);
   }}/>;
 }
 
-function LiveSession({notify, capture, onCapture, target, selectTarget}: LiveProps & {
+function LiveSession({notify, capture, onCapture, target, selectTarget, heading, details}: LiveProps & {
   target: TuningTarget; selectTarget: (next: TuningTarget) => void;
+  heading: React.ReactNode; details: boolean;
 }) {
   const gazebo = target === 'gazebo';
   const source = gazebo ? 'Gazebo' : 'Jetson';
-  const [view, setView] = useState<'monitor' | 'details'>('monitor');
   const [jetsonMonitor, setJetsonMonitor] = useState<JetsonMonitor>('auto');
   const [observedMonitor, setObservedMonitor] = useState<ObservedMonitor | null>(null);
-  const details = !capture && view === 'details';
   const compact = !gazebo && !capture && !details;
   const [status, setStatus] = useState<LiveStatus | null>(null), [error, setError] = useState(''), [enabled, setEnabled] = useState(true);
   const [operatorStatus, setOperatorStatus] = useState<GazeboOperatorStatus | null>(null);
@@ -398,13 +409,7 @@ function LiveSession({notify, capture, onCapture, target, selectTarget}: LivePro
     setEnabled(!enabled);
   }
   return <div className={capture ? 'live-capture live-overview' : 'content-page live-page' + (details ? '' : ' live-overview') + (compact ? ' live-jetson-monitor' : '')}>
-    <div className="page-intro live-toolbar"><div className="live-view-switch">
-      <h2>{capture ? '録画用表示' : 'ライブ観測'}</h2>
-      {!capture && <div className="live-view-buttons" role="group" aria-label="ライブ表示の切り替え">
-        <button type="button" aria-pressed={!details} onClick={() => setView('monitor')}>走行モニター</button>
-        <button type="button" aria-pressed={details} onClick={() => setView('details')}>詳細・設定</button>
-      </div>}
-    </div><div className="button-row">
+    <div className="page-intro live-toolbar">{heading}<div className="button-row">
       <label>観測先 <select aria-label="ライブ観測の接続先" value={target} disabled={busy}
         onChange={event => selectTarget(event.target.value as TuningTarget)}>
         <option value="jetson">Jetson（SSH）</option><option value="gazebo">Gazebo（Notebook）</option>

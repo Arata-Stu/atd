@@ -55,6 +55,27 @@ RUN --mount=type=cache,target=/root/.cache/uv,sharing=locked \
         && /usr/bin/python3 -c 'from isaac_ros_jetson_stats.ros2_jtop_node import JTOPPublisher'; \
     fi
 COPY middleware_profiles/fastdds.xml /opt/atd/middleware_profiles/fastdds.xml
+# 通信診断。両機種とも CLI のみを用意し、監視自体は bringup 時に明示して有効にする。
+# v3.0.0 のソースと生成済み Fast DDS 3 用 statistics.xml を同じ版に固定する。
+ARG ATD_TRANSPORT_VIZ=on
+ARG TRANSPORT_VIZ_REVISION=a45e3d12528c609a976fc50879f7ad33b6187b22
+RUN lttng --version && if [ "${ATD_TRANSPORT_VIZ}" = on ]; then \
+        source /opt/ros/lyrical/setup.bash \
+        && git init /tmp/transport-viz && cd /tmp/transport-viz \
+        && git fetch --depth 1 https://github.com/atinfinity/fastdds_transport_viz.git "${TRANSPORT_VIZ_REVISION}" \
+        && git checkout --detach FETCH_HEAD \
+        && test "$(git rev-parse HEAD)" = "${TRANSPORT_VIZ_REVISION}" \
+        && cmake -S src/fastdds_transport_viz -B build -DCMAKE_BUILD_TYPE=Release \
+            -DBUILD_TESTING=OFF -DBUILD_SHARED_LIBS=OFF -DFTV_INSTALL_WEB=OFF \
+        && cmake --build build --target transport_viz --parallel 2 \
+        && install -m 0755 build/transport_viz /usr/local/bin/transport_viz \
+        && install -D -m 0644 build/config/statistics.xml /opt/atd/transport/statistics.xml \
+        && install -m 0644 LICENSE src/fastdds_transport_viz/third_party/fastdds_statistics_types_v3/NOTICE /opt/atd/transport/ \
+        && transport_viz --help >/dev/null \
+        && cd / && rm -rf /tmp/transport-viz; \
+    else \
+        test "${ATD_TRANSPORT_VIZ}" = off; \
+    fi
 COPY python/ /opt/atd/python/
 # entrypoint が動く前にも Fast DDS は loopback を使う。起動時に checkout の設定を適用する。
 RUN bash /opt/atd/scripts/configure-dds.sh

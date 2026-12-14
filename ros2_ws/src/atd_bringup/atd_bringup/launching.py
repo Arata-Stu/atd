@@ -2,6 +2,7 @@
 from pathlib import Path
 
 from atd_bringup.jetson_stats import jetson_stats_actions
+from atd_bringup.monitor_launch import monitoring_actions
 
 CAMERA_ARGUMENTS = ('enable_infra1', 'enable_infra2', 'enable_color', 'enable_depth',
                     'enable_accel', 'enable_gyro', 'infra_profile', 'color_profile',
@@ -228,4 +229,6 @@ def description(manual=False, localization=False, camera=True, autonomous=False,
         actions.append(Node(package='atd_vehicle_interface', executable='auto_drive', name='atd_auto_drive',
                             output='screen', parameters=[auto_params],
                             on_exit=[Shutdown(reason='自動走行の Pico 出力ノードが終了しました')]))
-    return LaunchDescription(actions)
+    profile = ('autonomous' if autonomous else 'localization' if localization else 'ftg' if ftg else
+               'joy-drive' if not camera else 'manual' if manual else 'd455')
+    return LaunchDescription([*monitoring_actions(profile), *actions])

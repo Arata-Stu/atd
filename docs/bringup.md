@@ -10,6 +10,8 @@
 
 引数なしでは fzf（未導入時は番号）で profile を選ぶ。Jetson の最初の画面は「手動走行・地図用の記録」「自動走行」「手動走行・自己位置確認」「設定・試験」。カメラのみ、カメラなしのDualSense手動、入力監視、bridge、ESC試験は「設定・試験」から選ぶ。どの profile も従来どおり名前で直接指定できる。
 
+通信・性能を計測する場合は構成選択後に Light などの監視モードを選ぶ。既定は OFF。直接起動は `./scripts/bringup.sh manual monitoring:=light`。Notebook の Studio で「ライブ → 通信・性能」を開く。[計測・保存・起動モード](communication_monitor.md)
+
 「自動走行」から「地図走行」「FTG評価」「FTG低速走行」を選ぶ。地図走行ではプロポ／DualSense、保存地図、走行ラインの順に選ぶ。`manual` / `d455` ではストリーム設定、`localization` では保存地図と走行ラインを選ぶ。
 
 | profile | 起動する処理 | 起動先 |

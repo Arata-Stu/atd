@@ -1,6 +1,6 @@
 import type { EmitterReport, RealSenseStatus } from './workspace_types';
 
-const streamNames: Record<string, string> = {
+export const streamNames: Record<string, string> = {
   infra1: '左 IR', infra2: '右 IR', color: 'RGB', accel: '加速度', gyro: 'ジャイロ', depth: 'Depth',
 };
 const levelNames = ['受信中', '不連続', '受信途絶', '待機中'];

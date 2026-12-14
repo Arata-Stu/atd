@@ -241,6 +241,8 @@ def host(args):
     launch.append('imu_frequency:=' + imu)
     if args.engine_dir:
         launch.append('engine_dir:=' + args.engine_dir)
+    if args.monitoring != 'off':
+        launch.append('monitoring:=' + args.monitoring)
     if args.web:
         launch.append('web:=true')
     if args.min_lookahead is not None:
@@ -305,6 +307,7 @@ def main():
     launch.add_argument('--engine-dir')
     launch.add_argument('--min-lookahead', type=float)
     launch.add_argument('--rviz', action='store_true')
+    launch.add_argument('--monitoring', choices=('off', 'light', 'diagnostic', 'trace'), default='off')
     launch.add_argument('--web', action='store_true')
     launch.add_argument('--tracking', choices=('vo', 'vio'), default='vo')
     launch.add_argument('--map-correction-source', choices=('cuvslam', 'vgl'), default='cuvslam')

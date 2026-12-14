@@ -1,3 +1,4 @@
+#include "atd_monitoring/monitor.hpp"
 #include <algorithm>
 #include <array>
 #include <cerrno>
@@ -346,7 +347,12 @@ public:
         }
       });
     plan_sub_ = create_subscription<Plan>("/planning/status", 10,
-      [this](Plan::ConstSharedPtr msg) {observe(std::move(msg));});
+      [this](Plan::ConstSharedPtr msg, const rclcpp::MessageInfo & info) {
+        auto scope = input_metric_.receive(msg->header.stamp, info, 0, msg->valid);
+        observe(std::move(msg));
+      });
+    input_metric_ = monitor_.add("speed_input", "receive", plan_sub_->get_topic_name());
+    output_metric_ = monitor_.add("speed", "publish", out_->get_topic_name());
     if (pid_.limit) {
       drive_sub_ = create_subscription<String>("/vehicle/auto_drive/status", 10,
         [this](String::ConstSharedPtr msg, const rclcpp::MessageInfo & info) {drive(*msg, sender(info));});
@@ -361,6 +367,9 @@ public:
   }
 
 private:
+  atd_monitoring::Monitor monitor_{*this};
+  atd_monitoring::Metric input_metric_, output_metric_;
+
   bool refresh()
   {
     next_check_ = Clock::now() + 1s;
@@ -648,7 +657,10 @@ private:
         tuned->forward_output_limited = result->forward_output_limited;
       }
     }
-    out_->publish(std::move(status));
+    {
+      auto scope = output_metric_.start(status->header.stamp, status->valid);
+      out_->publish(std::move(status));
+    }
     if (tuned) {tuned_->publish(std::move(tuned));}
   }
 

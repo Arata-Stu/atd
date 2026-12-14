@@ -1,3 +1,4 @@
+#include "atd_monitoring/monitor.hpp"
 #include "atd_ftg/planner.hpp"
 #include "atd_ftg/preview.hpp"
 
@@ -145,15 +146,25 @@ public:
         });
     }
     depth_sub_ = create_subscription<Image>(
-      "~/depth", sensor, [this](Image::ConstSharedPtr message) {depth_ = std::move(message);});
+      "~/depth", sensor, [this](Image::ConstSharedPtr message, const rclcpp::MessageInfo & info) {
+        auto scope = depth_metric_.receive(message->header.stamp, info, message->data.size());
+        depth_ = std::move(message);
+      });
     info_sub_ = create_subscription<CameraInfo>(
       "~/camera_info", sensor,
       [this](CameraInfo::ConstSharedPtr message) {calibration_ = std::move(message);});
     odometry_sub_ = create_subscription<Odometry>(
-      "~/odometry", sensor, [this](Odometry::ConstSharedPtr message) {odometry_ = std::move(message);});
+      "~/odometry", sensor, [this](Odometry::ConstSharedPtr message, const rclcpp::MessageInfo & info) {
+        auto scope = odom_metric_.receive(message->header.stamp, info);
+        odometry_ = std::move(message);
+      });
     target_ = create_publisher<Twist>("~/target_twist", 1);
     status_ = create_publisher<Status>("~/status", 1);
     preview_ = create_publisher<Status>("~/preview", sensor);
+    depth_metric_ = monitor_.add("ftg_depth", "receive", depth_sub_->get_topic_name());
+    odom_metric_ = monitor_.add("ftg_odom", "receive", odometry_sub_->get_topic_name());
+    update_metric_ = monitor_.add("ftg_update", "process");
+    target_metric_ = monitor_.add("ftg_target", "publish", target_->get_topic_name());
     timer_ = rclcpp::create_timer(
       get_clock(), std::chrono::duration<double>(1. / frequency),
       [this]() {update();}, nullptr, get_node_base_interface().get(),
@@ -161,6 +172,9 @@ public:
   }
 
 private:
+  atd_monitoring::Monitor monitor_{*this};
+  atd_monitoring::Metric depth_metric_, odom_metric_, update_metric_, target_metric_;
+
   CameraModel camera_model()
   {
     const auto time = rclcpp::Time(depth_->header.stamp, get_clock()->get_clock_type());
@@ -283,7 +297,10 @@ private:
     message.header.stamp = stamp;
     message.twist.linear.x = plan.speed;
     message.twist.angular.z = plan.speed * std::tan(plan.steering) / planner_->settings().wheelbase;
-    target_->publish(message);
+    {
+      auto scope = target_metric_.start(stamp, plan.state != "waiting_input");
+      target_->publish(message);
+    }
     // Record the decision before the preview is downsampled. Do not log every cycle.
     if (plan.speed <= 0.) {
       const auto now = std::chrono::steady_clock::now();
@@ -359,6 +376,7 @@ private:
 
   void update()
   {
+    auto scope = update_metric_.start();
     refresh_tuning();
     const auto now = get_clock()->now();
     auto wait = [&](const char * issue) {

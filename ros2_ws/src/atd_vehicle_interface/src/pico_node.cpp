@@ -1,3 +1,4 @@
+#include "atd_monitoring/monitor.hpp"
 #include "atd_vehicle_interface/calibration.hpp"
 #include "atd_vehicle_interface/serial.hpp"
 #include "telemetry_quality.hpp"
@@ -54,6 +55,7 @@ public:
     boot_id_ = std::to_string(std::chrono::system_clock::now().time_since_epoch().count()) + "-" + std::to_string(::getpid());
     telemetry_pub_ = create_publisher<atd_interfaces::msg::PicoTelemetry>(
       "vehicle/pico/telemetry", rclcpp::QoS(static_cast<std::size_t>(telemetry_depth)).reliable());
+    telemetry_metric_ = monitor_.add("pico_telemetry", "publish", telemetry_pub_->get_topic_name());
     status_pub_ = create_publisher<std_msgs::msg::String>("vehicle/pico/status", rclcpp::QoS(1).reliable());
     // 同一の mutually exclusive group 内で受理し、poll から応答する。受信処理は止めない。
     settings_service_ = create_service<Settings>("vehicle/pico/settings",
@@ -69,6 +71,9 @@ public:
   }
 
 private:
+  atd_monitoring::Monitor monitor_{*this};
+  atd_monitoring::Metric telemetry_metric_;
+
   std::string session() const {return boot_id_ + ":" + std::to_string(epoch_);}
   void respond(const Header & header, const std::string & error)
   {
@@ -315,6 +320,7 @@ private:
     message.rx0_rejected = sample->rx0_rejected;
     message.rx1_rejected = sample->rx1_rejected;
     message.rc_valid = rc_valid;
+    auto scope = telemetry_metric_.start(message.header.stamp);
     telemetry_pub_->publish(message);
   }
 

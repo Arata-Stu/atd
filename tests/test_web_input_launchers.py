@@ -38,6 +38,17 @@ class EntryTests(unittest.TestCase):
     def args(self):
         return self.output.read_bytes().decode().split('\0')[:-1]
 
+    def test_monitoring_mode_validation_and_profile(self):
+        for profile in ('ftg-eye', 'manual', 'localization', 'input', 'gazebo'):
+            result = self.invoke('bringup.sh', '--dry-run', profile, 'monitoring:=light')
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn('monitoring:=light', self.args())
+            if profile == 'ftg-eye':
+                self.assertIn('monitoring_profile:=ftg-eye', self.args())
+        for args in (('manual', 'monitoring:=debug'), ('manual', 'monitoring:=light', 'monitoring:=off'),
+                     ('bridge', 'monitoring:=light'), ('input', 'monitoring_config:=relative')):
+            self.assertNotEqual(self.invoke('bringup.sh', '--dry-run', *args).returncode, 0)
+
     def test_vehicle_profile_is_jetson_only_and_dry_run_delegates_without_launch(self):
         result = self.invoke('bringup.sh', 'input')
         self.assertNotEqual(result.returncode, 0)
@@ -339,6 +350,7 @@ class EntryTests(unittest.TestCase):
         picker.write_text('''#!/bin/sh
 IFS= read -r first
 case "$first" in
+    off*) cat >/dev/null; printf 'off\\n' ;;
     manual*) cat >/dev/null; printf 'autonomous\\n' ;;
     autonomous*)
         selected=$(printf '%s\\n' "$first"; cat)

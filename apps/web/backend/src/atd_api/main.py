@@ -488,6 +488,8 @@ def create_app(record_root=None, result_root=None, static_dir=None):
     app.include_router(map_library_router, prefix='/api')
     from .setup_progress import router as setup_progress_router
     app.include_router(setup_progress_router, prefix='/api')
+    from .monitoring import router as monitoring_router
+    app.include_router(monitoring_router, prefix='/api')
     from .live_input import router
     app.include_router(router, prefix='/api')
     from .parameter_presets import router as preset_router

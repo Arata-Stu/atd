@@ -1,3 +1,4 @@
+#include "atd_monitoring/monitor.hpp"
 #include "atd_planning/reference.hpp"
 #include "atd_planning/verify_assets.hpp"
 #include "atd_planning/reference_document.hpp"
@@ -90,7 +91,12 @@ public:
     }
     status_ = create_publisher<Status>("/planning/status", 10);
     input_ = create_subscription<Localization>("/localization/status", 10,
-      [this](Localization::ConstSharedPtr msg) {observe(std::move(msg));});
+      [this](Localization::ConstSharedPtr msg, const rclcpp::MessageInfo & info) {
+        auto scope = input_metric_.receive(msg->header.stamp, info, 0, msg->state == "tracking");
+        observe(std::move(msg));
+      });
+    input_metric_ = monitor_.add("planning_input", "receive", input_->get_topic_name());
+    output_metric_ = monitor_.add("plan", "publish", status_->get_topic_name());
     if (!selection_topic_.empty()) {
       if (selection_topic_ == "/atd/gazebo/reference_line") {selection_source_ = "atd_gazebo_control";}
       else if (selection_topic_ == "/vehicle/drive_tuning") {selection_source_ = "atd_auto_drive";}
@@ -111,6 +117,9 @@ public:
   }
 
 private:
+  atd_monitoring::Monitor monitor_{*this};
+  atd_monitoring::Metric input_metric_, output_metric_;
+
   struct Selection {Gid gid; std::string line; int64_t stamp;};
 
   void select_line(const std_msgs::msg::String & msg, const rclcpp::MessageInfo & info)
@@ -197,7 +206,10 @@ private:
         msg->trajectory_speeds_mps.push_back(speed);
       }
     }
-    status_->publish(std::move(msg));
+    {
+      auto scope = output_metric_.start(msg->header.stamp, msg->valid);
+      status_->publish(std::move(msg));
+    }
   }
 
   void invalidate(std::string_view reason)

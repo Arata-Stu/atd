@@ -1,0 +1,8 @@
+# /data/results/runs/monitoring に 1 Hz で保存。既存の記録は削除しない。
+reserve_mib: 512
+# 1 秒の集計窓ごとの観測用警告。走行制御には使わない。
+# 実車での許容値が未確定のため、数値の例は無効のままにしている。
+limits: {}
+# limits:
+#   pose_to_drive: {age_p99_ms: 40}
+#   ftg_depth: {min_hz: 28, duration_p99_ms: 10}

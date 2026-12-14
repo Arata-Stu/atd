@@ -1,3 +1,4 @@
+#include "atd_monitoring/monitor.hpp"
 #include <array>
 #include <atomic>
 #include <chrono>
@@ -77,6 +78,7 @@ public:
       image_names_[i] = declare_parameter(sides[i] + "_image", camera + "/image_rect_raw");
       info_names_[i] = declare_parameter(sides[i] + "_info", camera + "/camera_info");
       images_[i] = create_publisher<Image>(image_names_[i], rclcpp::SensorDataQoS().keep_last(12));
+      image_metrics_[i] = monitor_.add(i ? "bag_infra2" : "bag_infra1", "publish", images_[i]->get_topic_name());
       filter.topics.push_back(image_names_[i]);
       if (trace) {
         traces_[i] = create_publisher<Header>("~/" + sides[i] + "_published", rclcpp::QoS(256));
@@ -94,11 +96,13 @@ public:
     imu_name_ = declare_parameter<std::string>("imu_topic", "");
     if (!imu_name_.empty()) {
       imu_ = create_publisher<Imu>(imu_name_, rclcpp::SensorDataQoS().keep_last(512));
+      imu_metric_ = monitor_.add("bag_imu", "publish", imu_->get_topic_name());
       filter.topics.push_back(imu_name_);
     }
     depth_name_ = declare_parameter<std::string>("depth_topic", "");
     if (!depth_name_.empty()) {
       depth_ = create_publisher<Image>(depth_name_, rclcpp::SensorDataQoS().keep_last(12));
+      depth_metric_ = monitor_.add("bag_depth", "publish", depth_->get_topic_name());
       filter.topics.push_back(depth_name_);
     }
     rosbag2_storage::StorageOptions storage;
@@ -160,6 +164,9 @@ public:
   }
 
 private:
+  atd_monitoring::Monitor monitor_{*this};
+  atd_monitoring::Metric image_metrics_[2], depth_metric_, imu_metric_;
+
   bool connected() const
   {
     return images_[0]->get_intra_process_subscription_count() >= required_readers_ &&
@@ -192,7 +199,10 @@ private:
         auto image = read_sample<Image>(sample);
         std::unique_ptr<Header> notification;
         if (traces_[i]) { notification = std::make_unique<Header>(image->header); }
-        images_[i]->publish(std::move(image));
+        {
+          auto scope = image_metrics_[i].start({}, false, image->data.size());
+          images_[i]->publish(std::move(image));
+        }
         ++image_counts_[i];
         if (notification) { traces_[i]->publish(std::move(notification)); }
         return;
@@ -204,10 +214,14 @@ private:
       }
     }
     if (depth_ && sample.topic_name == depth_name_) {
-      depth_->publish(read_sample<Image>(sample));
+      auto image = read_sample<Image>(sample);
+      auto scope = depth_metric_.start({}, false, image->data.size());
+      depth_->publish(std::move(image));
       ++depth_count_;
     } else if (imu_ && sample.topic_name == imu_name_) {
-      imu_->publish(read_sample<Imu>(sample));
+      auto imu = read_sample<Imu>(sample);
+      auto scope = imu_metric_.start();
+      imu_->publish(std::move(imu));
       ++imu_count_;
     } else if (tf_ && sample.topic_name == tf_name_) {
       tf_->publish(read_sample<TF>(sample));

@@ -48,7 +48,7 @@ def fake_launch():
         'launch': module('launch', LaunchDescription=Description),
         'launch.actions': module('launch.actions', DeclareLaunchArgument=Action,
                                  GroupAction=Action, IncludeLaunchDescription=Action, LogInfo=Action,
-                                 OpaqueFunction=Action, SetLaunchConfiguration=Action, Shutdown=Shutdown),
+                                 OpaqueFunction=Action, SetLaunchConfiguration=Action, SetEnvironmentVariable=Action, Shutdown=Shutdown),
         'launch.conditions': module('launch.conditions', IfCondition=Action),
         'launch.launch_description_sources': module('launch.launch_description_sources',
                                                     PythonLaunchDescriptionSource=Action),
@@ -73,6 +73,24 @@ class CompositionTests(unittest.TestCase):
 
     def groups(self, manual):
         return [value for value in self.generate(manual) if hasattr(value, 'actions')]
+
+    def test_monitor_is_optional_and_environment_precedes_all_components(self):
+        from atd_bringup.launching import description
+        with fake_launch():
+            entities = description(manual=True).entities
+            context = {a.args[0]: a.default_value for a in entities if hasattr(a, 'default_value')}
+            setup = next(a for a in entities if hasattr(a, 'function'))
+            self.assertEqual(setup.function(context), [])
+            for mode in ('light', 'diagnostic', 'trace'):
+                config = Path(__file__).resolve().parents[1] / 'config/monitoring.yaml'
+                actions = setup.function(dict(context, monitoring=mode, monitoring_config=str(config)))
+                env = dict(a.args for a in actions[:-1])
+                self.assertEqual(env['ATD_MONITORING'], mode)
+                self.assertIn('ATD_MONITORING_SESSION', env)
+                self.assertEqual(actions[-1].executable, 'communication_monitor')
+                self.assertFalse(hasattr(actions[-1], 'on_exit'))
+                self.assertEqual(actions[-1].arguments[0], 'manual')
+            self.assertTrue(all(hasattr(a, 'default_value') for a in entities[:entities.index(setup)]))
 
     def test_gazebo_closed_loop_loads_saved_map_and_uses_only_simulated_actuators(self):
         path = Path(__file__).resolve().parents[1] / 'launch/gazebo_closed_loop.launch.py'
@@ -251,7 +269,7 @@ class CompositionTests(unittest.TestCase):
     def test_gazebo_profile_runs_only_stereo_vo_with_the_simulation_clock(self):
         path = Path(__file__).resolve().parents[1] / 'launch/gazebo.launch.py'
         with fake_launch():
-            clock, container = runpy.run_path(str(path))['generate_launch_description']().entities
+            *_, clock, container = runpy.run_path(str(path))['generate_launch_description']().entities
         self.assertEqual((clock.args[0], clock.default_value, clock.choices), ('use_sim_time', 'true', ['true']))
         tracker, source = container.composable_node_descriptions
         self.assertEqual(source.plugin, 'atd_sensors::GazeboSensorIngress')
@@ -281,7 +299,7 @@ class CompositionTests(unittest.TestCase):
     def test_bag_vslam_loads_the_mapper_component_for_live_visualization(self):
         path = Path(__file__).resolve().parents[1] / 'launch/bag_vslam.launch.py'
         with fake_launch():
-            limit, mode, frame, frequency, bag, rate, player, setup = runpy.run_path(str(path))['generate_launch_description']().entities
+            *_, limit, mode, frame, frequency, bag, rate, player, setup = runpy.run_path(str(path))['generate_launch_description']().entities
             context = {x.args[0]: x.default_value for x in (limit, mode, frame, frequency, bag, rate, player)}
             live, = setup.function(context)
             self.assertEqual(len(live.composable_node_descriptions), 1)
@@ -389,7 +407,7 @@ class CompositionTests(unittest.TestCase):
             entities = description(manual=True).entities
             defaults = {e.args[0]: e.default_value for e in entities if hasattr(e, 'default_value')}
             self.assertNotIn('map_id', defaults)
-            setup, = [e.function for e in entities if hasattr(e, 'function')]
+            setup, = [e.function for e in entities if hasattr(e, 'function') and e.function.__name__ == 'start_manual_camera']
             path = str(Path(directory) / 'rpm.json')
             context = dict(defaults, rpm_calibration_path=path)
             fallback, sensor_target, camera = setup(context)
@@ -450,7 +468,7 @@ class CompositionTests(unittest.TestCase):
             entities = description(manual=True).entities
             defaults = {e.args[0]: e.default_value for e in entities if hasattr(e, 'default_value')}
             self.assertEqual(defaults['recording_placement'], 'separate')
-            setup, = [e.function for e in entities if hasattr(e, 'function')]
+            setup, = [e.function for e in entities if hasattr(e, 'function') and e.function.__name__ == 'start_manual_camera']
             context = dict(defaults, propo='false')
             legacy_camera, = setup(dict(context, recording_placement='default', rpm_calibration_path=''))
             self.assertNotIn('target_container', dict(legacy_camera.actions[0].launch_arguments))
@@ -561,7 +579,7 @@ class CompositionTests(unittest.TestCase):
                     self.assertNotIn('receiverless', arguments)
                 self.assertEqual({k: (v.args[0].name, v.value_type) for k, v in params.items()}, expected)
                 if profile == 'manual':
-                    setup, = [e.function for e in entities if hasattr(e, 'function')]
+                    setup, = [e.function for e in entities if hasattr(e, 'function') and e.function.__name__ == 'start_manual_camera']
                     entities = [*entities, *setup(dict(rpm_calibration_path='', recording_placement='separate'))]
                 included = [e.actions[0].args[0].args[0] for e in entities if hasattr(e, 'actions')]
                 self.assertEqual(included.count('/share/atd_web_bridge/launch/input.launch.py'), 1)
@@ -573,7 +591,7 @@ class CompositionTests(unittest.TestCase):
         with fake_launch():
             entities = description(localization=True).entities
             context = {e.args[0]: e.default_value for e in entities if hasattr(e, 'default_value')}
-            planning = next(e.function for e in entities if hasattr(e, 'function'))
+            planning = next(e.function for e in entities if hasattr(e, 'function') and e.function.__name__ == 'planning')
             plan_arguments = lambda ctx: dict(planning(ctx)[0].actions[0].launch_arguments)
             self.assertEqual(float(plan_arguments(context)['horizon_m']), 2.)
             context['max_lookahead_m'] = '3.5'
@@ -624,7 +642,7 @@ class CompositionTests(unittest.TestCase):
             self.assertEqual(included['/share/atd_web_bridge/launch/input.launch.py']['ftg_tuning'], 'true')
             self.assertNotIn('map_id', arguments)
             self.assertFalse(any(getattr(e, 'package', None) == 'atd_vehicle_interface' for e in entities))
-            setup = next(e.function for e in entities if hasattr(e, 'function'))
+            setup = next(e.function for e in entities if hasattr(e, 'function') and e.function.__name__ == 'setup_ftg')
             calibration = {'pico_serial': '001', 'rpm_pulses_per_meter': 100.0}
             with patch('atd_localization.rpm_calibration.load_calibration', return_value=calibration):
                 fixed = setup(arguments)
@@ -682,7 +700,7 @@ class CompositionTests(unittest.TestCase):
         with fake_launch(), TemporaryDirectory() as directory:
             entities = runpy.run_path(str(launch))['generate_launch_description']().entities
             arguments = {e.args[0]: e.default_value for e in entities if hasattr(e, 'default_value')}
-            setup = next(e.function for e in entities if hasattr(e, 'function'))
+            setup = next(e.function for e in entities if hasattr(e, 'function') and e.function.__name__ == 'setup_ftg')
             with self.assertRaisesRegex(ValueError, '両方'):
                 setup({**arguments, 'ftg_target_speed_mps': '0.3'})
             config = Path(directory) / 'ftg.yaml'
@@ -772,7 +790,7 @@ class CompositionTests(unittest.TestCase):
             output.write_text('schema: atd.auto_drive.v1\nsteering: [{angle_deg: -21.9}, '
                               '{angle_deg: 0}, {angle_deg: 23}]\n')
             entities = runpy.run_path(str(root / 'launch/ftg.launch.py'))['generate_launch_description']().entities
-            setup = next(e.function for e in entities if hasattr(e, 'function'))
+            setup = next(e.function for e in entities if hasattr(e, 'function') and e.function.__name__ == 'setup_ftg')
             args = {e.args[0]: e.default_value for e in entities if hasattr(e, 'default_value')}
             args.update(vehicle_profile=str(layout), auto_calibration_path=str(output))
             drive = dict(args, ftg_target_speed_mps='0.3', ftg_throttle_max='0.08')
@@ -889,7 +907,7 @@ steering:
         self.assertIs(bridge['auto_calibration_path'], params['auto_calibration_path'].args[0])
         # Explicit map_id/line on the CLI bypasses the chooser. Validate the saved line before the writer starts.
         context = {**arguments, 'map_id': 'course_a', 'line': 'custom'}
-        planning = next(e.function for e in entities if hasattr(e, 'function'))
+        planning = next(e.function for e in entities if hasattr(e, 'function') and e.function.__name__ == 'planning')
         coords = [[0., 0.], [1., 0.]]
         route = dict(points=coords, profile=[[i, x, y, 0, 0, .2, 0] for i, (x, y) in enumerate(coords)])
         doc = json.dumps(dict(frame='map', closed=False, lines={'custom': route})).encode()

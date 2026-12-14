@@ -24,6 +24,9 @@ usage() {
   ftg-drive     地図なしFTGの低速走行（目標車速とスロットル上限を入力）
   esc-trial  ESC 試験用 bridge と Jetson の実行処理（既定 start_source:=ui、stop_source:=visual）
   gazebo     Notebook で Gazebo の /clock と左右画像を使ったステレオ Visual Odometry（use_sim_time:=true）
+  monitoring:=off|light|diagnostic|trace  通信・性能監視（既定 off。bridge・esc-trial を除く）
+  monitoring_discovery:=true  Light / Trace でも fastdds_transport_viz を使用
+  monitoring_config:=絶対パス  監視の閾値 YAML
   --configure D455設定TUIを明示して開く（対話端末専用）
   --list     現在の起動構成を表示
   --dry-run  起動せず予定を表示。構成省略時は input。Notebookでも利用可能
@@ -96,6 +99,7 @@ task_list=false
 task_configure=false
 task_gazebo_dds=
 task_launch_arguments=()
+task_menu=false
 while (($#)); do
     case "$1" in
         -h|--help) usage; exit 0 ;;
@@ -123,6 +127,7 @@ if [[ -z "$task_profile" ]]; then
         task_profile=input
     else
         [[ -t 0 && -t 1 ]] || fail '対話端末で起動するか、--list に表示される起動構成を指定してください'
+        task_menu=true
         task_profile="$(atd_bringup_choose "$task_current_host")" || exit 0
         [[ "$task_profile" != quit ]] || exit 0
     fi
@@ -138,9 +143,21 @@ IFS=$'\t' read -r task_host task_package task_launch task_setup <<< "$task_targe
 if ! $task_dry_run && [[ "$task_current_host" != "$task_host" ]]; then
     fail "${task_profile} は ${task_host} 上で起動してください"
 fi
+task_monitoring=
 task_emitter_seen=false
 for task_arg in ${task_launch_arguments[@]+"${task_launch_arguments[@]}"}; do
     case "$task_arg" in
+        monitoring:=*|monitoring_config:=*|monitoring_discovery:=*)
+            [[ "$task_profile" != bridge && "$task_profile" != esc-trial ]] || fail 'この構成は通信・性能監視に対応していません'
+            case "$task_arg" in
+                monitoring:=*)
+                    [[ -z "$task_monitoring" ]] || fail 'monitoring が重複しています'
+                    task_monitoring="${task_arg#*:=}"
+                    case "$task_monitoring" in off|light|diagnostic|trace) ;; *) fail 'monitoring は off / light / diagnostic / trace を指定してください' ;; esac ;;
+                monitoring_config:=/*|monitoring_discovery:=true|monitoring_discovery:=false) ;;
+                *) fail '監視設定は絶対パス、monitoring_discovery は true / false を指定してください' ;;
+            esac ;;
+        monitoring_profile:=*) fail 'monitoring_profile は自動設定されます' ;;
         use_sim_time:=[Tt][Rr][Uu][Ee]|use_sim_time:=1)
             [[ "$task_setup" == simulation ]] || fail 'use_sim_time:=true は Notebook の gazebo 構成で使用してください' ;;
         receiverless:=*)
@@ -244,6 +261,7 @@ elif [[ "$task_setup" == simulation ]]; then
     task_clock_set=false
     for task_arg in ${task_launch_arguments[@]+"${task_launch_arguments[@]}"}; do
         case "$task_arg" in
+            monitoring:=*|monitoring_config:=*|monitoring_discovery:=*) ;;
             use_sim_time:=true) $task_clock_set && fail 'use_sim_time が重複しています'; task_clock_set=true ;;
             use_sim_time:=*) fail 'gazebo 構成は /clock を使います（use_sim_time:=true）' ;;
             *:=*) fail "gazebo 構成で未対応の launch 引数: $task_arg" ;;
@@ -296,6 +314,17 @@ elif $task_use_setup; then
     task_command+=(ros run -- ros2 run atd_sensors d455_setup --bringup-profile "$task_profile" --)
 else
     task_command+=(ros run -- ros2 launch "$task_package" "$task_launch")
+fi
+if $task_menu && [[ -z "$task_monitoring" && "$task_profile" != bridge && "$task_profile" != esc-trial ]]; then
+    task_monitoring="$(atd_bringup_pick $'off\tOFF · 計測なし（既定）\nlight\tLight · 低負荷の集計・保存\ndiagnostic\tDiagnostic · DDS 統計も取得（負荷増）\ntrace\tTrace · ROS 2 イベントを記録（負荷増）' '通信・性能監視')" || exit 0
+    case "$task_monitoring" in
+        off) ;;
+        light|diagnostic|trace) task_launch_arguments+=("monitoring:=$task_monitoring") ;;
+        *) exit 0 ;;
+    esac
+fi
+if [[ -n "$task_monitoring" && "$task_monitoring" != off && "$task_launch" == ftg.launch.py ]]; then
+    task_launch_arguments+=("monitoring_profile:=$task_profile")
 fi
 if ((${#task_launch_arguments[@]})); then task_command+=("${task_launch_arguments[@]}"); fi
 exec "${task_command[@]}"

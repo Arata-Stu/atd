@@ -18,7 +18,7 @@ class BridgeUnavailable(RuntimeError):
 
 
 def gazebo_request(path: str, method: str, body: dict | None = None) -> dict:
-    if (method, path) not in {('GET', '/live/status'), ('POST', '/live/parameters')}:
+    if (method, path) not in {('GET', '/live/status'), ('GET', '/live/monitoring/status'), ('POST', '/live/parameters')}:
         raise BridgeUnavailable('Gazebo に対応していない操作です')
     nonce = uuid.uuid4().hex
     # Fixed loopback socket: no SSH, proxy, redirects or browser-supplied address.
@@ -81,15 +81,18 @@ sys.stdout.write(result.decode())
 '''
 
 
-# この接続で要求できるのはプロポ状態の GET のみ。毎回異なる nonce で新たに読む。
-PROPO_READER = r'''
+# 起動時に指定した状態 GET だけを許可する。毎回異なる nonce で新たに読む。
+STATUS_READER = r'''
 import http.client, json, sys
 port = int(sys.argv[1])
+path = sys.argv[2]
+if path not in ('/propo/status', '/live/monitoring/status'):
+    raise ValueError('Invalid status path')
 for line in sys.stdin:
     nonce = line.strip()
     conn = http.client.HTTPConnection('127.0.0.1', port, timeout=3)
     try:
-        conn.request('GET', '/propo/status', headers={'X-ATD-Request': nonce})
+        conn.request('GET', path, headers={'X-ATD-Request': nonce})
         data = conn.getresponse().read(2097153)
         if len(data) > 2097152:
             raise ValueError('Bridge response too large')
@@ -99,10 +102,11 @@ for line in sys.stdin:
 '''
 
 
-class _PropoSession:
+class _StatusSession:
     """監視中だけ SSH と Jetson の Python を再利用し、応答や設定変更はキャッシュしない。"""
 
-    def __init__(self):
+    def __init__(self, path):
+        self.path = path
         self.lock = threading.Lock()
         self.process = None
         self.timer = None
@@ -141,7 +145,7 @@ class _PropoSession:
         self.timer.start()
 
     def read(self, command, port, nonce):
-        target = (*command, 'python3 -u -c ' + shlex.quote(PROPO_READER) + ' ' + str(port))
+        target = (*command, 'python3 -u -c ' + shlex.quote(STATUS_READER) + ' ' + str(port) + ' ' + shlex.quote(self.path))
         with self.lock:
             try:
                 if self.process is None or self.process.poll() is not None or self.target != target:
@@ -160,7 +164,7 @@ class _PropoSession:
                 self.channel.sendall((nonce + '\n').encode())
                 raw = self.reader.readline(2097153)
                 if not raw.endswith(b'\n'):
-                    raise BridgeUnavailable('プロポ監視の SSH 接続が切れたか、応答が大きすぎます')
+                    raise BridgeUnavailable('状態監視の SSH 接続が切れたか、応答が大きすぎます')
                 result = bridge_response(raw, nonce, 'Jetson', environment='jetson')
                 self.channel.settimeout(3)
                 self.deadline = time.monotonic() + 15
@@ -171,11 +175,13 @@ class _PropoSession:
                 self._close()
                 if isinstance(exc, BridgeUnavailable):
                     raise
-                raise BridgeUnavailable('プロポ監視の SSH 接続を確認してください') from exc
+                raise BridgeUnavailable('状態監視の SSH 接続を確認してください') from exc
 
 
-_propo = _PropoSession()
+_propo = _StatusSession('/propo/status')
+_monitoring = _StatusSession('/live/monitoring/status')
 atexit.register(_propo.close)
+atexit.register(_monitoring.close)
 
 
 def request(connection: dict, path: str, method: str = 'GET', body: dict | None = None) -> dict:
@@ -191,7 +197,7 @@ def request(connection: dict, path: str, method: str = 'GET', body: dict | None 
         raise BridgeUnavailable('Bridge port が不正です')
     nonce = uuid.uuid4().hex
     command = ['ssh', '-T']
-    if path == '/live/status':
+    if path in ('/live/status', '/live/monitoring/status'):
         # 速度・PWM 履歴の JSON は同じフィールドが多く、Wi-Fi の転送量を抑えられる。
         command.append('-C')
     command.extend(['-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes',
@@ -199,6 +205,8 @@ def request(connection: dict, path: str, method: str = 'GET', body: dict | None 
                     '-o', 'ServerAliveCountMax=1', '-p', str(port), f'{user}@{host}'])
     if path == '/propo/status' and method == 'GET' and body is None:
         return _propo.read(command, bridge_port, nonce)
+    if path == '/live/monitoring/status' and method == 'GET' and body is None:
+        return _monitoring.read(command, bridge_port, nonce)
     command.append('python3 -c ' + shlex.quote(REMOTE))
     try:
         result = subprocess.run(command, input=json.dumps(dict(port=bridge_port, path=path,

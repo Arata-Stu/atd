@@ -32,6 +32,7 @@ iproute2
 procps
 htop
 tcpdump
+lttng-tools
 
 # ROS 2 / ament / component
 ros-lyrical-ament-cmake-auto

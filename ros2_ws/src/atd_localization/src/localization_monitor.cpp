@@ -1,3 +1,4 @@
+#include "atd_monitoring/monitor.hpp"
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -116,6 +117,8 @@ public:
       [this](const Diagnostics & msg, const rclcpp::MessageInfo & info) {on_diagnostic(msg, info);});
     odometry_ = create_subscription<Odometry>("/visual_slam/tracking/odometry", rclcpp::SensorDataQoS(),
       [this](const Odometry & msg, const rclcpp::MessageInfo & info) {on_odometry(msg, info);});
+    vo_metric_ = monitor_.add("vo_odom", "receive", odometry_->get_topic_name());
+    status_metric_ = monitor_.add("localization_status", "publish", output_->get_topic_name());
     transforms_ = create_subscription<Transforms>("/tf", rclcpp::SensorDataQoS(),
       [this](const Transforms & msg, const rclcpp::MessageInfo & info) {on_transform(msg, info);});
     for (std::size_t side = 0; side < cameras_.size(); ++side) {
@@ -139,6 +142,9 @@ public:
   }
 
 private:
+  atd_monitoring::Monitor monitor_{*this};
+  atd_monitoring::Metric vo_metric_, status_metric_;
+
   template<typename T>
   T fixed(const std::string & key, const T & fallback)
   {
@@ -215,6 +221,7 @@ private:
 
   void on_odometry(const Odometry & msg, const rclcpp::MessageInfo & info)
   {
+    auto scope = vo_metric_.receive(msg.header.stamp, info);
     if (msg.header.frame_id != odom_frame_ || msg.child_frame_id != base_frame_ ||
       !source("VO", info))
     {
@@ -262,6 +269,7 @@ private:
       const double nan = std::numeric_limits<double>::quiet_NaN();
       p.x = p.y = p.z = q.x = q.y = q.z = q.w = msg.speed_mps = msg.yaw_rate_rps = nan;
     }
+    auto scope = status_metric_.start(msg.header.stamp, msg.state == "tracking");
     output_->publish(msg);
   }
 

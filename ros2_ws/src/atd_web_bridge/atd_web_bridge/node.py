@@ -659,6 +659,12 @@ class BridgeNode(ObservationNode):
             self.cache.put('gazebo_hold', sample)
 
     def dispatch(self, path, method, body):
+        if path == '/live/monitoring/status' and method == 'GET':
+            from .monitor_archive import status
+            expected = os.environ.get('ATD_MONITORING_SESSION', '')
+            if self.identity['environment'] == 'gazebo' and not expected:
+                return dict(connected=False, message='Gazebo の監視を有効にしてください', frame=None)
+            return status(expected=expected)
         # Snapshots share their own lock because a read can expire history. Configuration
         # and service calls stay serialized while ROS waits leave observations available.
         lock = self.observation_lock if method == 'GET' and path in OBSERVATION_PATHS else self.operation_lock

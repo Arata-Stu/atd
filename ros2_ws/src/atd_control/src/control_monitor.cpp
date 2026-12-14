@@ -1,3 +1,4 @@
+#include "atd_monitoring/monitor.hpp"
 #include "atd_control/pure_pursuit.hpp"
 #include "atd_control/speed_controller.hpp"
 #include "atd_vehicle_description/profile.hpp"
@@ -109,7 +110,12 @@ public:
         }, verified_input);
     }
     plan_sub_ = create_subscription<Plan>("/planning/status", 10,
-        [this](Plan::ConstSharedPtr source) {observe(std::move(source));});
+      [this](Plan::ConstSharedPtr source, const rclcpp::MessageInfo & info) {
+        auto scope = input_metric_.receive(source->header.stamp, info, 0, source->valid);
+        observe(std::move(source));
+      });
+    input_metric_ = monitor_.add("steering_input", "receive", plan_sub_->get_topic_name());
+    output_metric_ = monitor_.add("steering", "publish", status_->get_topic_name());
     timer_ = create_wall_timer(100ms, [this]() {
         resolve_tuning();
         const auto problem = issue();
@@ -118,6 +124,9 @@ public:
   }
 
 private:
+  atd_monitoring::Monitor monitor_{*this};
+  atd_monitoring::Metric input_metric_, output_metric_;
+
   bool tuning_matches(const auto & msg) const
   {
     return route_ && stamp_ns(msg) > tuning_stamp_ && *route_ == route(msg);
@@ -264,7 +273,10 @@ private:
       data->status = *message;
       tuned_->publish(std::move(data));
     }
-    status_->publish(std::move(message));
+    {
+      auto scope = output_metric_.start(message->header.stamp, message->valid);
+      status_->publish(std::move(message));
+    }
   }
 
   Lookahead lookahead_;

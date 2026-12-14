@@ -380,6 +380,7 @@ public:
       requested = active = false;
       return trip(board, "操作権スイッチの HOST 許可が解除されました", wall, steady);
     }
+    dispatch_stamp = stamp;
     last_drive_expires_ = expires;
     switching_ = false;
     return "低速前進の自動走行中";
@@ -388,6 +389,7 @@ public:
   std::string map_id, line;
   double max_speed, speed_ceiling;
   std::optional<std::pair<int64_t, int64_t>> host_since;
+  int64_t dispatch_stamp{};  // Observed pose of the last successful drive() in this tick.
   bool rc_seen{}, active{}, requested{};
   std::string fault;
   std::optional<Stop> last_stop;

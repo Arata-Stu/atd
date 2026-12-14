@@ -1,5 +1,6 @@
 #pragma once
 
+#include "atd_monitoring/monitor.hpp"
 #include "auto_calibration.hpp"
 #include "auto_gate.hpp"
 #include "joy_modes.hpp"
@@ -207,10 +208,14 @@ public:
           modes_->receive(*message, wall_ns(), steady_ns());
         }, verified_input);
     }
+    drive_metric_ = monitor_.add("pose_to_drive", "output");
     timer_ = create_wall_timer(20ms, [this]() {tick();});
   }
 
 private:
+  atd_monitoring::Monitor monitor_{*this};
+  atd_monitoring::Metric drive_metric_;
+
   template<typename Message>
   typename rclcpp::Subscription<Message>::SharedPtr subscribe(Kind kind, const char * topic)
   {
@@ -449,7 +454,9 @@ private:
     const auto wall = wall_ns(), steady = steady_ns();
     std::string reason;
     try {
+      gate_->dispatch_stamp = 0;
       reason = update(wall, steady);
+      if (gate_->dispatch_stamp) {drive_metric_.output(gate_->dispatch_stamp);}
     } catch (const std::exception & error) {
       close();
       next_open_ = steady + 1000000000;

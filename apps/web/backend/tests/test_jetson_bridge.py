@@ -5,7 +5,7 @@ import sys
 import unittest
 from unittest.mock import patch
 
-from atd_api.jetson_bridge import BridgeUnavailable, REMOTE, _PropoSession, request
+from atd_api.jetson_bridge import BridgeUnavailable, REMOTE, _StatusSession, request
 
 
 class JetsonAdapterTests(unittest.TestCase):
@@ -19,7 +19,7 @@ for line in sys.stdin:
     print(json.dumps(dict(identity=dict(schema='atd.web_bridge.v1', environment='jetson', instance_id='test'),
         request_id='wrong' if nonce=='bad' else nonce, data=dict(sample=nonce))), flush=True)
 """
-        session = _PropoSession()
+        session = _StatusSession('/propo/status')
         self.addCleanup(session.close)
         spawn = subprocess.Popen
         with patch('atd_api.jetson_bridge.subprocess.Popen',
@@ -34,6 +34,13 @@ for line in sys.stdin:
                 session.read(['ssh', 'two'], 8791, 'bad')
             self.assertIsNone(session.process)
             self.assertEqual(mock.call_count, 3)
+
+    def test_monitor_session_uses_fixed_readonly_path(self):
+        with patch('atd_api.jetson_bridge._monitoring.read') as read:
+            request(self.connection, '/live/monitoring/status')
+            command = read.call_args.args[0]
+            self.assertIn('StrictHostKeyChecking=yes', command)
+            self.assertIn('-C', command)
 
     def test_calibration_never_uses_the_observation_session(self):
         with patch('atd_api.jetson_bridge._propo.read') as read, \

@@ -1,3 +1,4 @@
+#include "atd_monitoring/monitor.hpp"
 #include <array>
 #include <cerrno>
 #include <chrono>
@@ -57,10 +58,18 @@ public:
   : Node("gazebo_sensor_ingress", options) {
     const auto * domain = std::getenv("ROS_DOMAIN_ID");
     endpoint_ = "atd-gazebo-sensors-v1-" + std::to_string(domain ? std::stoul(domain) : 0);
+    image_metrics_[0] = monitor_.add("gazebo_infra1", "publish", "/camera/camera/infra1/image_rect_raw");
+    image_metrics_[1] = monitor_.add("gazebo_infra2", "publish", "/camera/camera/infra2/image_rect_raw");
+    imu_metrics_[0] = monitor_.add("gazebo_imu", "publish", "/camera/camera/imu");
+    imu_metrics_[1] = monitor_.add("gazebo_gyro", "publish", "/camera/camera/gyro/sample");
+    imu_metrics_[2] = monitor_.add("gazebo_accel", "publish", "/camera/camera/accel/sample");
     timer_ = create_wall_timer(1ms, [this] { receive(); });
   }
 
 private:
+  atd_monitoring::Monitor monitor_{*this};
+  atd_monitoring::Metric image_metrics_[2], imu_metrics_[3];
+
   void connect_to_gazebo() {
     next_attempt_ = std::chrono::steady_clock::now() + 250ms;
     int socket_type = SOCK_SEQPACKET;
@@ -128,11 +137,14 @@ private:
       if (pread(fd, image->data.data(), size, 0) != static_cast<ssize_t>(size)) {
         throw std::runtime_error("共有メモリの画像を読み込めません");
       }
+      auto scope = image_metrics_[channel].start({}, false, size);
       images_[channel]->publish(std::move(image));
     } else if (channel < 4 && fd < 0) {
       cameras_[channel - 2]->publish(decode<CameraInfo>(bytes, length));
     } else if (channel >= 4 && channel < 7 && fd < 0 && imu_[channel - 4]) {
-      imu_[channel - 4]->publish(decode<Imu>(bytes, length));
+      auto imu = decode<Imu>(bytes, length);
+      auto scope = imu_metrics_[channel - 4].start();
+      imu_[channel - 4]->publish(std::move(imu));
     } else {
       throw std::runtime_error("Gazebo センサー channel またはファイル記述子が不正です");
     }

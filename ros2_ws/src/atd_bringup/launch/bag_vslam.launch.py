@@ -28,7 +28,9 @@ def _container(context):
 
 
 def generate_launch_description():
+    from atd_bringup.monitor_launch import monitoring_actions
     return LaunchDescription([
+        *monitoring_actions('replay'),
         DeclareLaunchArgument('slam_max_map_size', default_value='0',
                               description='SLAM 地図に保持する姿勢数の上限。0 は無制限。'),
         DeclareLaunchArgument('tracking_mode', default_value='0', choices=['0', '1', '2']),

@@ -1,13 +1,16 @@
 #include "atd_recording/native_session.hpp"
+#include "atd_monitoring/monitor.hpp"
 #include "atd_recording/core.hpp"
 #include "atd_recording/file_checks.hpp"
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <exception>
 #include <filesystem>
 #include <fstream>
 #include <mutex>
+#include <optional>
 #include <thread>
 
 #include "rclcpp/executors/single_threaded_executor.hpp"
@@ -35,13 +38,24 @@ public:
 class StereoCountingWriter : public rosbag2_cpp::writers::SequentialWriter
 {
 public:
+  explicit StereoCountingWriter(bool trace) : trace_(trace) {}
+
+  void monitor(atd_monitoring::Monitor & monitor)
+  {
+    left_ = monitor.add("recorder_infra1", "process", kInfra1ImageTopic);
+    right_ = monitor.add("recorder_infra2", "process", kInfra2ImageTopic);
+  }
+
   void write(std::shared_ptr<const rosbag2_storage::SerializedBagMessage> message) override
   {
     // The existing recorder subscription reaches this before SequentialWriter queues the message.
-    if (message && message->topic_name == kInfra1ImageTopic) {
-      infra1_.push_back(message->recv_timestamp);
-    } else if (message && message->topic_name == kInfra2ImageTopic) {
-      infra2_.push_back(message->recv_timestamp);
+    if (message && (message->topic_name == kInfra1ImageTopic || message->topic_name == kInfra2ImageTopic)) {
+      const bool left = message->topic_name == kInfra1ImageTopic;
+      if (trace_) {(left ? infra1_ : infra2_).push_back(message->recv_timestamp);}
+      // Serialized bytes already supplied by rosbag2. Write may only enqueue in cache.
+      const auto bytes = message->serialized_data ? message->serialized_data->buffer_length : 0;
+      auto scope = (left ? left_ : right_).start({}, false, bytes);
+      return SequentialWriter::write(std::move(message));
     }
     SequentialWriter::write(std::move(message));
   }
@@ -62,6 +76,8 @@ public:
   }
 
 private:
+  bool trace_;
+  atd_monitoring::Metric left_, right_;
   std::vector<int64_t> infra1_, infra2_;
 };
 
@@ -98,9 +114,13 @@ public:
       record.topic_qos_profile_overrides.insert_or_assign(topic,
         rclcpp::QoS(100).reliable().transient_local());
     }
-    if (options.trace_stereo_receives) {
-      auto writer = std::make_unique<StereoCountingWriter>();
-      stereo_trace_ = writer.get();  // Owned by writer_.
+    StereoCountingWriter * stereo = nullptr;
+    const bool measure_stereo = atd_monitoring::Monitor::enabled() &&
+      std::find(options.topics.begin(), options.topics.end(), kInfra1ImageTopic) != options.topics.end();
+    if (options.trace_stereo_receives || measure_stereo) {
+      auto writer = std::make_unique<StereoCountingWriter>(options.trace_stereo_receives);
+      stereo = writer.get();  // Owned by writer_.
+      if (options.trace_stereo_receives) {stereo_trace_ = stereo;}
       writer_ = std::make_shared<rosbag2_cpp::Writer>(std::move(writer));
     } else {
       writer_ = std::make_shared<rosbag2_cpp::Writer>();
@@ -110,6 +130,7 @@ public:
     node_options.arguments({"--ros-args", "-r", "__ns:=/atd_recording_internal/s" + instance});
     // This overload does NOT record in the constructor. Public record() has no bool return.
     recorder_ = std::make_shared<Recorder>(writer_, storage, record, "native_recorder", node_options);
+    if (measure_stereo) {stereo->monitor(monitor_.emplace(*recorder_));}
     recorder_->set_on_start_recording_callback([this]() {started_.store(true);});
     rclcpp::ExecutorOptions executor_options;
     executor_options.context = context;
@@ -169,6 +190,7 @@ private:
   std::shared_ptr<rosbag2_cpp::Writer> writer_;
   StereoCountingWriter * stereo_trace_{};
   std::shared_ptr<Recorder> recorder_;
+  std::optional<atd_monitoring::Monitor> monitor_;
   std::unique_ptr<rclcpp::executors::SingleThreadedExecutor> executor_;
   std::thread spin_thread_;
   std::atomic_bool started_{false}, spin_exited_{false}, stop_spin_{false};

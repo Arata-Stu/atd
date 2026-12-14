@@ -34,6 +34,7 @@ usage() {
   --engine-dir 相対パス  closed-loop の VGL engine を明示する場合の results からの相対パス
   --min-lookahead m   closed-loop の Pure Pursuit 最短先読み距離を指定
   --rviz / --no-rviz  closed-loop を RViz で表示（既定 OFF）。ftg-3d は Depth・障害物・選択軌道を表示
+  --monitoring MODE   地図 closed-loop の通信・性能監視 off|light|diagnostic|trace
   --web               closed-loop を Notebook の Web UI「ライブ」から観測・調整する
   --laps N            全周を N 周走行。closed-loop と serve は 0 で無制限（Ctrl+C で終了）
                       動画・bag・地図作成は1以上。run では動画が対象
@@ -91,6 +92,7 @@ engine_dir=
 min_lookahead=
 rviz=false
 web=false
+monitoring=off
 if [[ "$action" = closed-loop ]]; then resolution=; camera_hz=30; fi
 sim_args=()
 while (( $# )); do
@@ -136,6 +138,11 @@ while (( $# )); do
             [[ "$action" = closed-loop ]] || fail "$1 は closed-loop で指定してください"
             if [[ "$1" = --rviz ]]; then rviz=true; else rviz=false; fi
             shift ;;
+        --monitoring)
+            map_only_option="$1"
+            [[ "$action" = closed-loop ]] || fail "$1 は closed-loop で指定してください"
+            case "${2:-}" in off|light|diagnostic|trace) monitoring="$2" ;; *) fail '監視モードが不正です' ;; esac
+            shift 2 ;;
         --web)
             map_only_option="$1"
             [[ "$action" = closed-loop ]] || fail "$1 は closed-loop で指定してください"
@@ -376,6 +383,7 @@ run_mode() {
             if [[ -n "$vgl_frequency" ]]; then job+=(--vgl-frequency "$vgl_frequency"); fi
             if [[ -n "$full_throttle_speed" ]]; then job+=(--full-throttle-speed "$full_throttle_speed"); fi
             if $rviz; then job+=(--rviz); fi
+            if [[ "$monitoring" != off ]]; then job+=(--monitoring "$monitoring"); fi
             if $web; then
                 job+=(--web)
                 printf 'Web UI「ライブ」で観測先 Gazebo を選択  http://127.0.0.1:8766/#live\n'

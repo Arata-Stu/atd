@@ -5,6 +5,7 @@
   <maintainer email="carbuncle01@users.noreply.github.com">carbuncle01</maintainer>
   <license>Apache-2.0</license>
   <buildtool_depend>ament_cmake_auto</buildtool_depend>
+  <depend>atd_monitoring</depend>
   <depend>rclcpp</depend><depend>rclcpp_components</depend>
   <depend>rcl_interfaces</depend><depend>atd_interfaces</depend><depend>std_msgs</depend>
   <depend>rosbag2_transport</depend><depend>rosbag2_cpp</depend><depend>rosbag2_storage</depend>

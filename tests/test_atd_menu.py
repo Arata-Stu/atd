@@ -435,7 +435,7 @@ exit 130
         self.menu(picks=['ros2-build', 'all', 'quit'], keys=b'8\n')
         self.assert_call('build.sh', '--package-workers', '8')
         self.menu(picks=['ros2-build', 'all', 'quit'], keys=b'\n')
-        self.assert_call('build.sh', '--package-workers', '1')
+        self.assert_call('build.sh', '--package-workers', '8')
         self.menu(picks=['ros2-build', 'all', 'quit'], keys=b'q\n')
         self.assertFalse(self.calls.exists())
 
@@ -443,7 +443,7 @@ exit 130
         for target, flags in (('all', ()), ('full', ('--full',))):
             with self.subTest(target=target):
                 self.menu(picks=['ros2-build', target, 'quit'], keys=b'\n', MENU_TEST_HOST='jetson')
-                self.assert_call('build.sh', *flags, '--jobs', '2')
+                self.assert_call('build.sh', *flags, '--package-workers', '4')
         self.menu(picks=['ros2-build', 'all', 'quit'], keys=b'3\n', MENU_TEST_HOST='jetson')
         self.assert_call('build.sh', '--package-workers', '3')
 

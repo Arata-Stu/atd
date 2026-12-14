@@ -264,25 +264,18 @@ run_from_menu() {
     [[ "$action" != back ]] || return 0
     case "$key/$action" in
         ros2-build/*)
-            local workers
+            local workers default_workers=8
+            if [[ "$host" = jetson ]]; then default_workers=4; fi
             case "$action" in
                 all) ;;
                 full) set -- "$@" --full ;;
                 *) set -- "$@" --packages-up-to "$action" ;;
             esac
             while true; do
-                if [[ "$host" = jetson ]]; then
-                    printf 'Enter でパッケージ内 2 並列、数値で同時ビルドするパッケージ数を指定、q で戻る > ' >&2
-                else
-                    printf '同時にビルドするパッケージ数（Enter で 1、q で戻る）> ' >&2
-                fi
+                printf '同時にビルドするパッケージ数（Enter で %s、q で戻る）> ' "$default_workers" >&2
                 IFS= read -r workers || return 0
                 [[ "$workers" != q ]] || return 0
-                if [[ "$host" = jetson && -z "$workers" ]]; then
-                    "$@" --jobs 2
-                    return
-                fi
-                workers="${workers:-1}"
+                workers="${workers:-$default_workers}"
                 if [[ "$workers" =~ ^[1-9][0-9]*$ ]]; then break; fi
                 printf '正の整数を入力してください。\n' >&2
             done

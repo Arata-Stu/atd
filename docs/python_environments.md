@@ -57,7 +57,9 @@ TUI・CLI とも `--symlink-install` と `CMAKE_BUILD_TYPE=Release` が既定。
 | `atd build --packages-up-to atd_localization --cmake-args -DATD_BUILD_OFFLINE_TOOLS=ON` | NDT 比較やステレオ bag 入力が必要な場合に、依存先を含めて再生用ツールもビルドする |
 | `atd build --packages-up-to atd_monitoring --cmake-args -DBUILD_TESTING=ON` | 通信監視のテストもビルドする |
 
-Jetson は通常・全機能とも `--jobs 2` が既定。メモリに余裕がなければ `--jobs 1` に下げる。メニューでの数値入力は `--package-workers N` に相当し、最大 N パッケージを各 1 ジョブで処理する。`--jobs`、`--package-workers`、colcon の `--executor` / `--parallel-workers` を明示した場合は自動の並列指定を加えない。
+メニューで並列数を入力せず Enter を押すと、Jetson は最大 4 パッケージ、Notebook は最大 8 パッケージを各 1 ジョブでビルドする。数値を入力すると `--package-workers N` として同時処理数を変更できる。
+
+コマンドを直接実行するときは Jetson の通常・全機能とも `--jobs 2` が既定。メモリに余裕がなければ `--jobs 1` に下げる。`--jobs`、`--package-workers`、colcon の `--executor` / `--parallel-workers` を明示した場合は自動の並列指定を加えない。
 
 車載用・全機能の切り替えは今回選択したパッケージに適用する。毎回の `--cmake-args` による明示指定を優先する。CUDA NDT の有効化や cuNDT のパスを明示するとオフライン処理も有効になる。通常の車載ビルドに戻しても、以前の実行ファイルやテスト結果は自動削除しない。Jetson の `atd replay ndt` は現在のビルド設定を確認し、再生機能を省略した場合はビルド方法を表示する。
 

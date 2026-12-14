@@ -44,10 +44,13 @@ usage() {
     scripts/bringup.sh localization line:=custom
     scripts/bringup.sh localization lookahead_time_s:=0.5 max_lookahead_m:=2.0
     scripts/bringup.sh autonomous
+    scripts/bringup.sh ftg-floor-imu ftg_emitter:=true
     scripts/bringup.sh autonomous map_id:=course_a line:=centerline max_speed_mps:=0.4
     scripts/bringup.sh input recording:=false
     scripts/bringup.sh gazebo
 
+FTG は対話端末かつ launch 引数なしなら D455 の IR エミッターを選べます。
+ftg_emitter:=true|false で今回のみ ON/OFF を指定できます（既定 OFF）。地図走行・記録用の設定は変わりません。
 d455/manual は対話端末かつlaunch引数なしなら設定TUIへ進みます。
 manual の設定TUIでは「記録プロファイル」を選べます。
 launch引数あり・非TTYでは保存設定/指定値で直接起動し、--configureで明示編集できます。
@@ -133,6 +136,7 @@ IFS=$'\t' read -r task_host task_package task_launch task_setup <<< "$task_targe
 if ! $task_dry_run && [[ "$task_current_host" != "$task_host" ]]; then
     fail "${task_profile} は ${task_host} 上で起動してください"
 fi
+task_emitter_seen=false
 for task_arg in ${task_launch_arguments[@]+"${task_launch_arguments[@]}"}; do
     case "$task_arg" in
         use_sim_time:=[Tt][Rr][Uu][Ee]|use_sim_time:=1)
@@ -140,6 +144,13 @@ for task_arg in ${task_launch_arguments[@]+"${task_launch_arguments[@]}"}; do
         receiverless:=*)
             [[ "$task_profile" == joy-drive ]] || fail 'receiverless は joy-drive 構成で使用してください'
             [[ "$task_arg" == receiverless:=true || "$task_arg" == receiverless:=false ]] || fail 'receiverless は true または false を指定してください' ;;
+        ftg_emitter:=*)
+            [[ "$task_launch" == ftg.launch.py ]] || fail 'ftg_emitter は FTG 構成で使用してください'
+            $task_emitter_seen && fail 'ftg_emitter が重複しています'
+            [[ "$task_arg" == ftg_emitter:=true || "$task_arg" == ftg_emitter:=false ]] || fail 'ftg_emitter は true または false を指定してください'
+            task_emitter_seen=true ;;
+        emitter_enabled:=*|depth_module.emitter_enabled:=*)
+            fail 'エミッターは FTG 構成で ftg_emitter:=true または false を指定してください' ;;
         ftg_floor_imu:=*)
             case "$task_profile" in
                 ftg|ftg-depth|ftg-scan|ftg-eye|ftg-drive|ftg-drive-depth|ftg-drive-eye) ;;
@@ -160,6 +171,11 @@ for task_arg in ${task_launch_arguments[@]+"${task_launch_arguments[@]}"}; do
             [[ "$task_setup" == ftg-drive ]] || fail '目標車速とスロットル上限は ftg-drive 構成で指定してください' ;;
     esac
 done
+if ! $task_dry_run && ! $task_configure && [[ "$task_launch" == ftg.launch.py && -t 0 && -t 1 ]] &&
+    ((${#task_launch_arguments[@]} == 0)); then
+    task_emitter="$(atd_bringup_choose_ftg_emitter)" || exit 0
+    case "$task_emitter" in true|false) task_launch_arguments+=("ftg_emitter:=$task_emitter") ;; *) exit 0 ;; esac
+fi
 case "$task_profile" in
     ftg-floor-imu) task_launch_arguments+=(ftg_eye_level:=true ftg_floor_imu:=true) ;;
     ftg-eye|ftg-drive-eye) task_launch_arguments+=(ftg_eye_level:=true) ;;

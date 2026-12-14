@@ -423,6 +423,7 @@ class CompositionTests(unittest.TestCase):
         camera, vehicle, inputs = [dict(group.actions[0].launch_arguments) for group in self.groups(True)]
         self.assertEqual(camera['config'].name, 'camera_config')
         self.assertEqual(camera['serial'].name, 'camera_serial')
+        self.assertEqual(camera['emitter_enabled'], 'false')
         self.assertEqual(camera['target_container'], '/atd_recording_camera_container')
         self.assertNotIn('profile', camera)
         self.assertEqual(vehicle['config'].name, 'vehicle_config')
@@ -585,6 +586,8 @@ class CompositionTests(unittest.TestCase):
             '/share/atd_web_bridge/launch/input.launch.py', '/share/atd_localization/launch/localization.launch.py',
             '/share/atd_planning/launch/planning.launch.py', '/share/atd_control/launch/control.launch.py'])
         self.assertEqual(dict(included[0].launch_arguments)['target_container'], '/atd_localization_container')
+        self.assertEqual(dict(included[0].launch_arguments)['emitter_enabled'], 'false')
+        self.assertNotIn('ftg_emitter', context)
         self.assertEqual({k: v.name for k, v in included[-3].launch_arguments},
                          {k: k for k in ('map_id', 'results_root', 'engine_dir', 'map_correction_source', 'vgl_frequency',
                                          'rpm_pulses_per_meter', 'rpm_calibration_path', 'rpm_gyro_topic')})
@@ -615,6 +618,8 @@ class CompositionTests(unittest.TestCase):
             for stream in ('enable_infra1', 'enable_infra2', 'enable_depth', 'enable_gyro'):
                 self.assertEqual(camera[stream], 'true')
             self.assertEqual(camera['target_container'], '/atd_ftg_container')
+            self.assertEqual(camera['emitter_enabled'].perform(arguments), 'false')
+            self.assertEqual(camera['emitter_enabled'].perform(dict(arguments, ftg_emitter='true')), 'true')
             self.assertEqual(included['/share/atd_web_bridge/launch/input.launch.py']['ftg_tuning'], 'true')
             self.assertNotIn('map_id', arguments)
             self.assertFalse(any(getattr(e, 'package', None) == 'atd_vehicle_interface' for e in entities))
@@ -632,7 +637,8 @@ class CompositionTests(unittest.TestCase):
                 self.assertEqual(planner.parameters[-1], {'depth_preview': True})
                 self.assertEqual(arguments['ftg_depth_filter'], 'false')
                 self.assertEqual(arguments['ftg_floor_imu'], 'false')
-                compare = setup(dict(arguments, ftg_floor_imu='true'))
+                compare = setup(dict(arguments, ftg_floor_imu='true', ftg_emitter='true'))
+                self.assertTrue(any('エミッター起動要求 ON' in getattr(item, 'msg', '') for item in compare))
                 self.assertIn(('enable_accel', 'true'), [item.args for item in compare[:-1]])
                 self.assertIn(('unite_imu_method', '0'), [item.args for item in compare[:-1]])
                 _, observer = compare[-1].composable_node_descriptions
@@ -863,6 +869,8 @@ steering:
         self.assertIn('/share/atd_sensors/launch/d455.launch.py', included)
         self.assertIn('/share/atd_localization/launch/localization.launch.py', included)
         self.assertEqual(included['/share/atd_sensors/launch/d455.launch.py']['target_container'], '/atd_localization_container')
+        self.assertEqual(included['/share/atd_sensors/launch/d455.launch.py']['emitter_enabled'], 'false')
+        self.assertNotIn('ftg_emitter', arguments)
         controller = included['/share/atd_control/launch/control.launch.py']
         self.assertEqual(included['/share/atd_web_bridge/launch/input.launch.py']['drive_tuning'], 'true')
         self.assertEqual(controller['drive_tuning'], 'true')

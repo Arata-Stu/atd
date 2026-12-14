@@ -102,6 +102,21 @@ class EntryTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.args()[-6:], ['ros2', 'launch', 'atd_bringup', 'ftg.launch.py', speed, throttle])
 
+    def test_emitter_switch_is_only_for_ftg_and_requires_one_boolean(self):
+        for profile in ('ftg', 'ftg-depth', 'ftg-eye', 'ftg-scan', 'ftg-floor-imu',
+                        'ftg-drive', 'ftg-drive-eye', 'ftg-drive-depth'):
+            limits = ['ftg_target_speed_mps:=0.3', 'ftg_throttle_max:=0.08'] if 'drive' in profile else []
+            for value in ('ftg_emitter:=true', 'ftg_emitter:=false'):
+                result = self.invoke('bringup.sh', '--dry-run', profile, value, *limits)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(self.args().count(value), 1)
+        for profile in ('manual', 'd455', 'localization', 'autonomous', 'input'):
+            result = self.invoke('bringup.sh', '--dry-run', profile, 'ftg_emitter:=true')
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn('ftg_emitter', result.stderr)
+        for args in [('ftg_emitter:=1',), ('ftg_emitter:=true', 'ftg_emitter:=false'), ('emitter_enabled:=true',)]:
+            self.assertNotEqual(self.invoke('bringup.sh', '--dry-run', 'ftg', *args).returncode, 0)
+
     def test_ftg_floor_imu_preview_is_opt_in_and_has_no_drive_limits(self):
         result = self.invoke('bringup.sh', '--dry-run', 'ftg-floor-imu')
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -325,6 +340,14 @@ case "$first" in
         selected=$(printf '%s\\n' "$first"; cat)
         printf '%s\\n' "$selected" | awk -F '\\t' '$1 == (ENVIRON["ATD_TEST_PICK"] ~ /^ftg/ ? ENVIRON["ATD_TEST_PICK"] : "autonomous")'
         ;;
+    false*OFF*)
+        cat >/dev/null
+        case "$ATD_TEST_PICK" in
+            ftg) printf 'false\\n' ;;
+            ftg-*) printf 'true\\n' ;;
+            *) exit 130 ;;
+        esac
+        ;;
     false*)
         selected=$(printf '%s\\n' "$first"; cat)
         [ "$ATD_TEST_PICK" != cancel ] || exit 130
@@ -335,10 +358,13 @@ esac
         picker.chmod(0o755)
         for arguments, selected, expected in (
                 ((), 'true', ['choose_localization_map', '--autonomous', 'joy_modes:=true']),
-                ((), 'ftg', ['atd_bringup', 'ftg.launch.py']),
-                ((), 'ftg-floor-imu', ['ftg.launch.py', 'ftg_eye_level:=true', 'ftg_floor_imu:=true',
+                ((), 'ftg', ['atd_bringup', 'ftg.launch.py', 'ftg_emitter:=false']),
+                (('ftg-eye',), 'cancel', None),
+                (('ftg-eye', 'ftg_emitter:=true'), 'cancel',
+                 ['ftg.launch.py', 'ftg_emitter:=true', 'ftg_eye_level:=true', 'ftg_depth_preview:=true']),
+                ((), 'ftg-floor-imu', ['ftg.launch.py', 'ftg_emitter:=true', 'ftg_eye_level:=true', 'ftg_floor_imu:=true',
                                        'ftg_depth_preview:=true']),
-                ((), 'ftg-drive-eye', ['ftg.launch.py', 'ftg_eye_level:=true', 'ftg_depth_preview:=true',
+                ((), 'ftg-drive-eye', ['ftg.launch.py', 'ftg_emitter:=true', 'ftg_eye_level:=true', 'ftg_depth_preview:=true',
                                        'ftg_target_speed_mps:=0.3', 'ftg_throttle_max:=0.08']),
                 (('autonomous', 'map_id:=track', 'line:=centerline'), 'false',
                  ['autonomous.launch.py', 'map_id:=track', 'line:=centerline', 'joy_modes:=false']),

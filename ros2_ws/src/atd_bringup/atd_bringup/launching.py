@@ -101,12 +101,12 @@ def description(manual=False, localization=False, camera=True, autonomous=False,
         defaults.update({key: 'true' for key in ftg_streams})
         defaults.update(infra_profile='640x480x30', depth_profile='640x480x30',
                         ftg_config='', ftg_depth_preview='false', ftg_depth_filter='false', ftg_vertical_scan='false',
-                        ftg_eye_level='false', ftg_floor_imu='false',
+                        ftg_eye_level='false', ftg_floor_imu='false', ftg_emitter='false',
                         ftg_odometry_topic='', ftg_target_speed_mps='', ftg_throttle_max='',
                         ftg_drive_port='', auto_calibration_path='/data/results/runs/vehicle/auto_drive.yaml')
     arguments = {key: LaunchConfiguration(key) for key in defaults}
     boolean_choices = ('joy_drive', 'joy_modes', 'receiverless', 'ftg_depth_preview',
-                       'ftg_depth_filter', 'ftg_vertical_scan', 'ftg_eye_level', 'ftg_floor_imu')
+                       'ftg_depth_filter', 'ftg_vertical_scan', 'ftg_eye_level', 'ftg_floor_imu', 'ftg_emitter')
     actions = [DeclareLaunchArgument(key, default_value=value,
                                      choices=(['true'] if key in ftg_streams else
                                               ['default', 'separate', 'shared'] if key == 'recording_placement' else
@@ -119,6 +119,8 @@ def description(manual=False, localization=False, camera=True, autonomous=False,
     if camera:
         camera_args = {'config': arguments['camera_config'], 'serial': arguments['camera_serial'],
                        'diagnostics_period': arguments['diagnostics_period'],
+                       # 地図記録や自己位置推定に外側の launch 設定を引き継がない。
+                       'emitter_enabled': arguments['ftg_emitter'] if ftg else 'false',
                        **{key: arguments[key] for key in CAMERA_ARGUMENTS}}
         if localization:
             sensor_target = camera_args['target_container'] = '/atd_localization_container'

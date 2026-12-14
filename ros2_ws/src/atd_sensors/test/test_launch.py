@@ -54,7 +54,23 @@ def loaded_launch():
 class CameraLaunchTests(unittest.TestCase):
     def context(self):
         return {'config': '/tmp/requested.yaml', 'serial': '', 'target_container': '', 'diagnostics_period': '1.0',
-                **{key: '' for key in OVERRIDE_ARGUMENTS}}
+                'emitter_enabled': 'false', **{key: '' for key in OVERRIDE_ARGUMENTS}}
+
+    def test_emitter_override_is_integer_and_does_not_persist(self):
+        settings = deepcopy(DEFAULTS)
+        with loaded_launch() as launch, patch.object(launch, 'load', return_value=settings), \
+                patch.object(launch.probe, 'validate', side_effect=lambda value: {**value, 'serial': '123456'}), \
+                patch.object(launch, 'run_path', return_value={'configurable_parameters': []}):
+            for target in ('/atd_ftg_container', ''):
+                for requested, expected in [('true', 1), ('false', 0)]:
+                    group, = launch.start_camera(dict(self.context(), target_container=target,
+                                                      enable_depth='true', emitter_enabled=requested))
+                    first = group.actions[0]
+                    actual = (first.composable_node_descriptions[0].parameters[0]['depth_module.emitter_enabled']
+                              if target else first.value)
+                    self.assertIs(type(actual), int)
+                    self.assertEqual(actual, expected)
+        self.assertEqual(settings, DEFAULTS)
 
     def test_exact_sdk_validation_precedes_official_driver_with_requested_parameters(self):
         with loaded_launch() as launch, patch.object(launch, 'load', return_value=deepcopy(DEFAULTS)), \

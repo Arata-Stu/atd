@@ -15,7 +15,7 @@ D455 の起動要求を保存し、Jetson の librealsense SDK で実機対応�
 
 ROS driver は左右 Infra に1つの `depth_module.infra_profile` を使う。左右の ON/OFF は独立し、両方 ON の解像度とFPSは共通とする。IMU は既定 `unite_imu_method=0` で生の accel / gyro を別々に配信する。1または2で統合する場合は両方を ON にする。全stream OFF の直接launchはSDK照会もdriver起動も行わない。
 
-赤外線ドットを投影する D455 の IR エミッターは、ATD の起動時に `depth_module.emitter_enabled=0` で無効にする。Depth の配信は `enable_depth` で個別に指定できる。必要な場合は Jetson の Docker 内で `ros2 param set /camera/camera depth_module.emitter_enabled 1` を実行すると、その起動中は投影を有効にできる。現在値は `ros2 param get /camera/camera depth_module.emitter_enabled` で確認できる。
+赤外線ドットを投影する D455 の IR エミッターは既定で OFF。ATD の [FTG 起動時](../../../docs/bringup.md#ftg-で-d455-の-ir-エミッターを切り替える)に `ftg_emitter:=true` を選ぶと、その回だけセンサー launch の `emitter_enabled` に `true` を渡す。ドライバーには `depth_module.emitter_enabled` を整数の 1（ON）または 0（OFF）で渡す。Depth の配信設定 `enable_depth` とは独立し、保存済みのカメラ設定は変更しない。現在値は Jetson の Docker 内で `ros2 param get /camera/camera depth_module.emitter_enabled` で確認できる。
 
 ## 操作
 

@@ -65,6 +65,19 @@ Notebook の ATD Studio「ライブ → 走行モニター」で、Jetson の表
 
 Jetson の評価起動でも、既定の `/data/results/runs/vehicle/ftg.yaml` があれば低速走行と同じ設定を読み込む。評価時にこのファイルがない場合も、後輪軸高と停止モデルには下記の標準車両の値を使う。ほかの車体寸法や操舵角でシミュレーション値を使う場合は起動ログに表示する。別の評価用 YAML を明示した場合は ROS パラメータファイルとしてそのまま渡す。
 
+### FTG で D455 の IR エミッターを切り替える
+
+「自動走行」で FTG 評価・床面校正・FTG 低速走行のいずれかを選ぶと、今回の起動に使う IR エミッターの OFF / ON を選べる。対話端末でプロファイル名だけを指定した場合も同じ。launch 引数を指定した場合や非対話起動では選択画面を省略し、`ftg_emitter:=true` を指定したときだけ ON にする。Depth 配信はどちらでも有効。選択は `d455.yaml` に保存せず、地図記録・自己位置推定・地図走行では OFF を要求する。
+
+床面校正で比較する場合は、同じ場所に停車したまま以下を一つずつ起動し、切り替える前に Ctrl+C で終了する。
+
+```bash
+./scripts/bringup.sh ftg-floor-imu ftg_emitter:=true
+./scripts/bringup.sh ftg-floor-imu ftg_emitter:=false
+```
+
+起動ログは要求値を示す。Jetson の Docker 内で `ros2 param get /camera/camera depth_module.emitter_enabled` を使うとドライバーの設定値（1 が ON、0 が OFF）を確認できる。「床＋IMU」で表示画素の欠測率と床面の推定結果を比較する。
+
 ### Depth 可視化と床の高さの確認
 
 Jetson の「自動走行 → FTG評価＋Depth可視化」または `./scripts/bringup.sh ftg-depth` を使う。初回 RPM パルスを待っていても、新しい Depth と対応する CameraInfo、車体 TF がそろえば静止状態で確認できる。車速を仮定して経路を作る処理はない。低速走行も必要な場合は `ftg-drive-depth` を選ぶ。両者はそれぞれ `ftg` と `ftg-drive` に `ftg_depth_preview:=true` を付けた構成。通常起動の可視化用 Depth 転送は無効。

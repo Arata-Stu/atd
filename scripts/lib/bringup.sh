@@ -74,6 +74,10 @@ atd_bringup_choose_autonomous() {
     atd_bringup_pick $'autonomous\t地図走行\n'"$(atd_bringup_rows jetson ftg ftg-depth ftg-drive ftg-drive-depth ftg-scan ftg-eye ftg-drive-eye ftg-floor-imu)" '自動走行方式を選択'
 }
 
+atd_bringup_choose_ftg_emitter() {
+    atd_bringup_pick $'false\tOFF · 赤外線ドットを投影しない（既定）\ntrue\tON · Depth 用に赤外線ドットを投影する' 'FTG · D455 IR エミッター（今回の起動のみ）'
+}
+
 atd_bringup_choose_joy_modes() {
     local task_choices=$'false\tプロポ（操作権スイッチで手動／自動を切替）\ntrue\tDualSense（操作権スイッチで Jetson を許可、□で自動・△保持で手動）'
     atd_bringup_pick "$task_choices" '自動走行の開始・手動介入に使う操作を選択（標準車両の操作権は CH5）'

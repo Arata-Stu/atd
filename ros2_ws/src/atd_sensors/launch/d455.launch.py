@@ -31,6 +31,7 @@ def start_camera(context):
     source = Path(get_package_share_directory('realsense2_camera')) / 'launch/rs_launch.py'
     checked = driver_arguments(settings)
     checked['diagnostics_period'] = str(period)
+    emitter = int(LaunchConfiguration('emitter_enabled').perform(context) == 'true')
     target = LaunchConfiguration('target_container').perform(context)
     if target:
         # rs_launch.py sets additional camera parameters, including exposure and HDR.
@@ -42,7 +43,7 @@ def start_camera(context):
             value = checked.get(name, parameter['default'])
             # The driver uses a bare empty default for tf_prefix. YAML would turn it into None.
             parameters[name] = yaml.safe_load(value) if value != '' else ''
-        parameters[EMITTER_PARAMETER] = 0
+        parameters[EMITTER_PARAMETER] = emitter
         camera = ComposableNode(package='realsense2_camera', plugin='realsense2_camera::RealSenseNodeFactory',
                                 name=checked['camera_name'], namespace=checked['camera_namespace'],
                                 parameters=[parameters], extra_arguments=[{'use_intra_process_comms': True}])
@@ -52,7 +53,7 @@ def start_camera(context):
     # They could replace the exact stream configuration validated above.
     # The driver declares the emitter as an SDK sensor option, outside rs_launch.py's arguments.
     return [GroupAction(scoped=True, forwarding=False, actions=[
-        SetParameter(name=EMITTER_PARAMETER, value=0),
+        SetParameter(name=EMITTER_PARAMETER, value=emitter),
         IncludeLaunchDescription(PythonLaunchDescriptionSource(str(source)), launch_arguments=checked.items()),
     ])]
 
@@ -63,6 +64,7 @@ def generate_launch_description():
         DeclareLaunchArgument('serial', default_value=''),
         DeclareLaunchArgument('target_container', default_value=''),
         DeclareLaunchArgument('diagnostics_period', default_value='1.0'),
+        DeclareLaunchArgument('emitter_enabled', default_value='false', choices=['true', 'false']),
         *(DeclareLaunchArgument(key, default_value='') for key in OVERRIDE_ARGUMENTS),
         OpaqueFunction(function=start_camera),
     ])

@@ -20,7 +20,9 @@ atd
 
 **初期設定の続きを確認するには `atd setup-status` を実行する。** Notebook の ATD Studio では「セットアップ」に両機の進捗が並ぶ。車両 TF、出力校正、地図などの未完了項目から次の作業へ進める。[進捗の見方](docs/setup/README.md#進捗と次の作業)
 
-ビルドはメニュー・直接実行とも `--symlink-install` と CMake の `Release` を既定とする。ビルド型は `--cmake-args -DCMAKE_BUILD_TYPE=Debug` などで指定できる。メニューの並列方式を「パッケージ間」にすると、`atd build --package-workers 8` のように依存先が揃ったパッケージを最大8個同時に処理し、各 CMake ビルドを1ジョブに制限する。「パッケージ内」は `atd build --jobs 8` に相当し、パッケージを一つずつ処理しながら各 CMake ビルドを最大8ジョブで実行する。「colcon の既定」は並列方式を colcon に任せる。
+ビルドはメニュー・直接実行とも `--symlink-install` と CMake の `Release` を既定とする。ビルド型は `--cmake-args -DCMAKE_BUILD_TYPE=Debug` などで指定できる。メニューでは対象を選んだ後、同時にビルドするパッケージ数を入力する（Enter で1）。例えば8を入力すると `--package-workers 8` が付き、各 CMake ビルドは1ジョブで動く。パッケージ内を並列化する場合は `atd build --jobs 8`、colcon の既定に任せる場合は `atd build` を直接実行する。
+
+ホストでは `dev` のすぐ下の `rebuild` で Docker イメージを再ビルドして入室できる。`atd rebuild` は `atd dev --build` と同じ処理を行う。同名のコンテナが稼働中なら先に終了する。Python 環境の操作はメニューから省き、`atd python` で直接開く。
 
 Jetson ではホスト・Docker のどちらからも `bluetooth`、`hotspot`、`display`、`performance` を選べる。Docker 内で「Jetson ホストへ SSH」と表示される操作は、同じ Jetson の `atd@127.0.0.1` に接続して実行する。[初回接続と使用例](docs/setup/jetson.md#jetson-host-tools)
 

@@ -56,7 +56,8 @@ class AtdMenuTests(unittest.TestCase):
                           'exit "${MENU_TEST_REMOTE_RC:-0}"\n')
         remote.chmod(0o755)
         for filename in ('build', 'dev', 'setup', 'webui', 'gazebo', 'replay', 'bluetooth', 'hotspot',
-                         'bringup', 'vgl', 'jetson_display_mode', 'jetson_max_performance', 'tools/setup-status'):
+                         'bringup', 'vgl', 'jetson_display_mode', 'jetson_max_performance', 'tools/setup-status',
+                         'tools/python'):
             wrapper = self.scripts / (filename + '.sh')
             wrapper.parent.mkdir(exist_ok=True)
             list_stub = 'if [[ "$1" = list ]]; then printf "odaiba\\n"; exit; fi\n' if filename == 'gazebo' else ''
@@ -167,7 +168,7 @@ exit 130
                         result = self.invoke('hotspot', 'on', MENU_TEST_HOST=host,
                                              MENU_TEST_CONTAINER=str(int(container)))
                         self.assertNotEqual(result.returncode, 0)
-                    for command in ('dev', 'vgl', 'setup', 'docker', 'cache'):
+                    for command in ('dev', 'rebuild', 'vgl', 'setup', 'docker', 'cache'):
                         self.assertEqual(command in menu, not container)
         self.assertFalse(self.calls.exists())
         self.assertFalse(self.ssh_args.exists())
@@ -427,18 +428,28 @@ exit 130
         package = self.root / 'ros2_ws/src/atd_teleop'
         package.mkdir(parents=True)
         (package / 'package.xml').touch()
-        self.menu(picks=['build', 'atd_teleop', 'jobs', 'quit'], keys=b'0\n3\n')
-        self.assert_call('build.sh', '--packages-up-to', 'atd_teleop', '--jobs', '3')
-        self.menu(picks=['build', 'all', 'package-workers', 'quit'], keys=b'8\n')
+        self.menu(picks=['build', 'atd_teleop', 'quit'], keys=b'0\n3\n')
+        self.assert_call('build.sh', '--packages-up-to', 'atd_teleop', '--package-workers', '3')
+        self.menu(picks=['build', 'all', 'quit'], keys=b'8\n')
         self.assert_call('build.sh', '--package-workers', '8')
-        self.menu(picks=['build', 'all', 'auto', 'quit'])
-        self.assert_call('build.sh')
-        for mode in ('package-workers', 'jobs'):
-            with self.subTest(mode=mode):
-                self.menu(picks=['build', 'all', mode, 'quit'], keys=b'\n')
-                self.assert_call('build.sh', f'--{mode}', '1')
-        self.menu(picks=['build', 'all', 'package-workers', 'quit'], keys=b'q\n')
+        self.menu(picks=['build', 'all', 'quit'], keys=b'\n')
+        self.assert_call('build.sh', '--package-workers', '1')
+        self.menu(picks=['build', 'all', 'quit'], keys=b'q\n')
         self.assertFalse(self.calls.exists())
+
+    def test_rebuild_uses_dev_build(self):
+        self.menu(picks=['rebuild', 'quit'])
+        self.assert_call('dev.sh', '--build')
+        result = self.invoke('rebuild', '--dry-run', MENU_TEST_HOST='jetson')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assert_call('dev.sh', '--build', '--dry-run')
+
+    def test_python_is_cli_only(self):
+        self.menu(picks=['python', 'quit'])
+        self.assertFalse(self.calls.exists())
+        result = self.invoke('python', 'ros', 'check')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assert_call('python.sh', 'ros', 'check')
 
     def test_fzf_cancel_and_quit_do_not_dispatch(self):
         for picks in (['cancel'], ['quit'], ['hotspot', 'cancel', 'quit']):
@@ -448,6 +459,7 @@ exit 130
 
     def test_numbered_menu_selects_bluetooth_status_without_fzf(self):
         options = list(self.listed('jetson'))
+        options.remove('python')
         choice = options.index('bluetooth') + 1
         self.menu(keys=f'{choice}\n2\n{len(options) + 1}\n'.encode(), MENU_TEST_HOST='jetson')
         self.assert_call('bluetooth.sh', 'status')

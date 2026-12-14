@@ -56,6 +56,7 @@ def generate_launch_description():
         DeclareLaunchArgument('recording_stereo_ir_reliability', default_value=''),
         DeclareLaunchArgument('recording_default_stereo_ir_reliability', default_value=''),
         DeclareLaunchArgument('recording_target_container', default_value=''),
+        DeclareLaunchArgument('ftg_tuning', default_value='false', choices=['true', 'false']),
         DeclareLaunchArgument('drive_tuning', default_value='false', choices=['true', 'false']),
         ComposableNodeContainer(
             name=INPUT_CONTAINER, namespace='', package='rclcpp_components', executable='component_container',
@@ -92,5 +93,6 @@ def generate_launch_description():
                           'vehicle_profile_path': LaunchConfiguration('vehicle_profile'),
                           'auto_calibration_path': LaunchConfiguration('auto_calibration_path'),
                           'feedforward_path': LaunchConfiguration('feedforward_path'),
+                          'ftg_tuning': ParameterValue(LaunchConfiguration('ftg_tuning'), value_type=bool),
                           'drive_tuning': ParameterValue(LaunchConfiguration('drive_tuning'), value_type=bool)}]),
     ])

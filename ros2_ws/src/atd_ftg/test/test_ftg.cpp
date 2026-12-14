@@ -592,10 +592,48 @@ void foreground_and_clearance()
   check(turn.steering > 0. && turn.speed > 0. && turn.state == "tracking_gap",
     "vehicle must turn away from an obstructed side");
 }
+
+void tuning()
+{
+  Settings settings;
+  const GapPlanner original(settings);
+  const std::vector<XYZ> walls{{.32, -.14, .1}, {.32, .14, .1}};
+  const auto before = original.plan(walls, ALWAYS_VISIBLE, 0., 0.);
+  check(before.speed == 0. && before.rejected[10].limit == Limit::obstacle,
+    "default footprint blocks 280 mm opening");
+  settings.tuning = {30, 55, 150, 41, 20};
+  const GapPlanner trial(settings);
+  const auto after = trial.plan(walls, ALWAYS_VISIBLE, 0., 0.);
+  check(after.speed > 0. && after.passed && after.rejected.size() == 41 &&
+    after.rejected[20].limit == Limit::none && trial.arc(0.).size() == 62,
+    "denser paths with smaller side padding pass synthetic opening");
+  const auto json = preview_json("base_link", 1, original, before, walls, 0., {}, &trial, &after);
+  check(json.find("\"tuning\":[55,55,350,21,35]") != std::string::npos &&
+    json.find("\"comparison\":{") != std::string::npos &&
+    json.find("\"tuning\":[30,55,150,41,20]") != std::string::npos &&
+    json.find("\"gap\":[") != std::string::npos && original.plan(walls, ALWAYS_VISIBLE, 0., 0.).speed == 0.,
+    "comparison preserves original target and reports direct section");
+  check(trial.plan({{.32, 0., .1}}, ALWAYS_VISIBLE, 0., 0.).speed == 0. &&
+    trial.stopping_distance(.8) == original.stopping_distance(.8),
+    "lateral tuning does not shorten stopping distance or remove central collision");
+  settings.tuning.longitudinal_mm = 100;
+  const GapPlanner longer(settings);
+  check(longer.plan({{.53, 0., .1}}, ALWAYS_VISIBLE, 0., 0.).rejected[20].limit == Limit::obstacle &&
+    trial.plan({{.53, 0., .1}}, ALWAYS_VISIBLE, 0., 0.).rejected[20].limit == Limit::none,
+    "longitudinal padding changes forward collision separately");
+  for (const Tuning bad : {Tuning{19}, Tuning{55, 34}, Tuning{55, 55, 601},
+    Tuning{55, 55, 350, 22}, Tuning{55, 55, 350, 41, 0}})
+  {
+    bool rejected = false;
+    try {Tuning::parse(bad.values());} catch (const std::invalid_argument &) {rejected = true;}
+    check(rejected, "invalid tuning rejected");
+  }
+}
 }  // namespace
 
 int main()
 {
+  tuning();
   depth_encoding_and_unknown();
   diagnostics();
   masked_depth();

@@ -204,11 +204,11 @@ export function DepthInfo({d,analysis,mode}:Omit<Scene,'sample'>) {
   </div>;
 }
 
-export function DepthFilterInfo({stats:f}:{stats:FtgDepthFilter}) {
+export function DepthFilterInfo({stats:f,total}:{stats:FtgDepthFilter;total?:number}) {
   const p=f.floor;
   const s=f.vertical;
   const eye=s?.eye_m, half=s?.half_height_m;
-  const detail=missingDetails(f.missing_probes,eye!==undefined);
+  const detail=missingDetails(f.missing_probes,eye!==undefined,total);
   const rate=(n:number,size:number)=>(100*n/(size*f.missing)).toFixed(0)+'%';
   return <div className="depth-info">
     <b>Jetson の経路判定 · {eye!==undefined?'目線スキャン':'Depth フィルタ'}</b>

@@ -615,6 +615,7 @@ class CompositionTests(unittest.TestCase):
             for stream in ('enable_infra1', 'enable_infra2', 'enable_depth', 'enable_gyro'):
                 self.assertEqual(camera[stream], 'true')
             self.assertEqual(camera['target_container'], '/atd_ftg_container')
+            self.assertEqual(included['/share/atd_web_bridge/launch/input.launch.py']['ftg_tuning'], 'true')
             self.assertNotIn('map_id', arguments)
             self.assertFalse(any(getattr(e, 'package', None) == 'atd_vehicle_interface' for e in entities))
             setup = next(e.function for e in entities if hasattr(e, 'function'))
@@ -716,6 +717,10 @@ class CompositionTests(unittest.TestCase):
                 self.assertEqual(params['speed_limit'], 0.3)
                 self.assertEqual(drive.plugin, controller.plugin)
                 self.assertEqual(drive.parameters, controller.parameters)
+                with patch('atd_web_bridge.ftg_tuning.load', return_value=[30, 55, 150, 41, 20]):
+                    _, saved, writer = setup(eye_drive)[-1].composable_node_descriptions
+                    self.assertIn({'ftg_tuning': [30, 55, 150, 41, 20]}, saved.parameters)
+                    self.assertEqual(writer.parameters, controller.parameters)
                 for override, message in [
                         ({'propo': 'false'}, '標準の RPM'),
                         ({'ftg_odometry_topic': '/custom'}, '標準の RPM'),

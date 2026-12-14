@@ -33,6 +33,7 @@ from .speed_control import SpeedWindow
 from .rpm_calibration import RpmCalibration
 from .realsense import ingress_sample, remaining_s as ingress_remaining_s
 from .jetson_overview import JetsonLoadWindow, recent_joy, recent_recording
+from . import ftg_tuning
 from .ftg_preview import FtgEvents, live_preview, observation as ftg_observation
 from .drive_monitor import (
     CDC0_TIMEOUT_S, CDC1_DEFAULT_TIMEOUT_S, calibration_input, drive_monitor,
@@ -146,7 +147,7 @@ class BridgeNode(ObservationNode):
             'recording_status_topic': '/recording/status',
             'realsense_diagnostics_topic': '/diagnostics',
             'jetson_diagnostics_topic': '/system/jetson/diagnostics',
-            'parameter_node_prefix': '/atd_', 'parameter_allowlist_json': '{}', 'drive_tuning': False}
+            'parameter_node_prefix': '/atd_', 'parameter_allowlist_json': '{}', 'drive_tuning': False, 'ftg_tuning': False}
         self.settings = {key: self.declare_parameter(key, value, ParameterDescriptor(read_only=True)).value
                          for key, value in defaults.items()}
         if not 1024 <= self.settings['port'] <= 65535 or not .1 <= self.settings['freshness_s'] <= 30:
@@ -159,7 +160,10 @@ class BridgeNode(ObservationNode):
         environment = self.settings['environment']
         if environment not in ('jetson', 'gazebo') or environment == 'gazebo' and not self.get_parameter('use_sim_time').value:
             raise ValueError('Gazebo 接続にはシミュレーション時計が必要です。environment は jetson / gazebo で指定してください')
+        self.allowed.pop(ftg_tuning.NODE, None)
         if environment == 'jetson':
+            if self.settings['ftg_tuning']:
+                self.allowed[ftg_tuning.NODE] = ['ftg_tuning', 'ftg_compare']
             if self.settings['drive_tuning']:
                 from atd_control.drive_tuning import DEFAULT_DRIVE_TUNING
                 self.allowed['/atd_auto_drive'] = list(DEFAULT_DRIVE_TUNING.values())
@@ -472,7 +476,11 @@ class BridgeNode(ObservationNode):
                       and (name != '/atd_auto_drive' or self.settings.get('drive_tuning')))
 
     def client(self, node):
-        if node not in self.nodes():
+        if node == ftg_tuning.NODE:
+            if (not self.settings.get('ftg_tuning') or
+                    sum(name == 'depth_ftg' and ns == '/' for name, ns in self.get_node_names_and_namespaces()) != 1):
+                raise ValueError('FTG ノードを一意に確認できません')
+        elif node not in self.nodes():
             raise ValueError('許可 prefix 内の稼働中 node を選択してください')
         if node not in self.parameter_clients:
             self.parameter_clients[node] = ParameterServices(self, node)
@@ -720,7 +728,11 @@ class BridgeNode(ObservationNode):
                         or result.run_id != body['table'].get('run_id')):
                     raise ValueError('Jetson が保存した校正表の出典が選択と一致しません')
                 return dict(saved=True, run_id=result.run_id, proposal_sha256=result.proposal_sha256)
+            if path == '/live/ftg-tuning' and method == 'POST':
+                return ftg_tuning.operate(self, body)
             if path == '/live/parameters' and method == 'POST':
+                if body.get('node') == ftg_tuning.NODE:
+                    raise ValueError('FTG は専用の調整画面を使ってください')
                 if body.get('operation') == 'preset' or 'preset_values' in body:
                     if (set(body) != {'operation', 'node', 'instance_id', 'target', 'preset_values'}
                             or body.get('operation') != 'preset' or body['target'] != self.identity['environment']

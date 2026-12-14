@@ -18,7 +18,7 @@ export function explain(d?: FtgDiagnostics | null) {
   if (!d) return '判定の詳細は未受信';
   if (d.issue) return d.issue;
   const reasons = breakdown(d);
-  if (d.passed) return d.passed + ' / 21 候補が通過可能';
+  if (d.passed) return d.passed + ' / ' + (d.total ?? 21) + ' 候補が通過可能';
   return reasons.map(r => r.label + ' ' + r.count).join(' ・ ') || '判定の詳細は未受信';
 }
 
@@ -28,7 +28,7 @@ const holes:Record<FtgHole,string> = {
   range:'5 m 超', spread:'距離差', inconsistent:'逆深度不一致',
 };
 
-export function missingDetails(probes:FtgDepthFilter['missing_probes'], eye=false) {
+export function missingDetails(probes:FtgDepthFilter['missing_probes'], eye=false, total=21) {
   if (!probes?.length) return null;
   const counts = new Map<string,number>();
   let upper = 0;
@@ -37,7 +37,7 @@ export function missingDetails(probes:FtgDepthFilter['missing_probes'], eye=fals
     const label = holes[cause];
     counts.set(label,(counts.get(label) ?? 0)+1);
     upper += high;
-    if (arc===10) straight = '直進候補の'+(eye?'目線':high?'上段':'下段')+' · '+label+
+    if (arc===Math.floor(total/2)) straight = '直進候補の'+(eye?'目線':high?'上段':'下段')+' · '+label+
       ' · 元画素 ('+u+', '+v+') · '+(cause==='coverage'||cause==='gap' ?
         '最小有効 '+n3+'/9、最長欠測 '+n5+'段' : '有効 '+n3+'/9、'+n5+'/25');
   }

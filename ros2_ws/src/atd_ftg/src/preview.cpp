@@ -25,7 +25,7 @@ std::string diagnostics_json(const Plan & plan)
   std::ostringstream out;
   out.imbue(std::locale::classic());
   out << "{\"issue\":" << std::quoted(plan.input_issue) << ",\"required_m\":" << plan.required <<
-    ",\"passed\":" << plan.passed << ",\"rejected\":[";
+    ",\"total\":" << plan.rejected.size() << ",\"passed\":" << plan.passed << ",\"rejected\":[";
   const char * separator = "";
   for (const auto & rejection : plan.rejected) {
     const auto & point = rejection.point;
@@ -178,7 +178,8 @@ std::string depth_json(
 
 std::string preview_json(
   const std::string & frame, int64_t stamp_ns, const GapPlanner & planner, const Plan & plan,
-  const std::vector<XYZ> & obstacles, double speed, const std::string & depth)
+  const std::vector<XYZ> & obstacles, double speed, const std::string & depth,
+  const GapPlanner * trial, const Plan * alternative)
 {
   std::array<uint8_t, PREVIEW_ROWS * PREVIEW_COLUMNS / 8> grid{};
   for (const auto & obstacle : obstacles) {
@@ -201,18 +202,55 @@ std::string preview_json(
   for (const auto byte : grid) {
     report << hex[byte >> 4] << hex[byte & 15];
   }
-  report << "\",\"trajectory\":[";
-  if (plan.speed > 0.) {
-    const char * separator = "";
-    for (const auto & pose : planner.arc(plan.steering)) {
-      if (pose.distance > plan.clearance) {
-        break;
+  report << '"';
+  const auto write_path = [&](const GapPlanner & source, const Plan & result) {
+      const auto & t = source.settings().tuning;
+      report << ",\"tuning\":[" << t.side_mm << ',' << t.longitudinal_mm << ',' <<
+        t.wall_mm << ',' << t.candidates << ',' << t.step_mm << "],\"trajectory\":[";
+      if (result.speed > 0.) {
+        const char * separator = "";
+        for (const auto & pose : source.arc(result.steering)) {
+          if (pose.distance > result.clearance) {break;}
+          report << separator << '[' << pose.x << ',' << pose.y << ']';
+          separator = ",";
+        }
       }
-      report << separator << '[' << pose.x << ',' << pose.y << ']';
-      separator = ",";
+      report << ']';
+    };
+  write_path(planner, plan);
+  const auto & vehicle = planner.settings();
+  const double front = vehicle.vehicle_length - vehicle.rear_axle_to_rear;
+  report << ",\"body\":[" << vehicle.vehicle_width << ',' << front << ',' <<
+    vehicle.rear_axle_to_rear << ']';
+  // Nearest opposed returns in each 50 mm slice along the vehicle axis.
+  // This label is descriptive only. It is not a pass/fail condition.
+  std::array<std::array<double, 2>, 25> slices{};
+  for (auto & slice : slices) {slice = {-1.7, 1.7};}
+  for (const auto & point : obstacles) {
+    const double dx = point[0] - front;
+    if (dx < 0. || dx >= 1.25 || std::abs(point[1]) >= 1.7) {continue;}
+    auto & slice = slices[static_cast<size_t>(dx * 20)];
+    if (point[1] < 0.) {slice[0] = std::max(slice[0], point[1]);}
+    else {slice[1] = std::min(slice[1], point[1]);}
+  }
+  double narrowest = 3.4;
+  std::optional<XYZ> gap;
+  for (size_t i = 0; i < slices.size(); ++i) {
+    const auto [right, left] = slices[i];
+    if (right > -1.7 && left < 1.7 && left - right < narrowest) {
+      narrowest = left - right;
+      gap = XYZ{front + (i + .5) * .05, right, left};
     }
   }
-  report << ']';
+  if (gap) {
+    report << ",\"gap\":[" << (*gap)[0] << ',' << (*gap)[1] << ',' << (*gap)[2] << ']';
+  }
+  if (trial && alternative) {
+    report << ",\"comparison\":{\"passed\":" << alternative->passed <<
+      ",\"speed\":" << alternative->speed << ",\"clearance\":" << alternative->clearance;
+    write_path(*trial, *alternative);
+    report << '}';
+  }
   if (plan.center_target) {
     report << ",\"center_target\":[" << (*plan.center_target)[0] << ',' << (*plan.center_target)[1] << ']';
   }

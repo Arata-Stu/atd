@@ -4,6 +4,8 @@ import json
 import re
 import threading
 
+from .ftg_tuning import valid as valid_tuning
+
 
 TTL_S = .8
 GRID = dict(rows=24, columns=34, cell_m=.1, x_min_m=-.4, y_min_m=-1.7)
@@ -25,17 +27,17 @@ def depth_filter(item):
                                          for k in counts):
         return None
     n = item['missing']
-    if (n > 21 * 35 * 6 or item['recovered'] + item['foreground'] > n
+    if (n > 41 * 62 * 6 or item['recovered'] + item['foreground'] > n
             or item['valid3'] > 8*n or item['valid5'] > 24*n or item['valid3'] > item['valid5']):
         return None
     result = {k: item[k] for k in counts}
     vertical = item.get('vertical')
     keys = ('bands', 'supported', 'near', 'sparse', 'gaps', 'valid', 'samples')
-    if (isinstance(vertical, dict) and all(type(vertical.get(k)) is int and 0 <= vertical[k] <= 21*35*6*27
+    if (isinstance(vertical, dict) and all(type(vertical.get(k)) is int and 0 <= vertical[k] <= 41*62*6*27
                                           for k in keys)
             and vertical['supported'] <= n - item['foreground'] - item['recovered']
-            and vertical['near'] <= 21*35*6
-            and vertical['supported'] + vertical['sparse'] + vertical['gaps'] <= vertical['bands'] <= 21*35*6
+            and vertical['near'] <= 41*62*6
+            and vertical['supported'] + vertical['sparse'] + vertical['gaps'] <= vertical['bands'] <= 41*62*6
             and vertical['valid'] <= vertical['samples'] == vertical['bands'] * 27):
         result['vertical'] = {k: vertical[k] for k in keys}
         eye, half = vertical.get('eye_m'), vertical.get('half_height_m')
@@ -51,7 +53,7 @@ def depth_filter(item):
     return result
 
 
-def missing_probes(rows, count):
+def missing_probes(rows, count, total):
     if not isinstance(rows, list) or len(rows) != count:
         return None
     seen = set()
@@ -60,7 +62,7 @@ def missing_probes(rows, count):
             return None
         arc, cause, upper, u, v, inner, valid = row
         if (not all(type(n) is int for n in (arc, upper, u, v, inner, valid))
-                or not 0 <= arc < 21 or arc in seen or upper not in (0, 1)
+                or not 0 <= arc < total or arc in seen or upper not in (0, 1)
                 or not 0 <= u < 65536 or not 0 <= v < 65536):
             return None
         if cause in ('coverage', 'gap'):
@@ -79,9 +81,13 @@ def diagnostics(data):
         return None
     issue, required = item.get('issue'), item.get('required_m')
     passed, rejected = item.get('passed'), item.get('rejected')
+    waiting = data.get('state') == 'waiting_input'
+    total = item.get('total', 0 if waiting else 21)
+    if type(total) is not int or (total != 0 if waiting else total not in range(21, 42, 2)):
+        return None
     if (not isinstance(issue, str) or len(issue) > 160 or not finite(required) or required < 0
-            or type(passed) is not int or not 0 <= passed <= 21 or not isinstance(rejected, list)
-            or passed + len(rejected) != (0 if data.get('state') == 'waiting_input' else 21)):
+            or type(passed) is not int or not 0 <= passed <= total or not isinstance(rejected, list)
+            or passed + len(rejected) != total):
         return None
     for row in rejected:
         if row == ['horizon']:
@@ -90,9 +96,11 @@ def diagnostics(data):
                 or row[0] not in ('missing', 'outside', 'occluded', 'obstacle')):
             return None
     result = dict(issue=issue, required_m=required, passed=passed, rejected=rejected)
+    if 'total' in item:
+        result['total'] = total
     if filtered := depth_filter(item.get('depth_filter')):
         probes = missing_probes(item['depth_filter'].get('missing_probes'),
-                                sum(r[0] == 'missing' for r in rejected))
+                                sum(r[0] == 'missing' for r in rejected), total)
         if probes is not None:
             filtered['missing_probes'] = probes
         result['depth_filter'] = filtered
@@ -121,8 +129,28 @@ def depth_sample(data, stamp):
                 axes=axes, origin=origin, rear_axle_m=data['rear_axle_m'], body_m=data['body_m'])
 
 
+def geometry(data):
+    tuning, body = data.get('tuning'), data.get('body')
+    if (not valid_tuning(tuning) or not isinstance(body, list) or len(body) != 3
+            or not all(finite(v) and 0 < v < 10 for v in body)):
+        return {}
+    result = dict(tuning=tuning, body=body)
+    gap = data.get('gap')
+    if (isinstance(gap, list) and len(gap) == 3 and all(map(finite, gap))
+            and 0 < gap[0] <= 10 and -1.7 < gap[1] < 0 <= gap[2] < 1.7):
+        result['gap'] = gap
+    c = data.get('comparison')
+    if (isinstance(c, dict) and valid_tuning(c.get('tuning'))
+            and type(c.get('passed')) is int and 0 <= c['passed'] <= c['tuning'][3]
+            and finite(c.get('speed')) and finite(c.get('clearance'))
+            and isinstance(c.get('trajectory'), list) and len(c['trajectory']) <= 62
+            and all(map(xy, c['trajectory']))):
+        result['comparison'] = {k: c[k] for k in ('tuning', 'passed', 'speed', 'clearance', 'trajectory')}
+    return result
+
+
 def observation(raw, gid):
-    if not gid or len(raw) > 65536:
+    if not gid or len(raw) > 73728:
         return None
     try:
         data = json.loads(raw)
@@ -135,7 +163,7 @@ def observation(raw, gid):
         if (type(stamp) is not int or not 0 < stamp < 1 << 63
                 or not isinstance(frame, str) or not 0 < len(frame) <= 128
                 or state not in ('waiting_input', 'blocked', 'tracking_gap')
-                or not isinstance(trajectory, list) or len(trajectory) > 40 or not all(map(xy, trajectory))
+                or not isinstance(trajectory, list) or len(trajectory) > 62 or not all(map(xy, trajectory))
                 or (center is not None and not xy(center)) or not all(finite(data.get(key)) for key in MEASUREMENTS)
                 or not isinstance(encoded, str) or len(encoded) != GRID_BYTES * 2):
             return None
@@ -155,7 +183,7 @@ def observation(raw, gid):
     return dict(publisher_gid=gid, stamp_s=stamp * 1e-9, frame=frame, state=state, grid=GRID,
                 depth_enabled='depth' in data, depth=depth,
                 occupied=cells, trajectory=trajectory, center_target=center, diagnostics=diagnostics(data),
-                **{key: data[key] for key in MEASUREMENTS})
+                **geometry(data), **{key: data[key] for key in MEASUREMENTS})
 
 
 def live_preview(sample, gid, now):
@@ -171,7 +199,7 @@ def live_preview(sample, gid, now):
 
 def _packet(raw):
     try:
-        data = json.loads(raw) if len(raw) <= 8192 else None
+        data = json.loads(raw) if len(raw) <= 16384 else None
     except (ValueError, RecursionError):
         return None
     if isinstance(data, dict) and type(data.get('stamp_ns')) is int and 0 < data['stamp_ns'] < 1 << 63:

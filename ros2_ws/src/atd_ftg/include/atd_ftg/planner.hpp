@@ -144,6 +144,17 @@ private:
   std::optional<std::pair<int64_t, double>> sample_;
 };
 
+struct Tuning
+{
+  int64_t side_mm = 55, longitudinal_mm = 55, wall_mm = 350, candidates = 21, step_mm = 35;
+  bool operator==(const Tuning &) const = default;
+  std::vector<int64_t> values() const
+  {
+    return {side_mm, longitudinal_mm, wall_mm, candidates, step_mm};
+  }
+  static Tuning parse(std::span<const int64_t> values);
+};
+
 struct Settings
 {
   double wheelbase = .257;
@@ -155,6 +166,7 @@ struct Settings
   double vehicle_width = .19;
   double rear_axle_to_rear = .1065;
   double body_height = BODY_HEIGHT_M;
+  Tuning tuning;
 };
 
 struct ArcPose
@@ -171,7 +183,7 @@ struct Plan
   double required = 0.;
   std::string input_issue;
   std::optional<DepthFilter> depth_filter;
-  std::array<Rejection, 21> rejected{};  // left and right in the same order as angles_
+  std::vector<Rejection> rejected;  // left and right in the same order as angles_
   std::size_t passed = 0;
   std::vector<XY> gaps;
   std::string center_mode = "gap_only";
@@ -208,8 +220,8 @@ private:
 
   Settings settings_;
   double rear_, front_, half_width_;
-  std::array<double, 21> angles_;
-  std::array<std::vector<ArcPose>, 21> arcs_;
+  std::vector<double> angles_;
+  std::vector<std::vector<ArcPose>> arcs_;
 };
 }  // namespace atd_ftg
 #endif  // ATD_FTG__PLANNER_HPP_

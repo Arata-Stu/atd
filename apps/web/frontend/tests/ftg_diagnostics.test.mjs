@@ -31,3 +31,9 @@ test('eye-level probe is labelled independently of the lower and upper bands',()
   assert.match(d.straight,/目線.*観測不足/);
   assert.doesNotMatch(d.straight,/下段|上段/);
 });
+
+test('denser FTG sampling uses the correct count and straight candidate',()=>{
+  assert.match(explain({issue:'',passed:7,total:41,rejected:[]}), /7 \/ 41/);
+  const detail=missingDetails([[10,'empty',0,100,100,0,0],[20,'gap',0,320,290,6,3]],true,41);
+  assert.match(detail.straight,/目線.*320, 290/);
+});

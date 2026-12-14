@@ -43,6 +43,51 @@ class VehicleRoutesTests(unittest.TestCase):
     def dispatch(self, path, method='GET', body=None):
         return self.node.dispatch(path, method, {'instance_id': 'vehicle-target', **(body or {})})
 
+    def test_ftg_tuning_keeps_trial_and_disk_separate_from_control(self):
+        from atd_web_bridge import ftg_tuning
+        current = [55, 55, 350, 21, 35]
+        draft = [30, 55, 150, 41, 20]
+        node = self.node
+        node.identity['environment'] = 'jetson'
+        node.settings = {'ftg_tuning': True}
+        node.get_clock = Mock()
+        node.get_clock.return_value.now.return_value.nanoseconds = 100
+        node.ftg_status = Mock(return_value={'current': {'tuning': current}})
+        node.parameters = Mock(return_value={'items': [{'value': current}]})
+        node.apply_parameters = Mock(return_value={'applied': True})
+
+        def run(op, **changes):
+            return self.dispatch('/live/ftg-tuning', 'POST',
+                                 {'operation': op, 'current': current, 'draft': draft, **changes})
+
+        path = node.vehicle_profiles.path.with_name('ftg_tuning.yaml')
+        with patch.object(ftg_tuning, 'PATH', path):
+            for override in ({'instance_id': 'old'}, {'current': draft}, {'draft': [0]*5},
+                             {'draft': [55, 55, 350, 22, 35]}, {'throttle': 1}):
+                with self.assertRaises(ValueError):
+                    run('apply', **override)
+            with self.assertRaises(ValueError):
+                run('save')
+            with self.assertRaises(ValueError):
+                self.dispatch('/live/parameters', 'POST', {'node': '/depth_ftg', 'values': {'ftg_tuning': draft}})
+            node.apply_parameters.assert_not_called()
+            run('compare')
+            trial = node.apply_parameters.call_args.args[1]
+            self.assertEqual(set(trial), {'ftg_compare'})
+            self.assertEqual(trial['ftg_compare'][:5], draft)
+            run('apply')
+            node.apply_parameters.assert_called_with('/depth_ftg', {'ftg_tuning': draft, 'ftg_compare': []}, preset=True)
+            self.assertFalse(path.exists())
+            run('save', draft=current)
+            self.assertEqual(run('load')['values'], current)
+            self.assertEqual(node.apply_parameters.call_count, 2)
+            path.write_text('side_mm: -1')
+            with self.assertRaises(ValueError):
+                run('load')
+            node.ftg_status.return_value = None
+            with self.assertRaises(ValueError):
+                run('apply')
+
     def status(self, **changes):
         state = {'profile_valid': True, 'tf_published': True, 'profile_path': str(self.node.vehicle_profiles.path),
                  'active_profile': self.profile, 'source_age_s': .01, 'stamp': 100., 'tf_stamp': 90.,

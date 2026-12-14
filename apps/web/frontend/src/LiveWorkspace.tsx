@@ -431,7 +431,7 @@ function LiveSession({notify, capture, onCapture, target, selectTarget}: LivePro
       connected={!!status?.connected} enabled={enabled} requestStart={requestTiming?.startedAt}/>}
     {!gazebo && details && <RealSenseMonitor data={camera} expired={cameraExpired || !status?.connected} enabled={enabled}/>}
     {!details && gazebo && <GazeboDrivePanel data={status?.gazebo} enabled={enabled} captureMap={captureMap}/>}
-    {!details && !gazebo && monitor === 'ftg' && <FtgPreview data={status?.ftg} connected={!!status?.connected}
+    {!details && !gazebo && monitor === 'ftg' && <FtgPreview instance={capture ? undefined : presetBridge} data={status?.ftg} connected={!!status?.connected}
       depthFrame={ftgDepth} driveExpired={ftgDriveExpired} frame={ftgFrame} expired={ftgExpired} enabled={enabled}/>}
     {!details && !gazebo && monitor === 'vehicle' && <section className="content-card live-vehicle-only">{velocityPlot}</section>}
     {!details && !gazebo && monitor === 'map' && <AutoDrivePanel data={status?.auto_drive} connected={!!status?.connected} enabled={enabled}

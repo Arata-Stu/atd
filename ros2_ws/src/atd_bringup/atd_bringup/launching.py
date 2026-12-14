@@ -164,6 +164,8 @@ def description(manual=False, localization=False, camera=True, autonomous=False,
             inputs['pico_target_container'] = sensor_target
         if localization:
             inputs['feedforward_path'] = arguments['feedforward_path']
+        if ftg:
+            inputs['ftg_tuning'] = 'true'
         if autonomous:
             inputs['drive_tuning'] = 'true'
             inputs['auto_calibration_path'] = arguments['auto_calibration_path']

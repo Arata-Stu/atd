@@ -39,13 +39,17 @@ export interface FtgDepthFilter {
 }
 export interface FtgDiagnostics {
   depth_filter?: FtgDepthFilter;
-  issue: string; required_m: number; passed: number;
+  issue: string; required_m: number; passed: number; total?: number;
   rejected: (['horizon'] | [Exclude<FtgLimit, 'horizon'>, number, number, number])[];
 }
 export interface FtgEvent {
   state: 'waiting_input' | 'blocked'; stamp_s: number; clearance_m: number; diagnostics: FtgDiagnostics;
 }
 export interface FtgSample {
+  tuning?: number[];
+  body?: [width:number, front:number, rear:number];
+  gap?: [x:number, right:number, left:number];
+  comparison?: {tuning:number[]; passed:number; speed:number; clearance:number; trajectory:[number,number][]};
   depth_enabled?: boolean;
   depth?: import('./ftg_depth').DepthFrame | null;
   diagnostics?: FtgDiagnostics | null;

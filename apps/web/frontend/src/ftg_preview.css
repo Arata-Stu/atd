@@ -62,3 +62,29 @@
 .depth-info p { font-size: 11px; line-height: 1.55; color: #52665e; margin: 5px 0 9px; }
 .ftg-tabs { justify-content: center; }
 .depth-info .depth-height-alert { padding: 7px 10px; background: #fff1e6; color: #873d19; border-radius: 5px; }
+
+.ftg-width, .ftg-tune { margin: 0 0 10px; padding: 10px; border: 1px solid #d8e5de; border-radius: 8px; font-size: 12px; line-height: 1.45; }
+.ftg-width { background: #f4f8f6; }
+.ftg-width span, .ftg-tune p { color: #50655c; font-size: 11px; margin: 6px 0 0; }
+.ftg-width dl { margin: 3px 0; }
+.ftg-width dd { font-size: 13px; }
+.ftg-tune header { display: flex; justify-content: space-between; align-items: center; padding-bottom: 5px; }
+.ftg-tune header b { font-size: 14px; }
+.ftg-field-row { display: grid; grid-template-columns: 1fr 32px 65px; gap: 1px 8px; align-items: center; margin-top: 4px; }
+.ftg-field-row output { text-align: right; color: #4e685d; font-variant-numeric: tabular-nums; }
+.ftg-field-row input[type=number] { width: 100%; min-width: 0; height: 26px; padding: 1px 4px; font-size: 13px; }
+.ftg-field-row input[type=range] { grid-column: 1 / -1; accent-color: #186952; width: 100%; height: 15px; padding: 0; margin: 0; cursor: pointer; }
+.ftg-tune .ftg-trial { margin-top: 6px; background: #f5f7f6; border-radius: 4px; padding: 6px; font-size: 11px; font-variant-numeric: tabular-nums; }
+.ftg-trial > div { display: grid; grid-template-columns: 1fr 38px 60px 53px; padding: 2px 0; }
+.ftg-trial span { text-align: right; }
+.ftg-trial > div:last-child { color: #7538a5; }
+.ftg-tune .ftg-error { color: #a33319; }
+.ftg-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 5px; margin-top: 8px; }
+.ftg-actions .button { padding: 4px; font-size: 12px; }
+.ftg-reset { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 8px; }
+.ftg-reset button { padding: 0; border: 0; background: none; color: #176048; font-size: 11px; text-decoration: underline; }
+.ftg-reset button:disabled { opacity: .45; }
+@media (min-width: 671px) {
+  .ftg-body.tuning-open { grid-template-columns: minmax(0,1fr) minmax(290px,.48fr); grid-template-rows: minmax(0,1fr); }
+  .tuning-open .ftg-details { align-self: stretch; }
+}

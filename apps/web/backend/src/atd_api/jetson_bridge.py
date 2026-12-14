@@ -47,6 +47,7 @@ if type(port) is not int or not 1024 <= port <= 65535:
 path = request['path']
 allowed = {
     '/setup/progress': ('GET',),
+    '/live/ftg-tuning': ('POST',),
     '/live/status': ('GET',), '/live/parameters': ('POST',), '/live/speed-table': ('PUT',),
     '/input/status': ('GET',), '/input/profile': ('GET', 'PUT'),
     '/input/reload': ('POST',), '/input/configure': ('POST',),

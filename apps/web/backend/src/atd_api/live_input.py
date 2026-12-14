@@ -44,6 +44,11 @@ def live_status(request: Request):
     return call(request, '/live/status')
 
 
+@router.post('/live/ftg-tuning')
+def ftg_tuning(request: Request, body: dict):
+    return call(request, '/live/ftg-tuning', 'POST', body)
+
+
 @router.get('/live/parameters')
 def parameters(request: Request, node: str = '', names: list[str] | None = Query(default=None, max_length=64)):
     body = {'operation': 'get', 'node': node}

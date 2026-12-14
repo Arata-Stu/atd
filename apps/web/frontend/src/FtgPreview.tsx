@@ -4,6 +4,7 @@ import type { FtgEvent, FtgSample, LiveStatus } from './workspace_types';
 import { clockText } from './live_timing';
 import {analyse} from './ftg_depth';
 import {DepthFilterInfo, DepthInfo, DepthViewer, modes} from './FtgDepth';
+import {FtgTuning} from './FtgTuning';
 import './ftg_preview.css';
 
 const labels = {waiting_input:'入力待ち', blocked:'通過可能な進路なし', tracking_gap:'進路を選択'};
@@ -20,7 +21,9 @@ const TopView = memo(function TopView({data, event}: {data: FtgSample; event?: F
     const py = top + height - (Math.floor(index / grid.columns) + 1) * cell;
     return `M${px.toFixed(1)},${py.toFixed(1)}h${cell.toFixed(1)}v${cell.toFixed(1)}h-${cell.toFixed(1)}Z`;
   }).join(' ');
-  const route = [[0, 0], ...trajectory].map(([front, lateral]) => `${x(lateral)},${y(front)}`).join(' ');
+  const {body, tuning, gap, comparison} = data;
+  const side = (tuning?.[0] ?? 0)/1000, end = (tuning?.[1] ?? 0)/1000;
+  const route = (points:number[][]) => [[0, 0], ...points].map(([front, lateral]) => `${x(lateral)},${y(front)}`).join(' ');
   return <svg viewBox={`0 0 ${left + width + 20} ${top + height + 17}`}
     role="img" aria-label="車体基準のFTG選択経路と障害物">
     <rect className="ftg-field" x={left} y={top} width={width} height={height}/>
@@ -33,7 +36,19 @@ const TopView = memo(function TopView({data, event}: {data: FtgSample; event?: F
     <text x={left - 5} y={top - 7} textAnchor="end">m</text>
     <text x={x(0)} y={top - 8} textAnchor="middle">前方 ↑</text>
     {!event && <><path className="ftg-obstacles" d={cells}/>
-    {trajectory.length > 0 && <polyline className="ftg-route" points={route}/>}
+    {body && tuning && <>
+      <rect x={x(body[0]/2+side)} y={y(body[1]+end)} width={(body[0]+2*side)*scale}
+        height={(body[1]+body[2]+2*end)*scale} fill="#dd991f22" stroke="#ae6a06" strokeDasharray="3 2"/>
+      <rect x={x(body[0]/2)} y={y(body[1])} width={body[0]*scale} height={(body[1]+body[2])*scale}
+        fill="#3975a73d" stroke="#225580" rx={2}/>
+    </>}
+    {gap && <g stroke="#126786" strokeWidth={1.4}>
+      <path d={`M${x(gap[1])},${y(gap[0])}H${x(gap[2])}m0,-4v8M${x(gap[1])},${y(gap[0])-4}v8`}/>
+      <title>直進断面の観測幅 {Math.round((gap[2]-gap[1])*1000)} mm</title>
+    </g>}
+    {trajectory.length > 0 && <polyline className="ftg-route" points={route(trajectory)}/>}
+    {!!comparison?.trajectory.length && <polyline fill="none" stroke="#8a42c1" strokeDasharray="5 3"
+      strokeWidth={2.4} points={route(comparison.trajectory)}/>}
     {center_target && <circle className="ftg-center" cx={x(center_target[1])} cy={y(center_target[0])} r={5}/>}
     </>}
     {(event || data).diagnostics?.rejected.map((row, index) => {
@@ -43,6 +58,7 @@ const TopView = memo(function TopView({data, event}: {data: FtgSample; event?: F
       if (px < left || px > left + width || py < top || py > top + height) return null;
       return <g key={index} transform={`translate(${px} ${py})`}>
         <title>{limits[kind].label} · 前 {front.toFixed(2)} m · 左 {side.toFixed(2)} m · 高さ {z.toFixed(2)} m</title>
+        {kind === 'obstacle' && <circle r={7} fill="#be3b3122" stroke="#be3b31"/>}
         <circle r={4} fill={limits[kind].color} stroke="white" strokeWidth={.8}/>
         <path d="M-1.6 -1.6L1.6 1.6M-1.6 1.6L1.6 -1.6" stroke="white" strokeWidth={1}/>
       </g>;
@@ -53,11 +69,12 @@ const TopView = memo(function TopView({data, event}: {data: FtgSample; event?: F
   </svg>;
 });
 
-export function FtgPreview({data, frame, depthFrame, connected, enabled, expired, driveExpired}: {
-  depthFrame?: FtgSample | null;
+export function FtgPreview({instance, data, frame, depthFrame, connected, enabled, expired, driveExpired}: {
+  instance?:string; depthFrame?: FtgSample | null;
   data?: LiveStatus['ftg']; frame: FtgSample | null; connected: boolean; enabled: boolean;
   expired: boolean; driveExpired: boolean;
 }) {
+  const [editor, setEditor] = useState<{instance:string; initial:number[]}>();
   const [view, setView] = useState<'live'|'stop'|'loss'>('live');
   const [mode, setMode] = useState<keyof typeof modes>('scan');
   const live = connected && enabled && data?.available;
@@ -82,8 +99,13 @@ export function FtgPreview({data, frame, depthFrame, connected, enabled, expired
   const oldDepth = !current?.depth || current.stamp_s !== depthFrame?.stamp_s;
   const analysis = useMemo(()=> d && panel !== 'plan' ? analyse(d) : null, [d, panel === 'plan']);
   const depthTime = d ? clockText(d.stamp_s) : '';
+  const editing = editor && editor.instance === instance ? editor : undefined;
   return <section className="content-card ftg-preview" aria-label="地図なしFTGモニター">
-    <div className="card-heading"><h3>FTG 局所経路</h3><span role="status">現在 · {state}</span></div>
+    <div className="card-heading"><h3>FTG 局所経路</h3><span role="status">現在 · {state}</span>
+      {instance && <button className="button small" aria-expanded={!!editing} disabled={!editing && !current?.tuning}
+        onClick={()=>{if(editing) setEditor(undefined); else if(current?.tuning) {
+          setEditor({instance,initial:current.tuning}); setView('live'); setMode('plan');
+        }}}>{editing?'調整を閉じる':'FTG 調整'}</button>}</div>
     <div className="ftg-drive-line">
       <div><b>走行側</b> {drive?.message || (!enabled ? '表示停止' : !connected ? '未接続' :
         data?.drive_available ? '状態の更新待ち' : '走行状態の配信なし')}</div>
@@ -91,7 +113,7 @@ export function FtgPreview({data, frame, depthFrame, connected, enabled, expired
         {stop && <>　{explain(stop.diagnostics)}</>}
         {drive.decision_missing && '　同じ時刻の判定は未取得'}</div>}
     </div>
-    <div className="ftg-body">
+    <div className={'ftg-body'+(editing?' tuning-open':'')}>
       <div className="ftg-top-view">
         <div className="ftg-tabs" aria-label="判定時点">
           {hasDepth ? (Object.keys(modes) as (keyof typeof modes)[]).map(key =>
@@ -112,20 +134,28 @@ export function FtgPreview({data, frame, depthFrame, connected, enabled, expired
           current && !waiting ? '車体基準 · ' + clockText(current.stamp_s) : ''}</p>
       </div>
       <div className="ftg-details">
-        {diag?.depth_filter && <DepthFilterInfo stats={diag.depth_filter}/>}
+        {!event && current?.body && current.tuning && <div className="ftg-width">
+          <b>直進断面 · 最狭部</b>
+          <dl><div><dt>観測幅</dt><dd>{current.gap && !waiting ? Math.round((current.gap[2]-current.gap[1])*1000)+' mm':'未観測'}</dd></div>
+          <div><dt>必要幅（車幅＋左右）</dt><dd>{Math.round(current.body[0]*1000)+2*current.tuning[0]} mm</dd></div></dl>
+          {panel==='plan' && <span>青枠は車体、橙破線は判定範囲。横線は左右の観測点の間隔です。</span>}
+        </div>}
+        {editing && <FtgTuning key={editing.instance} instance={editing.instance} initial={editing.initial}
+          sample={event ? null : current}/>}
+        {diag?.depth_filter && <DepthFilterInfo stats={diag.depth_filter} total={diag.total}/>}
         {panel !== 'plan' && d && analysis && <>
           {oldDepth && <div className="ftg-reason">最終観測 · {depthTime} の表示を保持中</div>}
           <DepthInfo d={d} analysis={analysis} mode={panel}/>
         </>}
         {reading && <div className={'ftg-reason ' + reading.state}>
           <b>{event ? '記録 · ' : ''}{labels[reading.state]}</b>
-          <div>{showCounts ? diag.passed + ' / 21 候補が通過可能' : explain(diag)}</div>
+          <div>{showCounts ? diag.passed + ' / ' + (diag.total ?? 21) + ' 候補が通過可能' : explain(diag)}</div>
         </div>}
         {reasons.length > 0 && <div className="ftg-causes">
           <b>各候補の最初の除外理由</b>
           {reasons.map(r => <div key={r.key} title={r.hint}>
             <i style={{background:r.color}}/>{r.label}
-            <span><i style={{background:r.color, width:(100*r.count/21)+'%'}}/></span><strong>{r.count}</strong>
+            <span><i style={{background:r.color, width:(100*r.count/(diag?.total ?? 21))+'%'}}/></span><strong>{r.count}</strong>
           </div>)}
           <p>{reasons[0].hint}</p>
         </div>}

@@ -73,6 +73,7 @@ def setup_ftg(context):
 
     from atd_bringup.rpm_odometry import calibrated_rpm_component
     from atd_localization.rpm_calibration import load_calibration
+    from atd_web_bridge import ftg_tuning
 
     def value(key):
         return LaunchConfiguration(key).perform(context)
@@ -130,6 +131,11 @@ def setup_ftg(context):
         note = (' 制動特性の既定値は ESC 再校正前の推定です。実車で停止距離を確認してください。'
                 if 'speed_tau' in defaults_used or 'deceleration' in defaults_used else '')
         actions.append(LogInfo(msg=f'FTG 標準車両の既定値を使用します。{values}。{note}'))
+
+    saved = ftg_tuning.load()
+    if saved is not None:
+        parameters.append({'ftg_tuning': saved})
+        actions.append(LogInfo(msg=f'FTG 調整値を読み込みました {ftg_tuning.PATH} {saved}'))
 
     if eye_level:
         parameters.append({'depth_filter': True, 'vertical_scan': True, 'eye_level': True})

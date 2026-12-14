@@ -86,3 +86,14 @@ def test_existing_parameter_read_accepts_optional_names(tmp_path):
         assert bridge.call_args.args[-1] == dict(operation='get', node='/atd_auto_drive', names=['speed_kp', 'speed_ki'])
         assert client.get(APPLY + '&node=/atd_auto_drive').status_code == 200
         assert bridge.call_args.args[-1] == dict(operation='get', node='/atd_auto_drive')
+
+
+def test_ftg_adjustment_only_uses_jetson_bridge(tmp_path):
+    client = TestClient(create_app(tmp_path / 'records', tmp_path / 'results'))
+    body = dict(operation='compare', instance_id='vehicle', current=[55, 55, 350, 21, 35],
+                draft=[30, 55, 150, 41, 20])
+    with patch('atd_api.live_input.bridge_request', return_value={'values': body['draft']}) as bridge:
+        assert client.post('/api/live/ftg-tuning?target=gazebo', json=body).status_code == 422
+        bridge.assert_not_called()
+        assert client.post('/api/live/ftg-tuning', json=body).json()['values'] == body['draft']
+        assert bridge.call_args.args[1:] == ('/live/ftg-tuning', 'POST', body)

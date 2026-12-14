@@ -138,3 +138,19 @@ def test_vertical_scan_diagnostics():
     stats['missing_probes'][0][-1] = 4
     parsed = diagnostics(dict(state='tracking_gap', diagnostics=detail))['depth_filter']
     assert 'vertical' not in parsed and 'missing_probes' not in parsed
+
+
+def test_variable_candidates_and_same_frame_comparison():
+    payload = dict(stamp_ns=1000, frame='base_link', state='tracking_gap', occupied='00'*102,
+                   input_speed_mps=0., target_speed_mps=.25, clearance_m=1.24, steering_rad=0.,
+                   body=[.19, .24, .106], tuning=[30, 55, 150, 41, 20], gap=[.5, -.14, .14],
+                   trajectory=[[i*.02, 0] for i in range(1, 63)],
+                   comparison=dict(tuning=[55, 55, 350, 21, 35], passed=0, speed=0., clearance=0., trajectory=[]),
+                   diagnostics=dict(issue='', total=41, passed=41, rejected=[], required_m=.04))
+    sample = observation(json.dumps(payload), 'writer')
+    assert sample['comparison'] == payload['comparison'] and sample['gap'] == payload['gap']
+    assert sample['diagnostics']['total'] == 41 and len(sample['trajectory']) == 62
+    payload['comparison']['passed'] = 42
+    payload['diagnostics']['total'] = 39
+    sample = observation(json.dumps(payload), 'writer')
+    assert 'comparison' not in sample and sample['diagnostics'] is None

@@ -19,10 +19,8 @@ constexpr double FAR_M = 5.;
 constexpr double VOXEL_M = .025;
 constexpr double GROUND_TOLERANCE_M = .012;
 constexpr double LOOKAHEAD_M = 1.25;
-constexpr double STEP_M = .035;
 constexpr double NEAR_FIELD_M = .21;
 constexpr double VERTICAL_PADDING_M = .025;
-constexpr double FOOTPRINT_PADDING_M = .055;
 constexpr double CENTER_SLICE_M = .15;
 constexpr double CENTER_FIRST_X_M = .45;
 constexpr std::size_t CENTER_SLICE_COUNT = 10;
@@ -30,7 +28,6 @@ constexpr double CENTER_MAX_EXTRAPOLATION_M = .55;
 constexpr double CENTER_WEIGHT = 3.;
 constexpr double BOUNDARY_BEARING_BIN_RAD = 2. * std::numbers::pi / 180.;
 constexpr double BOUNDARY_RANGE_THICKNESS_M = .15;
-constexpr double WALL_MARGIN_M = .35;
 constexpr double INF = std::numeric_limits<double>::infinity();
 constexpr int BEARING_BINS = 90;
 
@@ -391,6 +388,17 @@ void RecentCorridorWidth::observe(int64_t now_ns, double width)
   sample_ = std::pair{now_ns, width};
 }
 
+Tuning Tuning::parse(std::span<const int64_t> v)
+{
+  if (v.size() != 5 || v[0] < 20 || v[0] > 120 || v[1] < 35 || v[1] > 150 ||
+    v[2] < 100 || v[2] > 600 || v[3] < 21 || v[3] > 41 || v[3] % 2 != 1 ||
+    v[4] < 20 || v[4] > 35 || v[4] % 5 != 0)
+  {
+    throw std::invalid_argument("FTG 調整値が範囲外です");
+  }
+  return {v[0], v[1], v[2], v[3], v[4]};
+}
+
 GapPlanner::GapPlanner(Settings settings)
 : settings_(settings), rear_(settings.rear_axle_to_rear), front_(settings.vehicle_length - rear_),
   half_width_(settings.vehicle_width / 2)
@@ -403,9 +411,10 @@ GapPlanner::GapPlanner(Settings settings)
   {
     throw std::invalid_argument("FTG の車体寸法・操舵・速度設定が不正です");
   }
-  for (int index = -10; index <= 10; ++index) {
-    angles_[index + 10] = settings.steering_limit * index / 10;
-    arcs_[index + 10] = arc(angles_[index + 10]);
+  const auto half = Tuning::parse(settings.tuning.values()).candidates / 2;
+  for (auto index = -half; index <= half; ++index) {
+    angles_.push_back(settings.steering_limit * index / half);
+    arcs_.push_back(arc(angles_.back()));
   }
 }
 
@@ -413,8 +422,9 @@ std::vector<ArcPose> GapPlanner::arc(double steering) const
 {
   std::vector<ArcPose> poses;
   const auto curvature = std::tan(steering) / settings_.wheelbase;
-  for (int step = 1; step * STEP_M <= LOOKAHEAD_M; ++step) {
-    const auto distance = step * STEP_M;
+  const double step_m = settings_.tuning.step_mm * .001;
+  for (int step = 1; step * step_m <= LOOKAHEAD_M; ++step) {
+    const auto distance = step * step_m;
     const auto yaw = distance * curvature;
     const auto s = std::sin(yaw);
     const auto c = std::cos(yaw);
@@ -435,9 +445,9 @@ double GapPlanner::clearance(
       const auto dy = oy - y;
       const auto longitudinal = c * dx + s * dy;
       if (oz <= settings_.body_height + VERTICAL_PADDING_M &&
-        longitudinal >= -rear_ - FOOTPRINT_PADDING_M &&
-        longitudinal <= front_ + FOOTPRINT_PADDING_M &&
-        std::abs(-s * dx + c * dy) <= half_width_ + FOOTPRINT_PADDING_M)
+        longitudinal >= -rear_ - settings_.tuning.longitudinal_mm * .001 &&
+        longitudinal <= front_ + settings_.tuning.longitudinal_mm * .001 &&
+        std::abs(-s * dx + c * dy) <= half_width_ + settings_.tuning.side_mm * .001)
       {
         rejection = {Limit::obstacle, {ox, oy, oz}};
         return clear;
@@ -508,7 +518,7 @@ auto GapPlanner::corridor_line(const std::vector<XYZ> & obstacles, bool eye_leve
         const auto primary = side < 0 ? right : left;
         const auto secondary = side == 0 ? right : primary;
         if (!primary || !secondary ||
-          (side == 0 && *primary - *secondary < 2 * (half_width_ + FOOTPRINT_PADDING_M)))
+          (side == 0 && *primary - *secondary < 2 * (half_width_ + settings_.tuning.side_mm * .001)))
         {
           current.clear();
           continue;
@@ -600,7 +610,8 @@ Plan GapPlanner::plan(
   const std::array heights{eye_level ? (*scan->eye_origin)[2] : std::min(.05, settings_.body_height / 2),
     std::min(.15, settings_.body_height)};
   const auto probes = std::span(heights).first(eye_level ? 1 : 2);
-  std::array<double, 21> distances{};
+  result.rejected.resize(arcs_.size());
+  std::array<double, 41> distances{};
   using Gap = std::array<std::size_t, 2>;
   std::vector<Gap> gaps;
   for (std::size_t i = 0; i < arcs_.size(); ++i) {
@@ -641,7 +652,7 @@ Plan GapPlanner::plan(
     result.boundary_foreground_rejected = camera_xy ? obstacles.size() - foreground.size() : 0;
   }
   const auto corridor = corridor_line(eye_level || camera_xy ? foreground : obstacles, eye_level);
-  std::array<std::optional<double>, 21> center_errors;
+  std::array<std::optional<double>, 41> center_errors;
   std::optional<XY> target;
   std::string mode;
   if (corridor) {
@@ -657,7 +668,7 @@ Plan GapPlanner::plan(
       mode = "both_walls";
       if (corridor->side) {
         mode = recent_width ? "recent_width" : "wall_margin";
-        const auto normal_offset = recent_width ? *recent_width / 2 : half_width_ + WALL_MARGIN_M;
+        const auto normal_offset = recent_width ? *recent_width / 2 : half_width_ + settings_.tuning.wall_mm * .001;
         y -= corridor->side * normal_offset * std::hypot(1., corridor->slope);
       }
       for (const auto & [start, stop] : gaps) {
@@ -691,7 +702,7 @@ Plan GapPlanner::plan(
         progress -= CENTER_WEIGHT * *center_errors[i];
       }
       const auto edge = std::min(i - start, stop - i);
-      const auto score = progress + .025 * edge -
+      const auto score = progress + .025 * edge * 20. / (angles_.size() - 1) -
         .12 * std::abs(angles_[i] - steering) / settings_.steering_limit -
         .06 * std::abs(angles_[i]) / settings_.steering_limit;
       if (score > best_score) {

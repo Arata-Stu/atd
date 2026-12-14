@@ -14,6 +14,7 @@ std::string depth_json(
 
 std::string preview_json(
   const std::string & frame, int64_t stamp_ns, const GapPlanner & planner, const Plan & plan,
-  const std::vector<XYZ> & obstacles, double speed, const std::string & depth = {});
+  const std::vector<XYZ> & obstacles, double speed, const std::string & depth = {},
+  const GapPlanner * trial = nullptr, const Plan * alternative = nullptr);
 }
 #endif  // ATD_FTG__PREVIEW_HPP_

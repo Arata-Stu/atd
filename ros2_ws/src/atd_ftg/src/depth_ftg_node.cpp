@@ -16,6 +16,7 @@
 #include <geometry_msgs/msg/twist_stamped.hpp>
 #include <nav_msgs/msg/odometry.hpp>
 #include <rcl_interfaces/msg/parameter_descriptor.hpp>
+#include <rcl_interfaces/msg/set_parameters_result.hpp>
 #include <rclcpp/create_timer.hpp>
 #include <rclcpp/rclcpp.hpp>
 #include <rclcpp_components/register_node_macro.hpp>
@@ -99,7 +100,32 @@ public:
     {
       throw std::invalid_argument("FTG の車体寸法・操舵・速度設定が不正です");
     }
+    settings.tuning = Tuning::parse(declare_parameter("ftg_tuning", settings.tuning.values()));
+    declare_parameter("ftg_compare", std::vector<int64_t>{});
     planner_.emplace(settings);
+    validation_ = add_on_set_parameters_callback([](const std::vector<rclcpp::Parameter> & params) {
+        rcl_interfaces::msg::SetParametersResult result;
+        result.successful = true;
+        try {
+          for (const auto & param : params) {
+            if (param.get_name() == "ftg_tuning") {
+              Tuning::parse(param.as_integer_array());
+            } else if (param.get_name() == "ftg_compare") {
+              const auto & values = param.as_integer_array();
+              if (!values.empty()) {
+                if (values.size() != 6) {throw std::invalid_argument("FTG 比較要求が不正です");}
+                Tuning::parse(std::span<const int64_t>(values).first(5));
+              }
+            }
+          }
+        } catch (const std::exception & e) {
+          result.successful = false;
+          result.reason = e.what();
+        }
+        return result;
+      });
+    // A launch override must never activate a comparison on its own.
+    last_compare_ = get_parameter("ftg_compare").as_integer_array();
 
     const auto sensor = rclcpp::SensorDataQoS().keep_last(1);
     depth_sub_ = create_subscription<Image>(
@@ -152,6 +178,32 @@ private:
     }
   }
 
+  void refresh_tuning()
+  {
+    // Read both post-commit values together, before processing a frame.
+    const auto params = get_parameters({"ftg_tuning", "ftg_compare"});
+    const auto active = Tuning::parse(params[0].as_integer_array());
+    if (active != planner_->settings().tuning) {
+      auto settings = planner_->settings();
+      settings.tuning = active;
+      planner_.emplace(settings);
+      corridor_width_ = {};
+      trial_.reset();
+    }
+    const auto & request = params[1].as_integer_array();
+    if (request != last_compare_) {
+      last_compare_ = request;
+      trial_.reset();
+      if (request.size() == 6) {
+        auto settings = planner_->settings();
+        settings.tuning = Tuning::parse(std::span<const int64_t>(request).first(5));
+        trial_.emplace(settings);
+        compare_until_ = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+      }
+    }
+    if (trial_ && std::chrono::steady_clock::now() >= compare_until_) {trial_.reset();}
+  }
+
   void publish_preview(
     const Stamp & stamp, const Plan & plan, const std::vector<XYZ> & obstacles, double speed)
   {
@@ -164,7 +216,22 @@ private:
     }
     last_preview_ = now;
     Status message;
-    message.data = preview_json(base_, stamp_ns(stamp), *planner_, plan, obstacles, speed, sample_depth(plan));
+    // Target already published. Compare on the same image and input state,
+    // without touching the control path, cached corridor or live diagnostics.
+    std::optional<Plan> alternative;
+    if (trial_ && plan.state != "waiting_input" && depth_ && camera_) {
+      const DepthView image(depth_->width, depth_->height, depth_->step,
+        depth_encoding(depth_->encoding), depth_->is_bigendian, depth_->data);
+      auto stats = plan.depth_filter;
+      auto * filter = stats ? &*stats : nullptr;
+      const auto & origin = camera_->origin();
+      alternative = trial_->plan(obstacles,
+        [&](double x, double y, double z) {return camera_->visible(image, x, y, z, filter);},
+        speed, input_steering_, input_width_, XY{origin[0], origin[1]},
+        filter && filter->scan ? &*filter->scan : nullptr);
+    }
+    message.data = preview_json(base_, stamp_ns(stamp), *planner_, plan, obstacles, speed,
+      sample_depth(plan), trial_ ? &*trial_ : nullptr, alternative ? &*alternative : nullptr);
     preview_->publish(message);
   }
 
@@ -253,6 +320,7 @@ private:
 
   void update()
   {
+    refresh_tuning();
     const auto now = get_clock()->now();
     auto wait = [&](const char * issue) {
         last_planned_.reset();
@@ -310,9 +378,11 @@ private:
       const auto obstacles = camera_->obstacles(image, filter, eye_level_);
       const auto & origin = camera_->origin();
       const auto depth_ns = stamp_ns(depth_->header.stamp);
+      input_steering_ = steering_;
+      input_width_ = vertical_scan_ ? std::nullopt : corridor_width_.get(depth_ns);
       auto plan = planner_->plan(
         obstacles, [&](double x, double y, double z) {return camera_->visible(image, x, y, z, filter);},
-        std::max(speed, 0.), steering_, vertical_scan_ ? std::nullopt : corridor_width_.get(depth_ns),
+        std::max(speed, 0.), input_steering_, input_width_,
         XY{origin[0], origin[1]}, statistics.scan ? &*statistics.scan : nullptr);
       if (filter) {plan.depth_filter = statistics;}
       steering_ = plan.steering;
@@ -337,7 +407,12 @@ private:
   bool allow_far_clip_, show_obstacles_, depth_preview_, depth_filter_, vertical_scan_, eye_level_;
   unsigned positive_plans_{};
   double steering_ = 0.;
-  std::optional<GapPlanner> planner_;
+  std::optional<GapPlanner> planner_, trial_;
+  rclcpp::node_interfaces::OnSetParametersCallbackHandle::SharedPtr validation_;
+  std::vector<int64_t> last_compare_;
+  std::chrono::steady_clock::time_point compare_until_{};
+  double input_steering_{};
+  std::optional<double> input_width_;
   RecentCorridorWidth corridor_width_;
   std::optional<CameraModel> camera_model_;
   std::optional<DepthProjection> camera_;

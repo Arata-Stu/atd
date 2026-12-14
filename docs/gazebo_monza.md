@@ -28,7 +28,7 @@ atd gazebo run --course odaiba --speed 3
 
 ## 記録済みのステレオ bag を RViz / Foxglove で見る
 
-Ubuntu Notebook のデスクトップで使う。初回はホストで `atd dev --build` を実行して RViz を含む開発コンテナを起動し、その中で `atd build --packages-up-to atd_bringup` を実行する。すでに開いているコンテナで `command -v rviz2 && ros2 pkg prefix rviz_default_plugins` が通れば、その中では ROS パッケージのビルドだけで試せる。以降はホストまたは起動済みの対応コンテナで次のコマンドを使う。
+Ubuntu Notebook のデスクトップで使う。初回はホストで `atd dev --build` を実行して RViz を含む開発コンテナを起動し、その中で `atd ros2-build --packages-up-to atd_bringup` を実行する。すでに開いているコンテナで `command -v rviz2 && ros2 pkg prefix rviz_default_plugins` が通れば、その中では ROS パッケージのビルドだけで試せる。以降はホストまたは起動済みの対応コンテナで次のコマンドを使う。
 
 ```bash
 atd replay
@@ -79,7 +79,7 @@ atd gazebo bag --course odaiba --speed 3 --laps 2 --resolution 848x480 --camera-
 
 IMU を有効にした bag には発進前の静止区間が最低2シミュレーション秒入る。保存後に各センサーの時刻、固定 TF、周回中の欠落を確認する。各 IMU トピックの実効 Hz は `run.json` の `bag_audit.imu_streams` で確認できる。
 
-Notebook の Isaac ROS コンテナに入り、初回のワークスペースでは `atd build --packages-up-to atd_bringup` を実行する。次の2回の再生で同じ bag を選び、1回目の RViz を閉じてから2回目を起動する。
+Notebook の Isaac ROS コンテナに入り、初回のワークスペースでは `atd ros2-build --packages-up-to atd_bringup` を実行する。次の2回の再生で同じ bag を選び、1回目の RViz を閉じてから2回目を起動する。
 
 ```bash
 atd replay --tracking vo
@@ -103,7 +103,7 @@ atd replay '親ディレクトリ/bag名' --tracking rgbd --rate 0.5
 
 ### Notebook UI で区間別の誤差を見る
 
-Notebook の Isaac ROS コンテナでは、初回に `atd build --packages-up-to atd_bringup` を実行する。Web 環境を初めて準備する場合は `atd-web prepare` を使う。GT のある bag を `atd replay` で再生すると、比較結果が自動で `/data/results/runs/replay/<実行ID>/` に保存される。再生ごとに新しい ID が付く。
+Notebook の Isaac ROS コンテナでは、初回に `atd ros2-build --packages-up-to atd_bringup` を実行する。Web 環境を初めて準備する場合は `atd-web prepare` を使う。GT のある bag を `atd replay` で再生すると、比較結果が自動で `/data/results/runs/replay/<実行ID>/` に保存される。再生ごとに新しい ID が付く。
 
 `atd-web` を起動し、**VSLAM 軌跡誤差** で結果を選ぶ。グラフ上で誤差が増え始める地点をクリックすると、コース図にもその地点の正解と推定が表示される。逆にコース図からグラフの地点を選ぶこともできる。
 
@@ -183,7 +183,7 @@ atd gazebo closed-loop --controller ftg-3d --course odaiba --laps 1 --rviz
 Ubuntu Notebook で ATD 開発コンテナ（`atd dev`）を起動しておく。初回のワークスペースでは次のコマンドで launch をインストールする。Gazebo の専用イメージは `atd gazebo prepare` 済みのものを使える。
 
 ```bash
-atd build --packages-up-to atd_bringup
+atd ros2-build --packages-up-to atd_bringup
 ```
 
 **端末1・Notebook ホスト**で Gazebo を起動する。左右の画像と CameraInfo に対応する購読がそろうまで世界を一時停止する。

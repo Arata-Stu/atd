@@ -152,7 +152,7 @@ def run(bag, rate, *, slam_max_map_size=0, tracking='vo', headless=False):
             raise ValueError('コンテナに rviz2 がありません。Notebook の RViz 依存を準備してください')
         config = Path(get_package_share_directory('atd_bringup')) / 'config/bag_vslam.rviz'
     if config is not None and not config.is_file():
-        raise ValueError(f'{config} がありません。atd build --packages-up-to atd_bringup を実行してください')
+        raise ValueError(f'{config} がありません。atd ros2-build --packages-up-to atd_bringup を実行してください')
 
     def interrupt(*_):
         raise KeyboardInterrupt

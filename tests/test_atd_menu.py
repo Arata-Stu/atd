@@ -150,7 +150,9 @@ exit 130
             for container in (False, True):
                 with self.subTest(host=host, container=container):
                     menu = self.listed(host, container)
-                    self.assertIn('build', menu)
+                    self.assertIn('ros2-build', menu)
+                    self.assertNotIn('build', menu)
+                    self.assertNotIn('rebuild', menu)
                     self.assertIn('bringup', menu)
                     self.assertEqual('web' in menu, host == 'pc')
                     self.assertEqual('gazebo' in menu, host == 'pc' and not container)
@@ -168,7 +170,7 @@ exit 130
                         result = self.invoke('hotspot', 'on', MENU_TEST_HOST=host,
                                              MENU_TEST_CONTAINER=str(int(container)))
                         self.assertNotEqual(result.returncode, 0)
-                    for command in ('dev', 'rebuild', 'vgl', 'setup', 'docker', 'cache'):
+                    for command in ('dev', 'docker-build', 'vgl', 'setup', 'docker', 'cache'):
                         self.assertEqual(command in menu, not container)
         self.assertFalse(self.calls.exists())
         self.assertFalse(self.ssh_args.exists())
@@ -428,18 +430,21 @@ exit 130
         package = self.root / 'ros2_ws/src/atd_teleop'
         package.mkdir(parents=True)
         (package / 'package.xml').touch()
-        self.menu(picks=['build', 'atd_teleop', 'quit'], keys=b'0\n3\n')
+        self.menu(picks=['ros2-build', 'atd_teleop', 'quit'], keys=b'0\n3\n')
         self.assert_call('build.sh', '--packages-up-to', 'atd_teleop', '--package-workers', '3')
-        self.menu(picks=['build', 'all', 'quit'], keys=b'8\n')
+        self.menu(picks=['ros2-build', 'all', 'quit'], keys=b'8\n')
         self.assert_call('build.sh', '--package-workers', '8')
-        self.menu(picks=['build', 'all', 'quit'], keys=b'\n')
+        self.menu(picks=['ros2-build', 'all', 'quit'], keys=b'\n')
         self.assert_call('build.sh', '--package-workers', '1')
-        self.menu(picks=['build', 'all', 'quit'], keys=b'q\n')
+        self.menu(picks=['ros2-build', 'all', 'quit'], keys=b'q\n')
         self.assertFalse(self.calls.exists())
 
-    def test_rebuild_uses_dev_build(self):
-        self.menu(picks=['rebuild', 'quit'])
+    def test_docker_build_uses_dev_build(self):
+        self.menu(picks=['docker-build', 'quit'])
         self.assert_call('dev.sh', '--build')
+        result = self.invoke('docker-build', '--dry-run', MENU_TEST_HOST='jetson')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assert_call('dev.sh', '--build', '--dry-run')
         result = self.invoke('rebuild', '--dry-run', MENU_TEST_HOST='jetson')
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assert_call('dev.sh', '--build', '--dry-run')

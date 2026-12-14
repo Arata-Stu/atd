@@ -38,7 +38,7 @@ Notebook・Jetson のホストまたは Docker 内で `atd setup-status` を実�
 
 複数の地図を並行して準備するときは、Notebook 欄の「対象地図」で作業中の地図 ID を選ぶ。同じブラウザで Studio を開き直してもその地図と元 bag の進捗を表示する。選んだ地図が削除されても選択は保持される。「自動」に戻すと、準備が最も進んだ NVIDIA 保存地図を表示する。Notebook の CLI では `atd setup-status --map 地図ID` でその実行の対象を指定できる。
 
-Jetson の欄を UI で読むには、Jetson で `atd build --packages-up-to atd_bringup` を実行し、更新した観測 bridge を起動する。`manual` などで使用中の場合は停車後にその bringup を再起動する。bridge だけを起動するには `atd bringup bridge` を使う。Notebook の画面は Docker 内で `atd-web prepare` 後に `atd-web` で開く。Jetson へ接続できないときも Notebook の進捗は確認できる。
+Jetson の欄を UI で読むには、Jetson で `atd ros2-build --packages-up-to atd_bringup` を実行し、更新した観測 bridge を起動する。`manual` などで使用中の場合は停車後にその bringup を再起動する。bridge だけを起動するには `atd bringup bridge` を使う。Notebook の画面は Docker 内で `atd-web prepare` 後に `atd-web` で開く。Jetson へ接続できないときも Notebook の進捗は確認できる。
 
 Jetson の保存先を変更している場合、UI は起動中の bridge に渡したパスを確認する。CLI は既定の保存先を使うため、変更した項目は `atd setup-status --vehicle-profile /path/to/layout.yaml --feedforward-path /path/to/ff.json --auto-calibration-path /path/to/auto_drive.yaml` のようにコンテナ内の絶対パスを指定する。
 

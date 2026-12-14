@@ -322,7 +322,7 @@ def main():
         return 0
     if args.role == 'worker':
         from ament_index_python.packages import PackageNotFoundError, get_package_prefix
-        message = 'Notebook の Isaac ROS コンテナ内で atd build --packages-up-to atd_bringup を実行してください'
+        message = 'Notebook の Isaac ROS コンテナ内で atd ros2-build --packages-up-to atd_bringup を実行してください'
         try:
             prefix = Path(get_package_prefix('atd_bringup'))
         except PackageNotFoundError as error:

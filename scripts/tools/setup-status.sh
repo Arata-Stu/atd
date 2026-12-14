@@ -108,7 +108,7 @@ if [[ "$host" = pc ]]; then
 elif command -v ros2 >/dev/null && ros2 pkg prefix atd_bringup >/dev/null 2>&1; then
     printf '[確認済み] ROS の環境に atd_bringup が登録されています。\n'
 else
-    printf '[要確認] atd_bringup を参照できません。atd build --packages-up-to atd_bringup で準備してください。\n'
+    printf '[要確認] atd_bringup を参照できません。atd ros2-build --packages-up-to atd_bringup で準備してください。\n'
 fi
 
 # 双方の画面で同じ判定を使う。Jetson では colcon 前にも、この checkout の校正定義を読める。

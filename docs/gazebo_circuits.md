@@ -14,10 +14,10 @@ Notebook での再生試験では、2周走行時に3 m/sでループ閉じ込�
 atd gazebo bag --course odaiba --speed 3 --laps 2 --resolution 1280x720 --camera-hz 30 --imu off
 ```
 
-Notebook の Isaac ROS 開発コンテナで、次を実行する。`atd build` は初回、ワークスペースに `atd_bringup` を準備するときだけ実行する。bag の選択画面では `gazebo-odaiba` で絞り込み、先ほどの記録を選ぶ。
+Notebook の Isaac ROS 開発コンテナで、次を実行する。`atd ros2-build` は初回、ワークスペースに `atd_bringup` を準備するときだけ実行する。bag の選択画面では `gazebo-odaiba` で絞り込み、先ほどの記録を選ぶ。
 
 ```bash
-atd build --packages-up-to atd_bringup
+atd ros2-build --packages-up-to atd_bringup
 atd replay --tracking vo
 ```
 
@@ -62,7 +62,7 @@ Notebook の Isaac ROS 開発コンテナで `atd-web` を起動する。Chrome 
 
 ### 走行と同時に地図を作る場合
 
-Gazebo 専用イメージを準備し、Notebook ホストで `atd dev` を実行して Isaac ROS 開発コンテナを起動する。コンテナ内で初回に `atd build --packages-up-to atd_bringup` を実行する。別端末の Notebook ホストで次を実行する。
+Gazebo 専用イメージを準備し、Notebook ホストで `atd dev` を実行して Isaac ROS 開発コンテナを起動する。コンテナ内で初回に `atd ros2-build --packages-up-to atd_bringup` を実行する。別端末の Notebook ホストで次を実行する。
 
 ```bash
 atd gazebo map --course odaiba --speed 3 --laps 2 --resolution 1280x720 --camera-hz 30
@@ -79,7 +79,7 @@ Notebook の Gazebo が計時線で静止した車両から左右の画像を配
 3. Notebook ホストで `atd dev` を起動し、開いたコンテナ内で変更をビルドする。
 
 ```bash
-atd build --packages-up-to atd_bringup
+atd ros2-build --packages-up-to atd_bringup
 ```
 
 別の端末で、**Ubuntu Notebook ホスト**から起動する。`--course` は Gazebo のコース名、`--map` は Web UI で保存した地図 ID を指定する。`--speed` はラインに設定した目標速度の上限（m/s）。解像度は保存した VGL 地図から選び、撮影レートは既定で30 Hz。`--map` を省略すると、ほかの引数を保ったまま、指定ライン・解像度に合う地図 ID を一覧から選べる。

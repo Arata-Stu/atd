@@ -61,7 +61,7 @@ class ClosedLoopJobTests(unittest.TestCase):
             argv = ['closed_loop_job.py', 'worker', '--output', tmp, '--', 'ros2', 'launch']
             with patch.dict(sys.modules, {'ament_index_python.packages': packages}), \
                     patch.object(sys, 'argv', argv), patch.object(job, 'worker', return_value=0) as launch:
-                with self.assertRaisesRegex(RuntimeError, 'atd build --packages-up-to atd_bringup'):
+                with self.assertRaisesRegex(RuntimeError, 'atd ros2-build --packages-up-to atd_bringup'):
                     job.main()
                 binary = folder / 'lib/atd_bringup/gazebo_closed_loop_log'
                 binary.parent.mkdir(parents=True)

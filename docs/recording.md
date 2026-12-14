@@ -40,14 +40,14 @@ Jetson ホストのプロジェクト直下で実行する。
 
 Pico テレメトリの配信側キュー深さは既定で 50。校正プロファイルの短時間試験では、深さ 50 で 2,067 件を記録し、同一接続内の連番欠落が 0 件だった。
 
-比較する場合は、Jetson で `atd build --packages-up-to atd_bringup` を実行する。下のコマンドを1回ずつ起動し、同じ D455 設定、記録プロファイル、記録時間・走行条件で別々の bag を記録する。各回で bag の保存を確認してから bringup を終了する。変更する設定は Pico テレメトリの配信側キュー深さのみとする。
+比較する場合は、Jetson で `atd ros2-build --packages-up-to atd_bringup` を実行する。下のコマンドを1回ずつ起動し、同じ D455 設定、記録プロファイル、記録時間・走行条件で別々の bag を記録する。各回で bag の保存を確認してから bringup を終了する。変更する設定は Pico テレメトリの配信側キュー深さのみとする。
 
 ```bash
 atd bringup manual recording_profile:=calibration pico_telemetry_qos_depth:=1
 atd bringup manual recording_profile:=calibration pico_telemetry_qos_depth:=50
 ```
 
-Notebook の Docker で `atd build --packages-up-to atd_vehicle_calibration` を実行し、ROS workspace を読み込んだ端末で比較する。引数には `metadata.yaml` と MCAP を含む bag ディレクトリを指定する。
+Notebook の Docker で `atd ros2-build --packages-up-to atd_vehicle_calibration` を実行し、ROS workspace を読み込んだ端末で比較する。引数には `metadata.yaml` と MCAP を含む bag ディレクトリを指定する。
 
 ```bash
 ros2 run atd_vehicle_calibration compare_pico_bags "/data/record/rosbags/<深さ1のbag>" "/data/record/rosbags/<深さ50のbag>"
@@ -152,7 +152,7 @@ ros2 bag info /data/record/rosbags/MM-DD/HH-mm/<bag名>
 
 Jetson で停止状態の車両を使い、トピック構成 2 種類とキャッシュ 64・256・512 MiB の全 6 条件を比較する。録画時間は各回 3 分を目安に揃え、同じ保存先、USB 接続、電力モード、D455 のストリーム設定で実施する。まず 64 MiB で左右差を再現できるか確認し、差が出た条件は順番を変えて再試行する。
 
-変更を反映したら、Jetson で `atd build --packages-up-to atd_bringup`、Notebook で `atd build --packages-up-to atd_web_bridge` と `atd web prepare` を行う。稼働中の Notebook Web を再起動して、新しいステレオ診断を使う。
+変更を反映したら、Jetson で `atd ros2-build --packages-up-to atd_bringup`、Notebook で `atd ros2-build --packages-up-to atd_web_bridge` と `atd web prepare` を行う。稼働中の Notebook Web を再起動して、新しいステレオ診断を使う。
 
 | `mode` | bag の記録対象 |
 | --- | --- |
@@ -230,7 +230,7 @@ awk 'NR == 2 { min = $3; initial_swap = $4 }
 
 ### 左右 IR が落ちる区間を比較
 
-Jetson の既存コンテナを停止し、ホストで `atd dev --build` を実行する。RealSense driver に ROS 画像配信完了カウンタを追加した Docker イメージが必要になる。続けて `atd build --packages-select atd_recording` で recorder 側を更新する。
+Jetson の既存コンテナを停止し、ホストで `atd dev --build` を実行する。RealSense driver に ROS 画像配信完了カウンタを追加した Docker イメージが必要になる。続けて `atd ros2-build --packages-select atd_recording` で recorder 側を更新する。
 
 ```bash
 atd python ros run -- python /workspaces/atd/scripts/tools/recording_cache_experiment.py \
@@ -250,7 +250,7 @@ D455 driver は生の左右 IR の `publish()` が戻った時点で加算し、
 配信完了カウンタ付きの D455 イメージを使用中なら、Jetson の ATD コンテナ内で次の ROS パッケージを更新する。
 
 ```bash
-atd build --packages-select atd_recording atd_web_bridge atd_bringup
+atd ros2-build --packages-select atd_recording atd_web_bridge atd_bringup
 
 atd python ros run -- python /workspaces/atd/scripts/tools/recording_cache_experiment.py \
   --cache-mib 64 --ir-queue-depth 10 50 --seconds 60
@@ -268,7 +268,7 @@ atd python ros run -- python /workspaces/atd/scripts/tools/compare_stereo_record
 配信完了カウンタ付きの D455 イメージを使う。Jetson の ATD コンテナ内で次を実行する。
 
 ```bash
-atd build --packages-select atd_recording atd_web_bridge atd_bringup
+atd ros2-build --packages-select atd_recording atd_web_bridge atd_bringup
 
 atd python ros run -- python /workspaces/atd/scripts/tools/recording_cache_experiment.py \
   --cache-mib 64 --ir-queue-depth 10 --ir-reliability best_effort reliable --seconds 60
@@ -286,7 +286,7 @@ atd python ros run -- python /workspaces/atd/scripts/tools/compare_stereo_record
 配信完了カウンタ付きのイメージを使用し、Jetson の ATD コンテナ内で ROS パッケージを更新して実行する。
 
 ```bash
-atd build --packages-select atd_recording atd_web_bridge atd_bringup
+atd ros2-build --packages-select atd_recording atd_web_bridge atd_bringup
 
 atd python ros run -- python /workspaces/atd/scripts/tools/recording_cache_experiment.py \
   --cache-mib 64 --ir-queue-depth 10 --ir-reliability reliable \

@@ -31,9 +31,9 @@ add_command() {
 
 if [[ "$location" = ホスト ]]; then
     add_command dev dev.sh '開発コンテナに入る'
-    add_command rebuild dev.sh 'Docker イメージを再ビルドして入室'
+    add_command docker-build dev.sh 'Docker イメージを再ビルドして入室'
 fi
-add_command build build.sh 'ROS パッケージをビルド'
+add_command ros2-build build.sh 'ROS 2 パッケージをビルド'
 if [[ "$host" = jetson ]]; then
     add_command bringup bringup.sh '車両の起動構成を選ぶ'
     add_command replay replay.sh 'D455 の rosbag で CPU・GPU の NDT を比較'
@@ -66,7 +66,7 @@ resolve_command() {
     for index in "${!commands[@]}"; do
         if [[ "${commands[index]}" = "$1" ]]; then
             runner=("$scripts_dir/${paths[index]}")
-            if [[ "$1" = rebuild ]]; then runner+=(--build); fi
+            if [[ "$1" = docker-build ]]; then runner+=(--build); fi
             if [[ "${paths[index]}" = "$host_ssh" ]]; then runner+=("$1"); fi
             return 0
         fi
@@ -80,9 +80,9 @@ usage() {
         atd --list                この環境で使えるコマンドを表示
         atd COMMAND [引数...]     選択したスクリプトを直接実行
 
-例: atd rebuild
-    atd build --jobs 4 --packages-up-to atd_bringup
-    atd build --package-workers 8
+例: atd docker-build
+    atd ros2-build --jobs 4 --packages-up-to atd_bringup
+    atd ros2-build --package-workers 8
     atd setup-status
     atd bluetooth status
     atd hotspot on --band 5
@@ -222,7 +222,7 @@ run_from_menu() {
     shift
     local -a options=()
     case "$key" in
-        build)
+        ros2-build)
             options=(all 'ワークスペース全体')
             for manifest in "$scripts_dir"/../ros2_ws/src/atd_*/package.xml; do
                 [[ -f "$manifest" ]] || continue
@@ -258,7 +258,7 @@ run_from_menu() {
     action="$(choose "$title" "${options[@]}" back '前のメニューへ')" || return 0
     [[ "$action" != back ]] || return 0
     case "$key/$action" in
-        build/*)
+        ros2-build/*)
             local workers
             if [[ "$action" != all ]]; then set -- "$@" --packages-up-to "$action"; fi
             while true; do
@@ -305,6 +305,9 @@ if (($#)); then
         --list)
             for i in "${!commands[@]}"; do printf '%s\t%s\n' "${commands[i]}" "${labels[i]}"; done
             exit 0 ;;
+        # 旧名は直接実行のみ受け付ける。
+        build) shift; set -- ros2-build "$@" ;;
+        rebuild) shift; set -- docker-build "$@" ;;
         replay-ndt)
             if resolve_command replay; then
                 shift

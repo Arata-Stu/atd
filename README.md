@@ -16,17 +16,17 @@ export PATH="$HOME/.local/bin:$PATH"
 atd
 ```
 
-メニューではコマンド名を入力して絞り込み、Enter で選択する。fzf がない場合は番号で選べる。`build` ではワークスペース全体または対象パッケージとその依存先を選ぶ。Notebook の Web UI は `web` から開く。
+メニューではコマンド名を入力して絞り込み、Enter で選択する。fzf がない場合は番号で選べる。`ros2-build` ではワークスペース全体または対象パッケージとその依存先を選ぶ。Notebook の Web UI は `web` から開く。
 
 **初期設定の続きを確認するには `atd setup-status` を実行する。** Notebook の ATD Studio では「セットアップ」に両機の進捗が並ぶ。車両 TF、出力校正、地図などの未完了項目から次の作業へ進める。[進捗の見方](docs/setup/README.md#進捗と次の作業)
 
-ビルドはメニュー・直接実行とも `--symlink-install` と CMake の `Release` を既定とする。ビルド型は `--cmake-args -DCMAKE_BUILD_TYPE=Debug` などで指定できる。メニューでは対象を選んだ後、同時にビルドするパッケージ数を入力する（Enter で1）。例えば8を入力すると `--package-workers 8` が付き、各 CMake ビルドは1ジョブで動く。パッケージ内を並列化する場合は `atd build --jobs 8`、colcon の既定に任せる場合は `atd build` を直接実行する。
+ビルドはメニュー・直接実行とも `--symlink-install` と CMake の `Release` を既定とする。ビルド型は `--cmake-args -DCMAKE_BUILD_TYPE=Debug` などで指定できる。メニューでは対象を選んだ後、同時にビルドするパッケージ数を入力する（Enter で1）。例えば8を入力すると `--package-workers 8` が付き、各 CMake ビルドは1ジョブで動く。パッケージ内を並列化する場合は `atd ros2-build --jobs 8`、colcon の既定に任せる場合は `atd ros2-build` を直接実行する。
 
-ホストでは `dev` のすぐ下の `rebuild` で Docker イメージを再ビルドして入室できる。`atd rebuild` は `atd dev --build` と同じ処理を行う。同名のコンテナが稼働中なら先に終了する。Python 環境の操作はメニューから省き、`atd python` で直接開く。
+ホストでは `dev` のすぐ下の `docker-build` で Docker イメージを再ビルドして入室できる。`atd docker-build` は `atd dev --build` と同じ処理を行う。同名のコンテナが稼働中なら先に終了する。Python 環境の操作はメニューから省き、`atd python` で直接開く。
 
 Jetson ではホスト・Docker のどちらからも `bluetooth`、`hotspot`、`display`、`performance` を選べる。Docker 内で「Jetson ホストへ SSH」と表示される操作は、同じ Jetson の `atd@127.0.0.1` に接続して実行する。[初回接続と使用例](docs/setup/jetson.md#jetson-host-tools)
 
-ホストから `build` や `web` を使うには、先に `dev` で開発コンテナを起動する。コンテナ内でも再入室すると `atd` が使える。今いる環境の一覧は `atd --list` で確認でき、`atd build --packages-up-to atd_bringup` のように直接実行もできる。登録前はプロジェクト直下の `./scripts/atd` で開ける。
+ホストから `ros2-build` や `web` を使うには、先に `dev` で開発コンテナを起動する。コンテナ内でも再入室すると `atd` が使える。今いる環境の一覧は `atd --list` で確認でき、`atd ros2-build --packages-up-to atd_bringup` のように直接実行もできる。登録前はプロジェクト直下の `./scripts/atd` で開ける。
 
 個別のスクリプトを直接使う場合は、次の入口がある。
 

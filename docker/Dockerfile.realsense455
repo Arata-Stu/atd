@@ -15,7 +15,7 @@ ARG LIBREALSENSE_SOURCE_VERSION=v2.59.2
 ARG LIBREALSENSE_SOURCE_REVISION=e535e2445cfd00c31f67761ec13e0f99cb31c2dc
 ARG REALSENSE_ROS_GIT_URL=https://github.com/carbuncle01/realsense-ros.git
 # Fork commit on atd/d455-driver, based on upstream 4.59.2.
-ARG REALSENSE_ROS_REVISION=6b4f7927df9cf14009d98b7a600a60171681b657
+ARG REALSENSE_ROS_REVISION=6a459e9938f8e9cf3b807dbad28620ba62fb926b
 # Leave memory headroom on Orin Nano during C++ compilation.
 ARG REALSENSE_BUILD_JOBS=2
 ARG REALSENSE_CUDA_MODE=off
@@ -80,8 +80,6 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     apt-get update && apt-get install -y --no-install-recommends \
         debhelper fakeroot python3-bloom
 
-COPY patches/realsense-ros-ir-publish-counters.patch /tmp/realsense-ros-ir-publish-counters.patch
-COPY patches/realsense-ros-emitter.patch patches/atd_emitter_driver.hpp patches/atd_emitter_split.hpp /tmp/atd-emitter/
 RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     --mount=type=cache,target=/var/lib/apt/lists,sharing=locked \
     : "${ROS_ROOT:?ROS_ROOT must be set by the ROS base layer}" \
@@ -91,9 +89,6 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     && git fetch --depth 1 "${REALSENSE_ROS_GIT_URL}" "${REALSENSE_ROS_REVISION}" \
     && git checkout --detach FETCH_HEAD \
     && test "$(git rev-parse HEAD)" = "${REALSENSE_ROS_REVISION}" \
-    && git apply /tmp/realsense-ros-ir-publish-counters.patch \
-    && git apply /tmp/atd-emitter/realsense-ros-emitter.patch \
-    && cp /tmp/atd-emitter/*.hpp realsense2_camera/include/ \
     && source "${ROS_ROOT}/setup.bash" \
     && rosdep update \
     && apt-get update \
@@ -112,5 +107,5 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     && apt-get install -y --no-install-recommends ./ros-lyrical-realsense2-camera_*.deb \
     && test -x "${ROS_ROOT}/lib/realsense2_camera/realsense2_camera_node" \
     && test -f "${ROS_ROOT}/share/ament_index/resource_index/rclcpp_components/realsense2_camera" \
-    && touch "${ROS_ROOT}/share/realsense2_camera/atd-emitter-split-v1" \
+    && test -f "${ROS_ROOT}/share/realsense2_camera/atd-emitter-split-v1" \
     && cd / && rm -rf /tmp/realsense-ros

@@ -426,7 +426,6 @@ fi
 task_image_revision="$(atd_image_revision "$task_project_dir")" || exit 1
 python3 - "$task_project_dir" "$ATD_GENERATED_DOCKER_DIR" "$task_image_revision" "$DOCKER_ARGS_FILE" "$task_source_layout" "$task_realsense_cuda" <<'PY'
 import os
-import hashlib
 from pathlib import Path
 import re
 import shlex
@@ -539,11 +538,7 @@ template = (root / 'docker/Dockerfile.realsense455').read_text()
 setting = 'ARG REALSENSE_CUDA_MODE=off\n'
 if template.count(setting) != 1:
     sys.exit('エラー: RealSense SDK CUDA の既定値を識別できません')
-driver_patch = b''.join((root / 'docker/patches' / name).read_bytes() for name in (
-    'realsense-ros-ir-publish-counters.patch', 'realsense-ros-emitter.patch',
-    'atd_emitter_driver.hpp', 'atd_emitter_split.hpp'))
 driver_dockerfile = template.replace(setting, f'ARG REALSENSE_CUDA_MODE={mode}\n')
-driver_dockerfile += '\n# RealSense driver patch SHA-256: ' + hashlib.sha256(driver_patch).hexdigest() + '\n'
 outputs.append((destination / 'Dockerfile.realsense455', driver_dockerfile.encode()))
 for output, content in outputs:
     if not output.exists() or output.read_bytes() != content:

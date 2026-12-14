@@ -670,11 +670,11 @@ class DevScriptTests(unittest.TestCase):
                 self.assertEqual(Path(activation["generated_directory"]).name, activation["runtime"] + suffix)
                 driver_dockerfile = activation["generated_realsense_dockerfile"]
                 self.assertIn(f"ARG REALSENSE_CUDA_MODE={mode}\n", driver_dockerfile)
-                self.assertIn("COPY patches/realsense-ros-ir-publish-counters.patch", driver_dockerfile)
-                self.assertIn("git apply /tmp/atd-emitter/realsense-ros-emitter.patch", driver_dockerfile)
-                self.assertIn("patches/atd_emitter_split.hpp", driver_dockerfile)
-                self.assertIn("atd-emitter-split-v1", driver_dockerfile)
-                self.assertRegex(driver_dockerfile, r"RealSense driver patch SHA-256: [a-f0-9]{64}")
+                self.assertRegex(driver_dockerfile, r"ARG REALSENSE_ROS_REVISION=[a-f0-9]{40}\n")
+                self.assertIn('test "$(git rev-parse HEAD)" = "${REALSENSE_ROS_REVISION}"', driver_dockerfile)
+                self.assertIn('test -f "${ROS_ROOT}/share/realsense2_camera/atd-emitter-split-v1"', driver_dockerfile)
+                self.assertNotIn("git apply", driver_dockerfile)
+                self.assertNotIn("COPY patches/", driver_dockerfile)
                 self.assertEqual(activation["generated_context"], str(PROJECT / "docker"))
                 self.reset_calls()
 
@@ -911,7 +911,8 @@ class DevScriptTests(unittest.TestCase):
             ("docker/scripts/configure-serial-access.sh", True, False),
             ("docker/scripts/10-atd-runtime.sh", True, False),
             ("docker/python/ros/uv.lock", True, False),
-            ("docker/patches/atd_emitter_split.hpp", True, True),
+            ("docker/Dockerfile.realsense455", True, False),
+            ("docker/patches/jetson-stats-7.2.0-library-probe.patch", True, True),
             ("docker/dependencies.apt", True, True),
             ("docker/scripts/install-dependencies.sh", True, True),
             ("docker/scripts/atd-dispatch.sh", True, True),
@@ -926,6 +927,8 @@ class DevScriptTests(unittest.TestCase):
                 self.assertEqual(current["runtime"] != previous["runtime"], runtime_changed)
                 self.assertEqual(current["generated_dockerfile"] != previous["generated_dockerfile"],
                                  image_changed)
+                self.assertEqual(current["generated_realsense_dockerfile"] != previous["generated_realsense_dockerfile"],
+                                 relative == "docker/Dockerfile.realsense455")
 
     def test_dry_run_does_not_generate_build_files(self):
         fixture = self.detector_fixture("dry-fixture", [])

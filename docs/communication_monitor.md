@@ -15,7 +15,9 @@ Jetson で計測と記録を行い、Notebook の ATD Studio「ライブ → 通
 4. Notebook コンテナで `atd-web` を起動し、[ライブ画面](http://127.0.0.1:8766/#live)の「Jetson 接続設定」で SSH 接続先と地図保存先を確認する。「通信・性能 → Jetson（SSH）」で計測点または通信経路を選ぶ。計測開始直後の数秒は未受信のことがある。
 5. 終了は Jetson の Ctrl-C。「通信・性能 → 保存記録」でセッションと時点を選び、前後の移動か順次表示で確認する。走行系と Web bridge が停止した後も SSH で取得できる。
 
-`input`、`joy-drive`、`manual`、`localization`、`autonomous`、各 FTG 構成に対応する。`d455` は単独では bridge がないため、ライブ表示には別端末で `atd bringup bridge` を使う。既に bridge を含む構成には重ねて起動しない。`bridge` と `esc-trial` 単独からは監視を開始しない。引数でモードを指定すると既存の D455 設定画面を省略する。開く場合は `--configure` を併用する。
+`input`、`joy-drive`、`manual`、`vslam`、`localization`、`autonomous`、各 FTG 構成に対応する。`d455` は単独では bridge がないため、ライブ表示には別端末で `atd bringup bridge` を使う。既に bridge を含む構成には重ねて起動しない。`bridge` と `esc-trial` 単独からは監視を開始しない。引数でモードを指定すると既存の D455 設定画面を省略する。開く場合は `--configure` を併用する。
+
+`atd bringup vslam monitoring:=light` では、`vo_odom` の Hz と Age で相対位置の出力受信頻度と、画像由来のヘッダー時刻から監視コンポーネント受信までの経過時間を確認する。露光開始からの実測値ではない。処理時間は `vo_callback`（cuVSLAM ノード全体）と `vo_track`（そのうち追跡処理）に表示し、両者は合算しない。監視用に購読するのは odometry と status で、画像や IMU の購読は増やさない。`vo_odom` の IPC 件数は出力側の受信経路のみを表し、画像の転送方式やコピー回数は判定できない。
 
 | 起動引数 | 内容 |
 | --- | --- |

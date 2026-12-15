@@ -4,7 +4,7 @@ set -euo pipefail
 
 usage() {
     cat <<'EOF'
-使い方: scripts/bringup.sh [--dry-run] [--configure] [--dds shm|udp] [input|bridge|d455|joy-drive|manual|localization|autonomous|ftg|ftg-depth|ftg-scan|ftg-eye|ftg-drive|ftg-drive-depth|ftg-drive-eye|ftg-floor-imu|esc-trial|gazebo] [name:=value ...]
+使い方: scripts/bringup.sh [--dry-run] [--configure] [--dds shm|udp] [input|bridge|d455|joy-drive|manual|vslam|localization|autonomous|ftg|ftg-depth|ftg-scan|ftg-eye|ftg-drive|ftg-drive-depth|ftg-drive-eye|ftg-floor-imu|esc-trial|gazebo] [name:=value ...]
 
 引数なし: fzf で起動構成を選択（未導入時は番号選択）
   input      Jetson の Joy・Pico入力、jtop、入力記録待機、観測・設定bridge
@@ -12,6 +12,7 @@ usage() {
   d455       D455・車両TF（bridgeなし）
   joy-drive  DualSense で手動走行（操作権スイッチで切替、カメラなし）・入力記録待機
   manual     D455・車両TF・DualSense 手動走行・地図用記録待機
+  vslam      保存地図なしの相対位置推定（tracking:=vo|vio、infra_profile:=640x480x30|640x480x60|640x480x90）
   localization  地図と参照ラインを選び、手動走行中の自己位置・前方軌道・操舵計算・速度 FF＋PID を監視
   autonomous    対話メニューで地図走行／FTG評価／FTG低速走行を選択。地図走行ではプロポ／DualSenseと走行ラインを選択
   ftg           左右IR・Depthで地図なしFTGの目標を計算（車両出力なし）
@@ -41,6 +42,7 @@ usage() {
     scripts/bringup.sh manual camera_serial:=D455_SERIAL enable_depth:=false
     scripts/bringup.sh manual recording_profile:=mapping
     scripts/bringup.sh manual recording_profile:=calibration
+    scripts/bringup.sh vslam tracking:=vo monitoring:=light
     scripts/bringup.sh localization
     scripts/bringup.sh localization joy_drive:=true
     scripts/bringup.sh localization map_id:=course_a line:=centerline
@@ -146,6 +148,14 @@ fi
 task_monitoring=
 task_emitter_seen=false
 for task_arg in ${task_launch_arguments[@]+"${task_launch_arguments[@]}"}; do
+    if [[ "$task_profile" == vslam ]]; then
+        case "$task_arg" in
+            tracking:=vo|tracking:=vio|infra_profile:=640x480x30|infra_profile:=640x480x60|infra_profile:=640x480x90|\
+            camera_serial:=*|camera_config:=/*|monitoring:=*|monitoring_config:=*|monitoring_discovery:=*|\
+            jtop:=true|jtop:=false|jtop_config:=/*|recording:=false) ;;
+            *) fail "vslam で使用できない引数です: $task_arg" ;;
+        esac
+    fi
     case "$task_arg" in
         monitoring:=*|monitoring_config:=*|monitoring_discovery:=*)
             [[ "$task_profile" != bridge && "$task_profile" != esc-trial ]] || fail 'この構成は通信・性能監視に対応していません'
@@ -197,6 +207,13 @@ for task_arg in ${task_launch_arguments[@]+"${task_launch_arguments[@]}"}; do
             [[ "$task_setup" == ftg-drive ]] || fail '目標車速とスロットル上限は ftg-drive 構成で指定してください' ;;
     esac
 done
+if ! $task_dry_run && ! $task_configure && [[ "$task_profile" == vslam && -t 0 && -t 1 ]] &&
+    ((${#task_launch_arguments[@]} == 0)); then
+    task_tracking="$(atd_bringup_pick $'vo\tVO · 左右IRのみ（既定）\nvio\tVIO · 左右IR＋D455 IMU' 'cuVSLAM · 追跡方式')" || exit 0
+    task_fps="$(atd_bringup_pick $'30\t30 Hz（既定）\n60\t60 Hz\n90\t90 Hz' 'D455 · 左右IR 640×480')" || exit 0
+    task_launch_arguments+=("tracking:=$task_tracking" "infra_profile:=640x480x$task_fps")
+    task_menu=true
+fi
 if ! $task_dry_run && ! $task_configure && [[ "$task_launch" == ftg.launch.py && -t 0 && -t 1 ]] &&
     ((${#task_launch_arguments[@]} == 0)); then
     task_emitter="$(atd_bringup_choose_ftg_emitter)" || exit 0

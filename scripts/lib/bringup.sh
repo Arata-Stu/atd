@@ -7,6 +7,7 @@ atd_bringup_profiles() {
         $'bridge\tjetson\tatd_web_bridge\tbridge.launch.py\t観測・設定bridgeのみ（入力は別途起動）\tplain' \
         $'d455\tjetson\tatd_bringup\td455.launch.py\tカメラのみ（D455・車両TF）\tcamera' \
         $'manual\tjetson\tatd_bringup\tmanual.launch.py\t手動走行・地図用の記録\tcamera' \
+        $'vslam\tjetson\tatd_bringup\tvslam.launch.py\t地図なし cuVSLAM（左右IR・VO/VIO、車両出力なし）\tplain' \
         $'localization\tjetson\tatd_bringup\tlocalization.launch.py\t手動走行・自己位置確認\tmap' \
         $'esc-trial\tjetson\tatd_bringup\tesc_trial_session\tESC 試験・Web UI で予約と開始\ttrial' \
         $'joy-drive\tjetson\tatd_bringup\tjoy_drive.launch.py\tDualSense手動（カメラなし）\tplain' \
@@ -47,7 +48,7 @@ atd_bringup_choose() {
         return
     fi
     while true; do
-        task_choice="$(atd_bringup_pick "$(atd_bringup_rows jetson manual autonomous localization)"$'\nsetup\t設定・試験\nquit\t終了' '起動する構成を選択')" || return 1
+        task_choice="$(atd_bringup_pick "$(atd_bringup_rows jetson manual autonomous localization vslam)"$'\nsetup\t設定・試験\nquit\t終了' '起動する構成を選択')" || return 1
         if [[ "$task_choice" == setup ]]; then
             task_choice="$(atd_bringup_pick "$(atd_bringup_rows jetson d455 joy-drive input bridge esc-trial)"$'\nback\t前のメニューへ' '設定・試験')" || return 1
             [[ "$task_choice" != back ]] || continue

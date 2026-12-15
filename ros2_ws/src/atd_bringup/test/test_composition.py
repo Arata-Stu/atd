@@ -92,6 +92,39 @@ class CompositionTests(unittest.TestCase):
                 self.assertEqual(actions[-1].arguments[0], 'manual')
             self.assertTrue(all(hasattr(a, 'default_value') for a in entities[:entities.index(setup)]))
 
+    def test_vslam_camera_only_and_optional_output_metrics(self):
+        path = Path(__file__).resolve().parents[1] / 'launch/vslam.launch.py'
+        with fake_launch():
+            module = runpy.run_path(str(path))
+            entities = module['generate_launch_description']().entities
+            defaults = {e.args[0]: e.default_value for e in entities if hasattr(e, 'default_value')}
+            self.assertNotIn('map_id', defaults)
+            self.assertEqual(defaults['tracking'], 'vo')
+            self.assertEqual(defaults['infra_profile'], '640x480x30')
+            for mode, monitor in [('vo', 'off'), ('vio', 'light'), ('vo', 'diagnostic')]:
+                context = dict(defaults, tracking=mode, monitoring=monitor)
+                container, camera, bridge = module['setup'](context)
+                tracker, *observers = container.composable_node_descriptions
+                params = tracker.parameters[0]
+                self.assertEqual(params['base_frame'], 'camera_link')
+                self.assertFalse(params['enable_localization_n_mapping'])
+                self.assertFalse(params['publish_map_to_odom_tf'])
+                self.assertFalse(params['override_publishing_stamp'])
+                self.assertEqual(params['tracking_mode'], int(mode == 'vio'))
+                self.assertEqual(params['imu_frame'], 'camera_imu_optical_frame')
+                self.assertEqual([o.plugin for o in observers],
+                                 [] if monitor == 'off' else ['atd_localization::VslamMetrics'])
+                for node in container.composable_node_descriptions:
+                    self.assertTrue(node.extra_arguments[0]['use_intra_process_comms'])
+                config = dict(camera.actions[0].launch_arguments)
+                self.assertEqual(config['target_container'], '/' + container.name)
+                self.assertEqual(config['unite_imu_method'], '2' if mode == 'vio' else '0')
+                for key in ('enable_gyro', 'enable_accel'):
+                    self.assertEqual(config[key], 'true' if mode == 'vio' else 'false')
+                for key in ('enable_color', 'enable_depth', 'emitter_enabled'):
+                    self.assertEqual(config[key], 'false')
+                self.assertIn('bridge.launch.py', bridge.actions[0].args[0].args[0])
+
     def test_gazebo_closed_loop_loads_saved_map_and_uses_only_simulated_actuators(self):
         path = Path(__file__).resolve().parents[1] / 'launch/gazebo_closed_loop.launch.py'
         metadata = dict(map_id='odaiba', map_sha256='a' * 64, hdmap_sha256='b' * 64)

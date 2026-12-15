@@ -31,6 +31,7 @@ int main(int argc, char ** argv)
     ::setenv("ATD_MONITORING_LIMITS", R"({"sample":{"age_p99_ms":40,"duration_p99_ms":10,"min_hz":50}})", 1);
     atd_monitoring::Monitor on(*node);
     const auto metric = on.add("sample", "receive", "~/sample");
+    const auto track = on.add("track", "process");
     bool matched = false;
     rclcpp::SubscriptionOptions transport;
     transport.use_intra_process_comm = rclcpp::IntraProcessSetting::Disable;
@@ -47,10 +48,15 @@ int main(int argc, char ** argv)
         assert(row.at("duration_ms").at("limit_ms") == 10);
         assert(!row.at("period_ms").contains("exceeded"));
         assert(row.at("delivery_ms").is_null() && row.at("duration_ms").at("min") >= 0.);
+        const auto & durations = doc.at("metrics").at(1).at("duration_ms");
+        if (durations.at("count") == 0) {return;}
+        assert(durations.at("min") == 2.5 && durations.at("max") == 2.5);
         matched = true;
       }, transport);
     const auto sub = node->create_subscription<Message>("~/sample", 5,
       [&](Message::ConstSharedPtr, const rclcpp::MessageInfo & info) {
+        track.duration_seconds(-1.);
+        track.duration_seconds(0.0025);
         auto scope = metric.receive(node->now() - rclcpp::Duration(1s), info);
       });
     const auto pub = node->create_publisher<Message>("~/sample", 5);

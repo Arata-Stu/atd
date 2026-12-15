@@ -10,6 +10,7 @@ Jetson 内でセンサ・入力・車両 I/O を起動する。`joy-drive` と `
 | `gazebo_closed_loop.launch.py` | 保存地図と走行ラインで閉ループ走行する。`atd gazebo closed-loop --rviz` で、走行中の GT と自己位置の推定をラインに重ねて見る。[起動と表示](../../../docs/gazebo_circuits.md#保存地図とステレオ画像で閉ループ走行する) |
 | `bag_vslam.launch.py` | 記録済みステレオ入力から cuVSLAM で軌跡・ランドマークを生成する。Notebook では `atd replay` で RViz と bag 再生もまとめて起動できる。[使い方](../../../docs/gazebo_monza.md#記録済みのステレオ-bag-を-rviz--foxglove-で見る) |
 | `d455.launch.py` | `atd_sensors/d455.launch.py` + `atd_vehicle_description/vehicle.launch.py`。bridgeなし |
+| `vslam.launch.py` | Jetson の D455 と cuVSLAM で地図なしの VO / VIO を実行。車両出力・録画なし |
 | `localization.launch.py` | D455・車両 TF・入力一式に自己位置推定、planner、`atd_control` を加える。手動走行中の姿勢・前方軌道・計算舵角と、速度 FF＋PID、プロポ CH2、DualSense の正規化スロットルを監視する |
 | `joy_drive.launch.py` | カメラなしの入力一式と `joy_drive`。プロポ許可時の DualSense 手動走行 |
 | `autonomous.launch.py` | D455・自己位置・planner・Pure Pursuit・FF＋PID と専用 `auto_drive`。計算した指令を 操作権スイッチが HOST の間に Pico へ送り、追跡喪失時は停止を要求する。[校正と起動](../../../docs/bringup.md#低速前進の自動走行) |

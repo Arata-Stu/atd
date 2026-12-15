@@ -20,6 +20,10 @@ target_compile_features(rpm_imu_odometry PRIVATE cxx_std_17)
 target_link_libraries(rpm_imu_odometry Eigen3::Eigen)
 rclcpp_components_register_nodes(rpm_imu_odometry "atd_localization::RpmImuOdometry")
 
+ament_auto_add_library(vslam_metrics SHARED src/vslam_metrics.cpp)
+target_compile_features(vslam_metrics PRIVATE cxx_std_17)
+rclcpp_components_register_nodes(vslam_metrics "atd_localization::VslamMetrics")
+
 ament_auto_add_executable(localization_monitor src/localization_monitor.cpp)
 target_compile_features(localization_monitor PRIVATE cxx_std_17)
 ament_auto_add_executable(vgl_operator_trigger src/vgl_operator_trigger.cpp)

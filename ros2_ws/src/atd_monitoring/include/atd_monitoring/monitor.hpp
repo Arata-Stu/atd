@@ -52,6 +52,8 @@ public:
     if (!channel_) {return Scope();}
     return Scope(channel_, valid ? ns(stamp) : 0, false, bytes);
   }
+  // Duration reported by an external processor, sampled at receipt.
+  void duration_seconds(double seconds) const noexcept;
   void output(int64_t stamp_ns) const noexcept;
 
 private:

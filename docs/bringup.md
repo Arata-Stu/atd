@@ -8,7 +8,7 @@
 ./scripts/bringup.sh
 ```
 
-引数なしでは fzf（未導入時は番号）で profile を選ぶ。Jetson の最初の画面は「手動走行・地図用の記録」「自動走行」「手動走行・自己位置確認」「設定・試験」。カメラのみ、カメラなしのDualSense手動、入力監視、bridge、ESC試験は「設定・試験」から選ぶ。どの profile も従来どおり名前で直接指定できる。
+引数なしでは fzf（未導入時は番号）で profile を選ぶ。Jetson の最初の画面は「手動走行・地図用の記録」「自動走行」「手動走行・自己位置確認」「地図なし cuVSLAM」「設定・試験」。カメラのみ、カメラなしのDualSense手動、入力監視、bridge、ESC試験は「設定・試験」から選ぶ。どの profile も従来どおり名前で直接指定できる。
 
 通信・性能を計測する場合は構成選択後に Light などの監視モードを選ぶ。既定は OFF。直接起動は `./scripts/bringup.sh manual monitoring:=light`。Notebook の Studio で「ライブ → 通信・性能」を開く。[計測・保存・起動モード](communication_monitor.md)
 
@@ -18,6 +18,7 @@
 | --- | --- | --- |
 | `joy-drive` | DualSense 手動走行、入力監視、入力記録待機、bridge。カメラ不要 | `atd_bringup joy_drive.launch.py` |
 | `manual` | DualSense 手動走行、D455、車体static TF、Joy・Pico入力、校正済みの場合は RPM＋IMU オドメトリ、地図用記録待機、bridge | `atd_bringup manual.launch.py` |
+| `vslam` | D455 の左右 IR からカメラの相対移動を推定。保存地図・車両入力不要 | `atd_bringup vslam.launch.py` |
 | `localization` | センサ・入力と cuVGL・cuVSLAM・前方軌道・制御計算を監視。DualSense 走行は `joy_drive:=true` で有効 | `atd_bringup localization.launch.py` |
 | `autonomous` | 低速・前進限定の自動走行。プロポ／DualSenseの切替操作を選択 | `atd_bringup autonomous.launch.py` |
 | `ftg` | 地図なしFTGの実機センサー評価。車両はプロポで手動操作 | `atd_bringup ftg.launch.py` |
@@ -49,6 +50,20 @@ Jetson の `localization` と `autonomous` は D455、cuVSLAM、cuVGL を `/atd_
 Hobbywing RPM と D455 ジャイロの独立 EKF は、Web UI「車両設定」の保存済み RPM 校正値を `manual` / `localization` / `autonomous` の起動時に読み込む。`manual` では地図なしで `/localization/rpm_imu/odom` を確認できる。Pico 入力、D455 のジャイロ、カメラ取付 TF が有効で、最初の回転パルスを検出した後に配信を始める。その回だけ値を上書きする場合は `localization` / `autonomous` で `rpm_pulses_per_meter` を指定する。[校正・記録・比較の手順](../ros2_ws/src/atd_localization/README.md#hobbywing-rpmd455-ジャイロと地図補正の比較)
 
 ATD Studio の「ライブ → 走行モニター」では、配信中の RPM＋ジャイロ EKF を VSLAM と同じ車速グラフに表示する。`manual` では EKF の系列だけで前進時の推定車速を確認できる。
+
+## 保存地図なしで cuVSLAM を試す
+
+Jetson で他の D455 使用中の bringup を終了し、`atd bringup` →「地図なし cuVSLAM」→ VO / VIO → 左右 IR の周波数 → 通信・性能監視の順に選ぶ。`atd bringup vslam` でも対話端末では追跡方式から選べる。引数を付けると選択を省略し、未指定時は VO・640×480 30 Hz・監視 OFF で起動する。
+
+```bash
+atd bringup vslam monitoring:=light
+# 比較する場合は Ctrl-C で終了後に次を実行
+atd bringup vslam tracking:=vio infra_profile:=640x480x60 monitoring:=diagnostic
+```
+
+左右 IR は 30 / 60 / 90 Hz から選択する。VIO だけ加速度 200 Hz とジャイロ 400 Hz を有効化し、D455 で統合した IMU を使う。RGB・Depth・投光器は OFF。設定ファイルは上書きしない。カメラと cuVSLAM を同じコンテナに置き、`odom → camera_link` を推定する。車体 TF、VGL、保存地図は使わず、地図作成・車両制御・Pico 入力・rosbag 記録は起動しない。
+
+停止中は模様のある静止物が左右カメラに映る状態で、Notebook の「ライブ → 通信・性能」で [出力周期と処理時間](communication_monitor.md) を確認する。追跡未成立時は出力が途切れることがある。停止試験から走行中の推定精度や地図照合性能は評価できない。
 
 ## 地図なしFTGを実機センサーで評価する
 

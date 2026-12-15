@@ -2,6 +2,7 @@
 #include "core.hpp"
 
 #include <chrono>
+#include <cmath>
 #include <condition_variable>
 #include <cstdlib>
 #include <mutex>
@@ -113,6 +114,13 @@ Scope::Scope(Channel * channel, int64_t stamp, bool intra, uint64_t bytes, int64
 void Scope::finish() noexcept
 {
   channel_->ring.push({start_ns_, age_ns_, steady_ns() - start_ns_, bytes_, intra_, delivery_ns_});
+}
+
+void Metric::duration_seconds(double seconds) const noexcept
+{
+  if (channel_ && std::isfinite(seconds) && seconds >= 0 && seconds < 9e9) {
+    channel_->ring.push({steady_ns(), -1, static_cast<int64_t>(seconds * 1e9)});
+  }
 }
 
 void Metric::output(int64_t stamp_ns) const noexcept

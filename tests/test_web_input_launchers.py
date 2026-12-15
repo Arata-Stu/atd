@@ -276,9 +276,9 @@ class EntryTests(unittest.TestCase):
         awk = shutil.which('awk')
         self.assertIsNotNone(awk)
         (commands / 'awk').symlink_to(awk)
-        for response, expected in (('1\n', 'manual'), ('2\n', 'autonomous'), ('3\n', 'localization'), ('5\n', 'quit'),
-                                   ('4\n1\n', 'd455'), ('4\n2\n', 'joy-drive'), ('4\n3\n', 'input'),
-                                   ('4\n4\n', 'bridge'), ('4\n5\n', 'esc-trial'), ('4\n6\n2\n', 'autonomous'),
+        for response, expected in (('1\n', 'manual'), ('2\n', 'autonomous'), ('3\n', 'localization'), ('4\n', 'vslam'), ('6\n', 'quit'),
+                                   ('5\n1\n', 'd455'), ('5\n2\n', 'joy-drive'), ('5\n3\n', 'input'),
+                                   ('5\n4\n', 'bridge'), ('5\n5\n', 'esc-trial'), ('5\n6\n2\n', 'autonomous'),
                                    ('\n', ''), ('90\n', '')):
             with self.subTest(response=response):
                 result = subprocess.run(['/bin/bash', '-c', 'source "$1"; atd_bringup_choose jetson',
@@ -309,6 +309,13 @@ class EntryTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(self.args()[-5:], ['ros2', 'launch', 'atd_bringup', profile + '.launch.py',
                                                    'camera_serial:=123456'])
+
+    def test_vslam_direct_has_no_map_selection_or_driving(self):
+        result = self.invoke('bringup.sh', '--dry-run', 'vslam', 'monitoring:=light')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.args()[-3:], ['atd_bringup', 'vslam.launch.py', 'monitoring:=light'])
+        for arg in ('map_id:=track', 'tracking:=slam', 'recording:=true', 'joy_drive:=true', 'infra_profile:=640x480x15'):
+            self.assertNotEqual(self.invoke('bringup.sh', '--dry-run', 'vslam', arg).returncode, 0)
 
     def test_localization_direct_or_interactive_map_choice(self):
         for args in (('localization',), ('localization', 'map_id:='), ('localization', 'map_id:=A', 'map_id:=B')):
@@ -350,8 +357,10 @@ class EntryTests(unittest.TestCase):
         picker.write_text('''#!/bin/sh
 IFS= read -r first
 case "$first" in
-    off*) cat >/dev/null; printf 'off\\n' ;;
-    manual*) cat >/dev/null; printf 'autonomous\\n' ;;
+    off*) cat >/dev/null; if [ "$ATD_TEST_PICK" = vslam ]; then echo light; exit 0; fi; printf 'off\\n' ;;
+    vo*) cat >/dev/null; printf 'vio\\n' ;;
+    30*) cat >/dev/null; printf '60\\n' ;;
+    manual*) cat >/dev/null; if [ "$ATD_TEST_PICK" = vslam ]; then echo vslam; exit 0; fi; printf 'autonomous\\n' ;;
     autonomous*)
         selected=$(printf '%s\\n' "$first"; cat)
         printf '%s\\n' "$selected" | awk -F '\\t' '$1 == (ENVIRON["ATD_TEST_PICK"] ~ /^ftg/ ? ENVIRON["ATD_TEST_PICK"] : "autonomous")'
@@ -375,6 +384,7 @@ esac
         picker.chmod(0o755)
         for arguments, selected, expected in (
                 ((), 'true', ['choose_localization_map', '--autonomous', 'joy_modes:=true']),
+                ((), 'vslam', ['vslam.launch.py', 'tracking:=vio', 'infra_profile:=640x480x60', 'monitoring:=light']),
                 ((), 'ftg', ['atd_bringup', 'ftg.launch.py', 'ftg_emitter:=false']),
                 (('ftg-eye',), 'cancel', None),
                 (('ftg-eye',), 'alternating90', ['ftg.launch.py', 'ftg_emitter:=alternating',

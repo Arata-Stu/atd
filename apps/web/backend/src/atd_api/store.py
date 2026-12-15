@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from contextlib import contextmanager
+from datetime import datetime, timedelta, timezone
 import fcntl
 import hashlib
 import json
@@ -10,9 +11,16 @@ from pathlib import Path
 import re
 import tempfile
 import time
+from uuid import uuid4
 
 from atd_processing.geometry import points, corridor, validate_raceline_limits
 from .connection import DEFAULT_CONNECTION, connection
+
+
+def new_run_id(label='', *, started=None):
+    stamp = datetime.fromtimestamp(time.time() if started is None else started,
+                                   timezone(timedelta(hours=9))).strftime('%Y-%m-%d_%H-%M-%S')
+    return identifier('_'.join(filter(None, (stamp, label, uuid4().hex))))
 
 
 def identifier(value):

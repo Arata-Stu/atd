@@ -258,7 +258,7 @@ fi
 
 new_output() {
     if $dry_run; then printf '%s/<run-id>-%s\n' "$results" "$1"; return; fi
-    mktemp -d "$results/$(date -u +%Y%m%dT%H%M%SZ)-$1-XXXXXX"
+    mktemp -d "$results/$(TZ=Asia/Tokyo date +%Y-%m-%d_%H-%M-%S)_$1-XXXXXX"
 }
 # rosbag と対応する走行ログは同名。別の ROS domain で同時に開始しても、
 # ログディレクトリの mkdir で名前を確保してから記録を始める。

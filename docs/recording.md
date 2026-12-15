@@ -179,7 +179,7 @@ Jetson ホストで `mode` と `mib` を切り替えて実行し、各試行の 
 mode=limited                        # limited または full
 mib=64                              # 64 / 256 / 512
 mkdir -p logs/recording-ab
-run="logs/recording-ab/${mode}-${mib}-$(date +%Y%m%d-%H%M%S)"
+run="logs/recording-ab/${mode}-${mib}-$(TZ=Asia/Tokyo date +%Y-%m-%d_%H-%M-%S)"
 set -o pipefail
 atd bringup manual \
   enable_infra1:=true enable_infra2:=true enable_color:=true enable_depth:=true \
@@ -192,7 +192,7 @@ atd bringup manual \
 
 ```bash
 mkdir -p logs/recording-ab
-memory_log="logs/recording-ab/limited-64-$(date +%Y%m%d-%H%M%S)-memory.tsv"
+memory_log="logs/recording-ab/limited-64-$(TZ=Asia/Tokyo date +%Y-%m-%d_%H-%M-%S)-memory.tsv"
 (
   printf 'unix_s\ttotal_kib\tavailable_kib\tswap_used_kib\n'
   while :; do

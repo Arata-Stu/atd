@@ -292,7 +292,7 @@ run_logged() {
     local task_log
     umask 077
     mkdir -p -- "$task_log_dir" || return 1
-    task_log="${task_log_dir}/$(date -u '+%Y%m%dT%H%M%SZ')-${task_action}-$$.log"
+    task_log="${task_log_dir}/$(TZ=Asia/Tokyo date +%Y-%m-%d_%H-%M-%S)_${task_action}-$$.log"
     printf 'VGL host=%s action=%s UTC=%s\n' "$task_host" "$task_action" "$(date -u '+%Y-%m-%d %H:%M:%S')" | tee "$task_log"
     "$@" 2>&1 | tee -a "$task_log"
     local -a task_status=("${PIPESTATUS[@]}")

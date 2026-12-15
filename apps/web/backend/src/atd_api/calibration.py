@@ -7,7 +7,6 @@ import json
 import math
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from uuid import uuid4
 
 from atd_processing.geometry import validate_raceline_limits
 from atd_processing.vehicle_limits import derive_candidates
@@ -15,7 +14,7 @@ from atd_processing.vehicle_limits import derive_candidates
 from . import calibration_vo, offline
 from .jobs import measure_stage
 from .planning_replay import _core
-from .store import confined, identifier, read_json
+from .store import confined, new_run_id, identifier, read_json
 
 
 RUNS = Path('runs/vehicle_calibration')
@@ -262,7 +261,7 @@ def payload(store, body):
     if generate:
         if frame is not None and frame != offline.DEFAULT_INPUTS['base_frame']:
             raise ValueError('入力した姿勢フレームが新規生成の設定と一致しません')
-        pose_id = 'calibration-' + uuid4().hex
+        pose_id = new_run_id('calibration')
     else:
         pose_id = info['pose_id']
         frame = _resolve_frame(frame, info['pose_frame'])

@@ -12,6 +12,18 @@ from atd_esc_trials.store import TrialStore
 PLAN = [{'action': 'forward', 'level': .1, 'duration_s': .2}]
 
 
+def test_trial_timestamp_jst_and_legacy_pointer(tmp_path, monkeypatch):
+    monkeypatch.setattr('time.time', lambda: 0.)
+    trial = TrialStore(tmp_path).prepare(PLAN)['trial']
+    assert trial['id'].startswith('1970-01-01_09-00-00_')
+    assert (tmp_path / (trial['id'] + '.jsonl')).is_file()
+    assert TrialStore(tmp_path).status()['trial']['id'] == trial['id']
+    trial['id'] = 'a' * 32
+    (tmp_path / 'latest.json').write_text(json.dumps(trial['id']))
+    (tmp_path / (trial['id'] + '.json')).write_text(json.dumps(trial))
+    assert TrialStore(tmp_path).status()['trial']['id'] == trial['id']
+
+
 def test_cannot_start_cancelled_or_replaced_plan(tmp_path):
     store = TrialStore(tmp_path)
     def prepare(_):

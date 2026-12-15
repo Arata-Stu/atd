@@ -75,6 +75,6 @@ def sessions(request: Request, target: Target = 'jetson'):
 
 
 @router.get('/history')
-def history(request: Request, session: str = Query(pattern='^[0-9]{8}T[0-9]{6}Z-[a-f0-9]{12}$'),
+def history(request: Request, session: str = Query(pattern='^' + _archive['ID'].pattern + '$'),
             index: int = Query(default=0, ge=0, le=2**31 - 1), target: Target = 'jetson'):
     return _saved(request.app.state.store, target, 'history', session=session, index=index)

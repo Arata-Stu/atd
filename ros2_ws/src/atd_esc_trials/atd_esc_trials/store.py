@@ -1,5 +1,6 @@
 """Jetson-local immutable trial plans, exclusive execution and observation log."""
 import contextlib
+from datetime import datetime, timedelta, timezone
 import fcntl
 import hashlib
 import json
@@ -62,7 +63,7 @@ class TrialStore:
         if not pointer.exists():
             return None
         key = json.loads(pointer.read_text())
-        if not isinstance(key, str) or not re.fullmatch('[0-9a-f]{32}', key):
+        if not isinstance(key, str) or not re.fullmatch(r'(?:[0-9]{4}-[0-9]{2}-[0-9]{2}_[0-9]{2}-[0-9]{2}-[0-9]{2}_)?[0-9a-f]{32}', key):
             raise ValueError('試験 ID が不正です')
         trial = json.loads((self.root / (key + '.json')).read_text())
         if trial['status'] == 'queued' and trial.get('ui_start') and self.armed_id != key:
@@ -106,7 +107,9 @@ class TrialStore:
             current = self._current()
             if current and current['status'] in ('queued', 'running', 'cancel_requested'):
                 raise ValueError('予約中または実行中の試験があります')
-            trial = dict(id=uuid.uuid4().hex, created_at=time.time(), status='queued',
+            started = time.time()
+            stamp = datetime.fromtimestamp(started, timezone(timedelta(hours=9))).strftime('%Y-%m-%d_%H-%M-%S')
+            trial = dict(id=stamp + '_' + uuid.uuid4().hex, created_at=started, status='queued',
                          steps=normalized, step_index=None, esc_state='unknown', throttle=None,
                          pwm_us=None, message='Jetson の試験セッションで手順を確認しています', **metadata)
             self._record(trial)

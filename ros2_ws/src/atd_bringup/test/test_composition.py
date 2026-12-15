@@ -86,7 +86,8 @@ class CompositionTests(unittest.TestCase):
                 actions = setup.function(dict(context, monitoring=mode, monitoring_config=str(config)))
                 env = dict(a.args for a in actions[:-1])
                 self.assertEqual(env['ATD_MONITORING'], mode)
-                self.assertIn('ATD_MONITORING_SESSION', env)
+                self.assertRegex(env['ATD_MONITORING_SESSION'],
+                                 rf'^[0-9]{{4}}-[0-9]{{2}}-[0-9]{{2}}_[0-9]{{2}}-[0-9]{{2}}-[0-9]{{2}}_manual_{mode}_[a-f0-9]{{12}}$')
                 self.assertEqual(actions[-1].executable, 'communication_monitor')
                 self.assertFalse(hasattr(actions[-1], 'on_exit'))
                 self.assertEqual(actions[-1].arguments[0], 'manual')

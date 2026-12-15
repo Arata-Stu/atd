@@ -5,7 +5,7 @@ import argparse
 from collections import Counter
 import csv
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 import json
 import math
 import os
@@ -218,7 +218,7 @@ def main(argv=None):
     try:
         summary, rows = collect(args.duration, args.warmup)
         args.output_root.mkdir(parents=True, exist_ok=True)
-        output = Path(tempfile.mkdtemp(prefix=datetime.now().strftime('%Y%m%d-%H%M%S-'), dir=args.output_root))
+        output = Path(tempfile.mkdtemp(prefix=datetime.now(timezone(timedelta(hours=9))).strftime('%Y-%m-%d_%H-%M-%S_'), dir=args.output_root))
         if rows:
             with (output / 'latency.csv').open('x', newline='') as stream:
                 writer = csv.DictWriter(stream, fieldnames=rows[0].keys())

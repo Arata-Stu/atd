@@ -64,7 +64,7 @@ export function BenchmarkResults({ latest, circuits }: { latest: string; circuit
   const selected = report?.courses.find(c => c.course_id === detail);
   const title = (id: string) => circuits.find(c => c.id === id)?.name ?? id;
   const options = <>
-    {reports.map(r => <option key={r.id} value={r.id}>{new Date(r.saved * 1000).toLocaleString('ja-JP')} · {r.id.slice(0,8)}</option>)}
+    {reports.map(r => <option key={r.id} value={r.id}>{new Date(r.saved * 1000).toLocaleString('ja-JP')} · {r.id.slice(-8)}</option>)}
   </>;
   function removeReports(ids: string[]) {
     const deleted = new Set(ids);

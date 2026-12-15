@@ -2,7 +2,7 @@
 """D455 SDK フレームの明示コピーと CUDA 直参照を比較する。"""
 
 import argparse
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from itertools import pairwise
 import json
 import math
@@ -143,7 +143,7 @@ def run(args):
         raise ValueError(f'CUDA コンパイラがありません: {NVCC}')
 
     args.output_root.mkdir(parents=True, exist_ok=True)
-    prefix = datetime.now().strftime('%Y%m%d-%H%M%S-') + f'{mode}-{args.path}-'
+    prefix = datetime.now(timezone(timedelta(hours=9))).strftime('%Y-%m-%d_%H-%M-%S_') + f'{mode}-{args.path}-'
     output = Path(tempfile.mkdtemp(prefix=prefix, dir=args.output_root))
     print(f'保存先 {output}', file=sys.stderr, flush=True)
     raw = output / 'samples.json'

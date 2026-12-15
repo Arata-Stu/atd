@@ -273,7 +273,7 @@ source "${task_project_dir}/scripts/lib/detect_host.sh" || exit 1
 source "${task_project_dir}/scripts/lib/isaac_cli.sh" || exit 1
 umask 077
 mkdir -p -- "$task_log_dir" || { fail "結果保存先を作れません: $task_log_dir"; exit 1; }
-task_log="${task_log_dir}/$(date -u '+%Y%m%dT%H%M%SZ')-$$.log"
+task_log="${task_log_dir}/$(TZ=Asia/Tokyo date +%Y-%m-%d_%H-%M-%S)_$$.log"
 run_checks 2>&1 | tee "$task_log"
 task_statuses=("${PIPESTATUS[@]}")
 if [[ "${task_statuses[1]}" != 0 ]]; then fail "結果を保存できません: $task_log"; exit 1; fi

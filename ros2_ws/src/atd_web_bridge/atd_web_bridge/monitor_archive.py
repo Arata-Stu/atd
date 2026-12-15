@@ -7,7 +7,9 @@ import time
 import zlib
 
 ROOT = Path('/data/results/runs/monitoring')
-ID = re.compile(r'[0-9]{8}T[0-9]{6}Z-[a-f0-9]{12}')
+ID = re.compile(
+    r'(?:[0-9]{8}T[0-9]{6}Z-|[0-9]{4}-[0-9]{2}-[0-9]{2}_[0-9]{2}-[0-9]{2}-[0-9]{2}_'
+    r'[A-Za-z0-9][A-Za-z0-9_-]{0,39}_(?:light|diagnostic|trace)_)[a-f0-9]{12}')
 ENTRY = struct.Struct('<QI')
 LIMIT = 512 * 1024
 STALE_MS = 3500
@@ -39,16 +41,15 @@ def _summary(directory):
 def sessions(root, gazebo=False):
     rows = []
     if root.is_dir() and not root.is_symlink():
-        for name in sorted((p.name for p in root.iterdir() if ID.fullmatch(p.name)), reverse=True):
+        for name in (p.name for p in root.iterdir() if ID.fullmatch(p.name)):
             try:
                 row = _summary(_directory(root, name))
                 if not gazebo or row['profile'].startswith('gazebo'):
                     rows.append(row)
             except (ValueError, OSError, KeyError, TypeError, OverflowError, RecursionError):
                 continue
-            if len(rows) == 200:
-                break
-    return {'sessions': rows}
+    rows.sort(key=lambda row: (row['started_ms'], row['id']), reverse=True)
+    return {'sessions': rows[:200]}
 
 
 def history(root, session, index):
@@ -78,7 +79,7 @@ def status(root=ROOT, expected=''):
         session = expected
         if not session:
             with _file(root, 'latest').open('r') as file:
-                session = file.read(64).strip()
+                session = file.read(96).strip()
         directory = _directory(root, session)
         if (directory / 'ended').exists():
             raise ValueError('監視停止中')

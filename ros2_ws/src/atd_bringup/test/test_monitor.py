@@ -61,6 +61,17 @@ def test_indexed_history_is_independent_of_monitor_lifetime(tmp_path):
         Recording(tmp_path, SESSION, 'trace', 'manual', 0)
 
 
+def test_mixed_archive_orders_by_start_and_reads_long_latest(tmp_path):
+    newest = '2026-12-16_00-01-02_' + 'a' * 40 + '_diagnostic_0123456789ab'
+    with patch('time.time_ns', return_value=1000000):
+        with Recording(tmp_path, SESSION, 'light', 'manual', 0):
+            pass
+    with Recording(tmp_path, newest, 'diagnostic', 'a' * 40, 0) as record:
+        record.append({})
+        assert archive.status(tmp_path)['frame']['session'] == newest
+        assert [r['id'] for r in archive.sessions(tmp_path)['sessions']] == [newest, SESSION]
+
+
 def test_storage_limits_and_symlinks(tmp_path):
     with Recording(tmp_path, SESSION, 'light', 'manual', 10**20) as record:
         with pytest.raises(OSError):

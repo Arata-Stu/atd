@@ -169,7 +169,7 @@ def test_cli_runs_common_launch_and_persists_outcome(tmp_path, monkeypatch, stat
         return dict(sensor_input_transport='ros2_intra_process', bag_input=dict(
             before_replay=dict(left_intra_readers=2, right_intra_readers=2)))
     monkeypatch.setattr(replay, 'run_ros', fake_ros)
-    run_id = 'a' * 32
+    run_id = ('2026-12-16_12-34-56_' if status == 'tracking' else '') + 'a' * 32
     report_file = results / 'runs/localization' / run_id / 'report.json'
     def check_saved_before_closing():
         assert json.loads(report_file.read_text())['outcome'] in ('tracked_to_end', 'no_tracking')

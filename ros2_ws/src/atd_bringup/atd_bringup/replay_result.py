@@ -1,6 +1,6 @@
 """同一画像時刻の Gazebo・cuVSLAM 姿勢を走路座標で比較して保存する。"""
 from bisect import bisect_left, bisect_right
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import fcntl
 import json
 import math
@@ -153,7 +153,7 @@ class ReplayResult:
     def __init__(self, root, bag, rate, trace, course, *, slam_max_map_size=0, imu=None, ekf=(),
                  reference_source='gazebo', tracking=None):
         now = datetime.now(timezone.utc)
-        run_id = now.strftime('%Y%m%dT%H%M%SZ') + '-' + uuid4().hex[:12]
+        run_id = now.astimezone(timezone(timedelta(hours=9))).strftime('%Y-%m-%d_%H-%M-%S_') + uuid4().hex[:12]
         self.directory = Path(root) / 'runs' / 'replay' / run_id
         self.directory.mkdir(parents=True)
         self.progress = CourseProgress(trace, course)

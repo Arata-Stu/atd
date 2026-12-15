@@ -7,7 +7,7 @@ from collections import Counter
 from contextlib import ExitStack
 import csv
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 import hashlib
 import json
@@ -720,8 +720,8 @@ def _run_validated(args):
         if args.reference_tum and args.reference_tum.samefile(args.odom_tum):
             raise ValueError('--odom-tum と --reference-tum には独立した軌跡を指定してください')
     max_gap = round(Decimal(str(args.reference_max_gap)) * 1_000_000_000)
-    timestamp = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S')
-    output = (args.output or (RUNS / f'{timestamp}-{uuid4().hex[:8]}')).resolve()
+    timestamp = datetime.now(timezone(timedelta(hours=9))).strftime('%Y-%m-%d_%H-%M-%S')
+    output = (args.output or (RUNS / f'{timestamp}_{uuid4().hex[:8]}')).resolve()
     settings = _common_parameters(args)
     settings_hashes = {'map_sha256': _digest(args.pcd), 'bag_metadata_sha256': _digest(args.bag / 'metadata.yaml')}
     vslam = None
@@ -884,7 +884,8 @@ def experiment(args):
                               value <= (args.min_depth if field == 'max_depth' else 0.) for value in values):
         raise ValueError('比較に使う奥行きまたはセル幅が範囲外です')
 
-    output = (args.output or (RUNS / f'experiment-{uuid4().hex[:8]}')).resolve()
+    timestamp = datetime.now(timezone(timedelta(hours=9))).strftime('%Y-%m-%d_%H-%M-%S')
+    output = (args.output or (RUNS / f'{timestamp}_experiment_{uuid4().hex[:8]}')).resolve()
     output.mkdir(parents=True, exist_ok=False)
     table = output / 'experiment.csv'
     columns = ('condition', 'outcome', 'map_path', 'map_integration_m', 'map_voxel_m', 'max_depth_m',

@@ -8,14 +8,13 @@ import os
 from pathlib import Path
 import sqlite3
 from tempfile import TemporaryDirectory
-from uuid import uuid4
 
 from fastapi import APIRouter, Query, Request
 from pydantic import BaseModel, ConfigDict, Field
 
 from .jobs import ACTIVE
 from . import manual_motion_sources, offline
-from .store import confined, read_json
+from .store import confined, new_run_id, read_json
 
 router = APIRouter(prefix='/manual-drive/replay')
 NS = 1_000_000_000
@@ -224,7 +223,7 @@ def start_vo(request: Request, choice: Selection):
             if status['vo_reason']:
                 raise ValueError(status['vo_reason'])
             return status
-        key = 'drive-vo-' + uuid4().hex
+        key = new_run_id('drive-vo')
         job = jobs.start('manual_drive_vo', dict(bag=src.bag, resource=resource, map_id=key),
                          [resource, 'record:' + src.bag, 'map:' + key, 'ros-domain:93', 'offline-mapping'],
                          'ステレオから前後速度を推定: ' + src.bag)

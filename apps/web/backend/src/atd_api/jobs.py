@@ -11,9 +11,8 @@ import subprocess
 import sys
 import threading
 import time
-import uuid
 
-from .store import atomic_json, confined, read_json, identifier
+from .store import atomic_json, confined, read_json, identifier, new_run_id
 from .job_errors import error_excerpt
 
 ACTIVE = {'starting', 'running', 'queued'}
@@ -191,9 +190,10 @@ class Jobs:
             raise ValueError('許可されていない処理です')
         with self.registry():
             self.require_available(resources)
-            key = uuid.uuid4().hex
+            started = time.time()
+            key = new_run_id(started=started)
             state = dict(id=key, action=action, title=title, status='starting', message='worker を起動しています',
-                         started=time.time(), finished=None, resources=resources, worker_pid=None,
+                         started=started, finished=None, resources=resources, worker_pid=None,
                          process_pid=None, result=None, cancel_requested=False)
             request = dict(action=action, payload=payload, record_root=str(self.store.record_root),
                            result_root=str(self.store.result_root), job_id=key)

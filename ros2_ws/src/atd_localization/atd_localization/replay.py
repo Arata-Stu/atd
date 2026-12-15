@@ -2,7 +2,7 @@
 import argparse
 from contextlib import ExitStack
 import csv
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import fcntl
 import json
 import math
@@ -292,7 +292,7 @@ def main(argv=None):
     parser.add_argument('--map-correction-source', choices=('cuvslam', 'vgl'), default='cuvslam',
                         help='map → odom の補正元（既定 cuvslam）')
     parser.add_argument('--vgl-frequency', type=float, help='vgl 方式の照合頻度 [Hz]（既定1、0は初回成功後に手動）')
-    parser.add_argument('--run-id', help='Web ジョブが指定する新規 run ID（小文字16進32桁）')
+    parser.add_argument('--run-id', help='Web ジョブが指定する新規 run ID（日時付きまたは従来の32桁）')
     parser.add_argument('--rate', type=float, default=1., help='bag 再生倍率（0.05〜4）')
     parser.add_argument('--ekf-dropout', type=float, metavar='SECONDS',
                         help='地図補正を EKF への初期位置合わせだけに限定する長さ [秒]（0 は bag 末尾まで）')
@@ -324,8 +324,8 @@ def main(argv=None):
         parser.error('domain は 1〜101（地図作成用93・94を除く）、rate は0.05〜4です')
     if any(not math.isfinite(v) or v <= 0 for v in (args.ready_timeout, args.drain_timeout)):
         parser.error('待ち時間は正の有限値が必要です')
-    if args.run_id is not None and not re.fullmatch('[0-9a-f]{32}', args.run_id):
-        parser.error('run-id は小文字の16進32桁で指定してください')
+    if args.run_id is not None and not re.fullmatch(r'(?:[0-9]{4}-[0-9]{2}-[0-9]{2}_[0-9]{2}-[0-9]{2}-[0-9]{2}_)?[0-9a-f]{32}', args.run_id):
+        parser.error('run-id は Web ジョブの ID を指定してください')
     args.results_root = args.results_root.resolve()
     args.record_root = args.record_root.resolve()
 
@@ -355,7 +355,7 @@ def validate(args, children):
         bag, digest = independent_bag(args.record_root, args.bag, meta['source_bag'], meta['source_metadata_sha256'])
         select_replay_dds()
         os.environ.setdefault('ROS_AUTOMATIC_DISCOVERY_RANGE', 'LOCALHOST')
-        run_id = args.run_id or datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ-') + uuid.uuid4().hex[:12]
+        run_id = args.run_id or datetime.now(timezone(timedelta(hours=9))).strftime('%Y-%m-%d_%H-%M-%S_') + uuid.uuid4().hex[:12]
         category = 'cuvslam_frame_gaps' if args.diagnose_frame_gaps else 'localization'
         destination = args.results_root / 'runs' / category / run_id
         destination.mkdir(parents=True, exist_ok=False)

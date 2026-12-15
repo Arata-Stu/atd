@@ -1,7 +1,7 @@
 """Notebook で校正用 bag とローカル VO 軌跡を解析する。"""
 import argparse
 import csv
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import hashlib
 import json
 from math import isfinite
@@ -45,7 +45,7 @@ def analyze_run(args):
 
     bag, poses = args.bag.resolve(), args.poses.resolve()
     if args.output is None:
-        run = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ') + '_' + uuid4().hex[:8]
+        run = datetime.now(timezone(timedelta(hours=9))).strftime('%Y-%m-%d_%H-%M-%S') + '_' + uuid4().hex[:8]
         output = Path('/data/results/runs/vehicle_calibration') / run
     else:
         output = args.output.resolve()

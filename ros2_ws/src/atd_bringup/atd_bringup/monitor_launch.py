@@ -1,7 +1,8 @@
 """Start observation before the first component container is spawned."""
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import json
 from pathlib import Path
+import re
 import uuid
 
 MODES = ('off', 'light', 'diagnostic', 'trace')
@@ -35,7 +36,11 @@ def start_monitoring(context):
     from .monitor_transport import launch_environment
     from .monitor import configuration
 
-    session = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ-') + uuid.uuid4().hex[:12]
+    profile = value('monitoring_profile')
+    if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_-]{0,39}', profile):
+        raise ValueError('監視プロファイル名が不正です')
+    stamp = datetime.now(timezone(timedelta(hours=9))).strftime('%Y-%m-%d_%H-%M-%S')
+    session = f'{stamp}_{profile}_{mode}_{uuid.uuid4().hex[:12]}'
     reserve, limits = configuration(value('monitoring_config'))
     environment = dict(ATD_MONITORING=mode, ATD_MONITORING_SESSION=session,
                        ATD_MONITORING_LIMITS=json.dumps(limits, separators=(',', ':')),
@@ -44,5 +49,5 @@ def start_monitoring(context):
     return [
         *(SetEnvironmentVariable(key, val) for key, val in environment.items()),
         Node(package='atd_bringup', executable='communication_monitor', output='screen',
-             arguments=[value('monitoring_profile'), str(reserve)]),
+             arguments=[profile, str(reserve)]),
     ]

@@ -2,7 +2,7 @@
 
 import argparse
 import csv
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 import json
 import os
 from pathlib import Path
@@ -237,7 +237,7 @@ def main():
             raise RuntimeError(f'{placement} の component 配置が異なります: 実際 {names} / 要求 {expected}')
         return names
 
-    directory = ROOT / 'logs/recording-ab' / datetime.now().strftime('%Y%m%d-%H%M%S-%f')
+    directory = ROOT / 'logs/recording-ab' / datetime.now(timezone(timedelta(hours=9))).strftime('%Y-%m-%d_%H-%M-%S_%f')
     try:
         for trial in trials:
             deadline = time.monotonic() + 3
@@ -246,7 +246,7 @@ def main():
                 if node.count_publishers(STATUS_TOPIC) or any(node.count_publishers(t) for t in CAMERA_TOPICS):
                     raise RuntimeError('既存の録画 manager または D455 が稼働中です。終了してから実行してください')
             if trial == trials[0]:
-                directory = ROOT / 'logs/recording-ab' / datetime.now().strftime('%Y%m%d-%H%M%S-%f')
+                directory = ROOT / 'logs/recording-ab' / datetime.now(timezone(timedelta(hours=9))).strftime('%Y-%m-%d_%H-%M-%S_%f')
                 directory.mkdir(parents=True)
                 print(f'実験ログ: {directory}', flush=True)
             result = run_trial(node, rclpy.spin_once, OperatorEvent, publisher, status, read_parameters,

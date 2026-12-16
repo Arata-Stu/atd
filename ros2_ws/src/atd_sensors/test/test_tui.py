@@ -102,6 +102,8 @@ class TuiTests(unittest.TestCase):
                                    PackageNotFoundError=LookupError)
         custom = '/tmp/custom recording.yaml'
         configurations = {
+            'stereo_calib': {'recording_profile': 'stereo_calib'},
+            'stereo_rgb_calib': {'recording_profile': 'stereo_rgb_calib'},
             'calibration': {'recording_profile': 'calibration'},
             'experiment_full': {'recording_profile': 'mapping',
                                 'recording_config': str(installed / 'config/experiment_full.yaml')},
@@ -122,13 +124,25 @@ class TuiTests(unittest.TestCase):
                               'recording_max_cache_bytes:=268435456'])
                 first_menu, profile_menu, last_menu = [call.args[1] for call in choose.call_args_list]
                 self.assertIn(custom, dict(first_menu)['recording_profile'])
-                self.assertEqual(set(dict(profile_menu)), {'mapping', 'calibration', 'inputs', 'experiment_full', 'custom'})
+                self.assertEqual(set(dict(profile_menu)), {'mapping', 'calibration', 'inputs', 'experiment_full', 'custom',
+                                                            'stereo_calib', 'stereo_rgb_calib'})
                 self.assertIn(dict(profile_menu)[selection], dict(last_menu)['recording_profile'])
                 arguments = execute.call_args.args[1][4:]
                 self.assertEqual(len(arguments), len(expected) + 2)
                 self.assertEqual(tui.launch_values(arguments), {
                     **expected, 'recording_max_cache_bytes': '268435456', 'camera_config': str(path)})
                 self.assertEqual(load(path)['streams'], DEFAULTS['streams'])
+
+    def test_camera_calibration_missing_required_stream_returns_to_menu(self):
+        for profile, stream in [('stereo_calib', 'infra2'), ('stereo_rgb_calib', 'color')]:
+            settings = deepcopy(DEFAULTS)
+            settings['streams'][stream]['enabled'] = False
+            with patch('sys.stdin.isatty', return_value=True), patch('sys.stdout.isatty', return_value=True), \
+                    patch.object(tui.probe, 'devices', return_value=[device()]), \
+                    patch.object(tui, 'load', return_value=settings), patch.object(tui, 'save') as save, \
+                    patch.object(tui, 'choose', side_effect=['recording_profile', profile, 'start', 'quit']):
+                self.assertEqual(tui.main(['--bringup-profile', 'manual']), 0)
+                save.assert_not_called()
 
     def test_recording_menu_hidden_for_camera_only_and_disabled_recording(self):
         for arguments in (['--bringup-profile', 'd455'],

@@ -691,8 +691,15 @@ def _run_backend(name, output, settings, library, environment, reference, max_ga
               f'· 実効 {report["hz"]["accepted_wall"]:.2f} Hz', flush=True)
         return report, frames
     except (OSError, TypeError, ValueError, KeyError) as error:
-        report['error'] = str(error)
         tail = _log_tail(log)
+        if 'No executable found' in tail:
+            build = 'atd ros2-build --full --packages-up-to atd_localization'
+            if name == 'cuda':
+                build += ' --cmake-args -DATD_ENABLE_CUDA_NDT=ON'
+            elif name == 'cundt':
+                build += ' --cmake-args -DATD_CUNDT_LIBRARY=/path/to/libcudandt.so -DATD_CUNDT_INCLUDE_DIR=/path/to/include'
+            error = f'atd_localization の {BACKENDS[name]} が見つかりません。ビルド例: {build}'
+        report['error'] = str(error)
         if tail:
             report['log_tail'] = tail
         details = '\n'.join(f'[{name}] {line}' for line in tail)

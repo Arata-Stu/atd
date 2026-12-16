@@ -1,4 +1,5 @@
 """Validate the exact requested profiles with the SDK before starting the driver."""
+import json
 from math import isfinite
 from pathlib import Path
 from runpy import run_path
@@ -67,8 +68,15 @@ def start_camera(context):
         camera = ComposableNode(package='realsense2_camera', plugin='realsense2_camera::RealSenseNodeFactory',
                                 name=checked['camera_name'], namespace=checked['camera_namespace'],
                                 parameters=[parameters], extra_arguments=[{'use_intra_process_comms': True}])
+        nodes = [camera]
+        mode_name = LaunchConfiguration('calibration_mode').perform(context)
+        if mode_name:
+            reference = probe.reference(settings, mode_name == 'stereo_rgb_calib')
+            nodes.append(ComposableNode(package='atd_sensors', plugin='atd_sensors::CalibrationPreview',
+                name='atd_calibration_preview', parameters=[{'mode': mode_name,
+                    'reference_json': json.dumps(reference)}], extra_arguments=[{'use_intra_process_comms': True}]))
         return [GroupAction(scoped=True, forwarding=False, actions=[
-            LoadComposableNodes(target_container=target, composable_node_descriptions=[camera])])]
+            LoadComposableNodes(target_container=target, composable_node_descriptions=nodes)])]
     # Do not inherit unpublished driver overrides such as config_file/json_file_path.
     # They could replace the exact stream configuration validated above.
     # The driver declares the emitter as an SDK sensor option, outside rs_launch.py's arguments.
@@ -84,6 +92,7 @@ def generate_launch_description():
         DeclareLaunchArgument('config', default_value=str(DEFAULT_PATH)),
         DeclareLaunchArgument('serial', default_value=''),
         DeclareLaunchArgument('target_container', default_value=''),
+        DeclareLaunchArgument('calibration_mode', default_value='', choices=['', 'stereo_calib', 'stereo_rgb_calib']),
         DeclareLaunchArgument('diagnostics_period', default_value='1.0'),
         DeclareLaunchArgument('emitter_enabled', default_value='false', choices=['true', 'false', 'alternating']),
         *(DeclareLaunchArgument(key, default_value='') for key in OVERRIDE_ARGUMENTS),

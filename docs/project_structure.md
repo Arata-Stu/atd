@@ -158,6 +158,7 @@ ATD が自動生成する実行ログと解析結果は、日時を日本時間�
 | Joy 物理配置・入力の役割設定 | Jetson の `/data/results/runs/input/{dualsense,teleop,propo}.yaml`。再生成用 cache ではなく永続設定として保持 |
 | 通信・性能 | 計測ホストの `/data/results/runs/monitoring/<session>/` に集計・索引・任意のトレースを保持。[記録の読み方](communication_monitor.md) |
 | ESC 試験 | Jetson の `/data/results/runs/esc_trials/` に予約手順・最終状態と試験ごとの時系列ログを保持 |
+| D455 カメラ校正 | Notebook の `/data/results/runs/camera_calibration/` に実験ごとの校正候補と観測条件を保存 |
 | D455起動・車両配置設定 | Jetsonの `/data/results/runs/bringup/d455.yaml` と `/data/results/runs/vehicle/layout.yaml`。再起動後も保持 |
 | bag | ホスト別設定の記録先。コンテナでは `/data/record` |
 | 地図・モデル・解析・学習結果 | ホスト別設定の結果先。コンテナでは `/data/results` |

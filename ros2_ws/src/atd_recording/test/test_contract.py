@@ -62,6 +62,21 @@ class RecordingContractTest(unittest.TestCase):
                 self.assertTrue(IMU_TOPICS | {'/vehicle/pico/telemetry', '/localization/rpm_imu/odom'}
                                 <= set(config['topics']))
 
+    def test_camera_calibration_requires_only_selected_images_info_and_static_tf(self):
+        for profile in ('stereo_calib', 'stereo_rgb_calib'):
+            config = self.config(profile)
+            self.assertEqual(config['profile_name'], profile)
+            required = dict(zip(config['required_topics'], config['required_types'], strict=True))
+            expected = {'/tf_static': 'tf2_msgs/msg/TFMessage'}
+            for camera in ['infra1', 'infra2'] + (['color'] if profile == 'stereo_rgb_calib' else []):
+                prefix = '/camera/camera/' + camera + '/'
+                expected[prefix + 'camera_info'] = 'sensor_msgs/msg/CameraInfo'
+                expected[prefix + ('image_raw' if camera == 'color' else 'image_rect_raw')] = 'sensor_msgs/msg/Image'
+            self.assertEqual(required, expected)
+            self.assertTrue(set(expected) <= set(config['topics']))
+            self.assertEqual(any('/color/' in t for t in config['topics']), profile == 'stereo_rgb_calib')
+            self.assertEqual(config['transient_local_topics'], ['/tf_static'])
+
     def test_mapping_requires_stereo_and_static_tf(self):
         config = self.config('mapping')
         required = dict(zip(config['required_topics'], config['required_types']))
@@ -145,7 +160,7 @@ class RecordingContractTest(unittest.TestCase):
         module = self.launch_module()
         declarations = {action.name: action.kwargs for action in module.generate_launch_description() if hasattr(action, 'name')}
         self.assertEqual(declarations['profile']['default_value'], 'mapping')
-        self.assertEqual(set(declarations['profile']['choices']), {'mapping', 'calibration', 'inputs'})
+        self.assertEqual(set(declarations['profile']['choices']), {'mapping', 'calibration', 'inputs', 'stereo_calib', 'stereo_rgb_calib'})
         self.assertEqual(declarations['config']['default_value'], '')
         self.assertEqual(declarations['max_cache_bytes']['default_value'], '')
         self.assertEqual(declarations['stereo_ir_queue_depth']['default_value'], '')

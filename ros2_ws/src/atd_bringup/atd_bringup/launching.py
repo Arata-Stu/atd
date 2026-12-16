@@ -138,7 +138,10 @@ def description(manual=False, localization=False, camera=True, autonomous=False,
             def start_manual_camera(context):
                 rpm_actions, target = manual_rpm_actions(context)
                 placement = arguments['recording_placement'].perform(context)
-                if not target and (placement != 'default' or
+                calibration = arguments['recording_profile'].perform(context)
+                if calibration in ('stereo_calib', 'stereo_rgb_calib'):
+                    camera_args['calibration_mode'] = calibration
+                if not target and ('calibration_mode' in camera_args or placement != 'default' or
                                    arguments['camera_emitter'].perform(context) == 'alternating'):
                     container, target = d455_container()
                     rpm_actions.append(container)

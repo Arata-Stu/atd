@@ -16,6 +16,8 @@ EMITTER_MODES = {'false': 'OFF（既定）', 'true': 'ON', 'alternating': '交�
 RECORDING_PROFILES = {
     'mapping': 'mapping（地図作成、左右 IR 必須）',
     'calibration': 'calibration（車両校正、左右 IR・加速度・ジャイロ・Pico 必須）',
+    'stereo_calib': 'Stereo calib（カメラ校正、左右 IR）',
+    'stereo_rgb_calib': 'Stereo + RGB calib（カメラ校正、左右 IR・RGB）',
     'inputs': 'inputs（操作入力、カメラ不要）',
     'experiment_full': 'experiment_full（録画負荷比較、左右 IR・RGB・Depth・加速度・ジャイロ必須）',
 }
@@ -205,6 +207,14 @@ def main(argv=None):
             elif selected in STREAMS:
                 edit_stream(settings, device, selected)
             elif selected in ('start', 'save'):
+                if selected == 'start' and recording_profiles and recording_profile in ('stereo_calib', 'stereo_rgb_calib'):
+                    streams = settings['streams']
+                    if not all(streams[key]['enabled'] for key in ('infra1', 'infra2')):
+                        raise ValueError('カメラ校正には infra1 / infra2 を ON にしてください')
+                    if recording_profile == 'stereo_rgb_calib' and not streams['color']['enabled']:
+                        raise ValueError('Stereo + RGB calib には color を ON にしてください')
+                    if emitter != 'false':
+                        print('校正板の撮影は IR エミッター OFF を推奨します', file=sys.stderr)
                 settings = probe.validate(settings, device)
                 save(path, settings)
                 print(f'保存しました: {path}', file=sys.stderr)

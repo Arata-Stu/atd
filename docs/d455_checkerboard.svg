@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="297mm" height="210mm" viewBox="0 0 297 210">
+  <title>ATD D455 • 9 × 6 inner corners • 25 mm squares • A4 landscape</title>
+  <rect width="297" height="210" fill="white"/>
+  <defs>
+    <pattern id="squares" width="50" height="50" patternUnits="userSpaceOnUse">
+      <rect width="25" height="25"/>
+      <rect x="25" y="25" width="25" height="25"/>
+    </pattern>
+  </defs>
+  <g transform="translate(23.5 17.5)">
+    <rect width="250" height="175" fill="url(#squares)"/>
+  </g>
+</svg>

@@ -76,7 +76,7 @@ Rev6 が 1 台であればポートは自動選択します。複数台の場合
 Pico テレメトリの配信 QoS は pico_telemetry_qos_depth:=1〜100 で上書きできます（標準 50）。
 制御ポートを明示するには手動走行で joy_drive_port、自動走行で auto_drive_port に CDC0 の by-id パスを指定します。
 録画はJoy・プロポの割当操作で開始します。
-記録設定: recording_profile:=mapping|calibration|inputs、recording_config:=絶対YAMLパス。
+記録設定: recording_profile:=mapping|calibration|inputs|stereo_calib|stereo_rgb_calib、recording_config:=絶対YAMLパス。
 録画キャッシュ上限は recording_max_cache_bytes:=268435456 のようにバイトで指定できます（256 MiBの例）。
 左右 IR 画像の録画購読深さは recording_stereo_ir_queue_depth:=10 または 50 で指定できます。
 左右 IR 画像の録画購読信頼性は recording_stereo_ir_reliability:=best_effort または reliable で指定できます。

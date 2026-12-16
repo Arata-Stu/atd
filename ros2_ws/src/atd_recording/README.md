@@ -17,13 +17,15 @@ ros2 launch atd_recording recording.launch.py profile:=inputs
 | --- | --- | --- |
 | mapping | 左右 IR Image / CameraInfo、`/tf_static` | RGB、IMU、動的 TF、Joy / プロポ / Pico / 車体設定の状態 |
 | calibration | mapping の必須 topic、accel / gyro sample、Pico telemetry | TF、入力・状態 |
+| stereo_calib | 左右 IR Image / CameraInfo、`/tf_static` | IMU、Pico、EKF、操作イベント |
+| stereo_rgb_calib | stereo_calib の必須 topic と RGB Image / CameraInfo | 同上 |
 | inputs | カメラ不要。保存成功には記録メッセージが必要 | TF、Joy / プロポ / Pico / 車体設定の状態、D455 IMU、自己位置状態 |
 
 同梱の全設定で、生の加速度・ジャイロと統合 IMU、RPM のエッジ数・周期を含む `/vehicle/pico/telemetry`、`/localization/rpm_imu/odom` を記録対象に含める。`calibration` では IMU 生データと Pico テレメトリ、`experiment_full` では IMU 生データ、`ndt_replay` では EKF odom が必須。各設定の残りの必須 topic は [config](config/) を参照する。
 
 `topics` に列挙した topic だけを購読する。後から出現する任意 topic は rosbag2 の discovery で取得する。自身の `/recording/status` は記録対象にできない。inputs の空 bag が自身の状態通知だけで成功することを防ぐ。
 
-3つの標準プロファイルはいずれも、割り当て後の DualSense 操舵・スロットル（−1〜+1）を `/teleop/command` に、Pico の操作権スイッチの位置、操作経路、サーボ・ESC の報告値（µs）と Joy の運転状態を `/vehicle/joy_drive/status` に記録する。後者は `atd_joy_drive` の best effort 配信を購読する。両方を収録するときは `joy-drive` または `manual` を起動し、Joy／プロポに割り当てたスイッチで記録を開始する。各信号には元の時刻と有効状態が残る。監視専用の `input` では、受信機の入力と基板経路を `/vehicle/pico/telemetry` に記録できる。CDC0 の出力パルス幅を収録するには手動走行 node の起動が必要になる。
+走行用の mapping / calibration / inputs はいずれも、割り当て後の DualSense 操舵・スロットル（−1〜+1）を `/teleop/command` に、Pico の操作権スイッチの位置、操作経路、サーボ・ESC の報告値（µs）と Joy の運転状態を `/vehicle/joy_drive/status` に記録する。後者は `atd_joy_drive` の best effort 配信を購読する。両方を収録するときは `joy-drive` または `manual` を起動し、Joy／プロポに割り当てたスイッチで記録を開始する。各信号には元の時刻と有効状態が残る。監視専用の `input` では、受信機の入力と基板経路を `/vehicle/pico/telemetry` に記録できる。CDC0 の出力パルス幅を収録するには手動走行 node の起動が必要になる。
 
 ## 入力と状態
 
@@ -69,7 +71,7 @@ required_type_mismatch required_publishers_lost manager_shutdown
 
 | parameter | 既定 | 用途 |
 | --- | --- | --- |
-| profile_name | mapping | mapping / calibration / inputs の表示名 |
+| profile_name | mapping | mapping / calibration / inputs / stereo_calib / stereo_rgb_calib の表示名 |
 | record_root | /data/record/rosbags | 絶対保存先 |
 | topics | 設定 YAML | 明示 topic 配列、空は不可 |
 | required_topics / required_types | 設定 YAML | 同順の配列。必須 topic と完全な ROS 型名 |

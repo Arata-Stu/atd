@@ -53,7 +53,7 @@ def loaded_launch():
 
 class CameraLaunchTests(unittest.TestCase):
     def context(self):
-        return {'config': '/tmp/requested.yaml', 'serial': '', 'target_container': '', 'diagnostics_period': '1.0',
+        return {'config': '/tmp/requested.yaml', 'serial': '', 'target_container': '', 'calibration_mode': '', 'diagnostics_period': '1.0',
                 'emitter_enabled': 'false', **{key: '' for key in OVERRIDE_ARGUMENTS}}
 
     def test_emitter_override_is_integer_and_does_not_persist(self):

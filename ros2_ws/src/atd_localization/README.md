@@ -202,6 +202,8 @@ ATD のビルドは `--symlink-install` と `Release` が既定。一部の Pyth
 
 ### ATD CUDA NDT をビルドする
 
+初期設定では `ATD_ENABLE_CUDA_NDT=OFF` のため、`--full` だけでは CUDA 版は追加されない。`atd` → `ros2-build` → `ndt-cuda` で依存先を含めてビルドできる。`ros2 pkg executables atd_localization` に `ndt_bag_replay_cuda` が表示されたら、`atd replay ndt --from-run <結果ディレクトリ> --backend cuda` で失敗時の bag・地図・初期姿勢を再利用できる。
+
 CUDA Toolkit（`nvcc` を含む）が入った ATD コンテナでビルドする。Arata の RTX 4060 は `sm_89`、Jetson Orin は `sm_87`。GPU に合わせて `CMAKE_CUDA_ARCHITECTURES` を指定できる。過去に cuPCL を指定したビルドキャッシュでも、下の例は ATD の CUDA 実装を単独で追加する。
 
 ```bash

@@ -60,6 +60,16 @@ def unsupported(settings, device):
     return errors
 
 
+def reference(settings, rgb):
+    args = ['--serial', settings['serial'], '--validate', '--reference']
+    for key in ('infra1', 'infra2', 'color') if rgb else ('infra1', 'infra2'):
+        stream = settings['streams'][key]
+        if not stream['enabled']:
+            raise ValueError(f'カメラ校正に必要な {key} を有効にしてください')
+        args.extend(['--stream', f"{key}:{stream['width']}:{stream['height']}:{stream['fps']}"])
+    return call(args)
+
+
 def validate(settings, device=None, program=None):
     settings = normalize(settings)
     device = device or select(devices(program), settings['serial'])

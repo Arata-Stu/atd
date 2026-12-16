@@ -439,6 +439,11 @@ exit 130
         self.menu(picks=['ros2-build', 'all', 'quit'], keys=b'q\n')
         self.assertFalse(self.calls.exists())
 
+    def test_cuda_ndt_build_menu(self):
+        self.menu(picks=['ros2-build', 'ndt-cuda', 'quit'], keys=b'2\n')
+        self.assert_call('build.sh', '--full', '--packages-up-to', 'atd_localization',
+                         '--cmake-args', '-DATD_ENABLE_CUDA_NDT=ON', '--package-workers', '2')
+
     def test_jetson_vehicle_and_full_build_menu(self):
         for target, flags in (('all', ()), ('full', ('--full',))):
             with self.subTest(target=target):

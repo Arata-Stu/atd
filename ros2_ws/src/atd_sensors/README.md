@@ -2,6 +2,8 @@
 
 D455 の起動要求を保存し、Jetson の librealsense SDK で実機対応を確認してから ROS driver を起動する。SDK の Python binding は使わない。`atd_realsense_probe` は C++20 の照会 CLI で、stream の列挙と `config.can_resolve()` の検査だけを行い、pipeline を start しない。
 
+[カメラ校正手順](../../../docs/camera_calibration.md)で Stereo / Stereo + RGB の記録と Notebook の `d455_calibrate` を扱う。
+
 ## 起動要求と実機対応
 
 | stream | 未保存時の要求 |

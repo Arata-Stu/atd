@@ -234,7 +234,8 @@ run_from_menu() {
                 package="${manifest%/package.xml}"
                 package="${package##*/}"
                 options+=("$package" 'このパッケージと依存先まで')
-            done ;;
+            done
+            options+=(ndt-cuda 'ATD CUDA NDT 再生用に atd_localization と依存先をビルド') ;;
         bluetooth)
             options=(connect 'DualSense を接続' status '接続状態を表示') ;;
         hotspot)
@@ -269,6 +270,7 @@ run_from_menu() {
             case "$action" in
                 all) ;;
                 full) set -- "$@" --full ;;
+                ndt-cuda) set -- "$@" --full --packages-up-to atd_localization --cmake-args -DATD_ENABLE_CUDA_NDT=ON ;;
                 *) set -- "$@" --packages-up-to "$action" ;;
             esac
             while true; do

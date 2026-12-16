@@ -49,7 +49,7 @@ def generate_launch_description():
         DeclareLaunchArgument('auto_calibration_path', default_value='/data/results/runs/vehicle/auto_drive.yaml'),
         DeclareLaunchArgument('feedforward_path', default_value='/data/results/runs/vehicle/throttle_feedforward.json'),
         DeclareLaunchArgument('recording', default_value='true', choices=['true', 'false']),
-        DeclareLaunchArgument('recording_profile', default_value='inputs', choices=['mapping', 'calibration', 'inputs']),
+        DeclareLaunchArgument('recording_profile', default_value='inputs', choices=['mapping', 'calibration', 'inputs', 'stereo_calib', 'stereo_rgb_calib']),
         DeclareLaunchArgument('recording_config', default_value=''),
         DeclareLaunchArgument('recording_max_cache_bytes', default_value=''),
         DeclareLaunchArgument('recording_stereo_ir_queue_depth', default_value=''),

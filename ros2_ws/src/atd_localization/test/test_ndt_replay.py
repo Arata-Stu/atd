@@ -398,6 +398,23 @@ def test_experiment_reports_different_frame_sets(tmp_path, monkeypatch):
     assert second['same_frames_as_first'] == 'False'
 
 
+def test_missing_cuda_executable_shows_build_command(tmp_path, monkeypatch, capsys):
+    argv, output = _run_args(tmp_path)
+
+    def replay(command, *, env, stdout, stderr):
+        assert command[3] == 'ndt_bag_replay_cuda'
+        stdout.write('No executable found\n')
+        return subprocess.CompletedProcess(command, 1)
+
+    monkeypatch.setattr(ndt_replay.subprocess, 'run', replay)
+    assert ndt_replay.main([*argv, '--backend', 'cuda', '--visualization', 'off']) == 1
+    report = json.loads((output / 'summary.json').read_text())['backends']['cuda']
+    assert report['log_tail'] == ['No executable found']
+    assert 'ndt_bag_replay_cuda' in report['error']
+    assert '-DATD_ENABLE_CUDA_NDT=ON' in report['error']
+    assert report['error'] in capsys.readouterr().err
+
+
 def test_unavailable_gpu_is_reported_without_falling_back(tmp_path, monkeypatch, capsys):
     argv, output = _run_args(tmp_path)
 

@@ -61,7 +61,7 @@ def start(context):
 def generate_launch_description():
     return LaunchDescription([
         DeclareLaunchArgument('profile', default_value='mapping',
-                              choices=['mapping', 'calibration', 'inputs']),
+                              choices=['mapping', 'calibration', 'inputs', 'stereo_calib', 'stereo_rgb_calib']),
         DeclareLaunchArgument('config', default_value=''),
         DeclareLaunchArgument('target_container', default_value=''),
         DeclareLaunchArgument('max_cache_bytes', default_value='',

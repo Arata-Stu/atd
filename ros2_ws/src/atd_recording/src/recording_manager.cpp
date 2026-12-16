@@ -133,7 +133,8 @@ public:
     options_.start_timeout_s = declare_parameter<double>("start_timeout_s", 10.0, fixed);
     options_.storage_check_period_s = declare_parameter<double>("storage_check_period_s", 0.5, fixed);
     const double event_timeout = declare_parameter<double>("event_timeout_s", 1.0, fixed);
-    if ((options_.profile != "mapping" && options_.profile != "inputs" && options_.profile != "calibration") ||
+    if ((options_.profile != "mapping" && options_.profile != "inputs" && options_.profile != "calibration" &&
+      options_.profile != "stereo_calib" && options_.profile != "stereo_rgb_calib") ||
       !std::filesystem::path(options_.root).is_absolute() || options_.topics.empty() ||
       required.size() != types.size() || cache <= 0 || cache > 1024LL * 1024 * 1024 || free <= 0 ||
       !std::isfinite(event_timeout) || event_timeout <= 0.0 || event_timeout > 60.0 ||

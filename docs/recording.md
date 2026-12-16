@@ -24,11 +24,13 @@ Jetson ホストのプロジェクト直下で実行する。
 | bringup | 記録の既定 | 用途 |
 | --- | --- | --- |
 | `joy-drive` | `inputs` | D455 を使わず、プロポと DualSense の切替・操作・Pico の出力を記録 |
+| `autonomous`（地図走行） | `mapping` | 自己位置・計画・制御・車両状態とカメラ画像を記録 |
 | `manual` | `mapping` | D455 の左右IRを使う地図用記録 |
 | `input` | `inputs` | カメラを必要としない入力・基板状態の記録 |
 | `d455` / `bridge` | managerなし | センサのみ／観測bridgeのみ |
 
 ```bash
+./scripts/bringup.sh autonomous recording_profile:=inputs
 ./scripts/bringup.sh input
 ./scripts/bringup.sh manual recording_profile:=calibration
 ./scripts/bringup.sh manual recording_profile:=inputs
@@ -37,6 +39,8 @@ Jetson ホストのプロジェクト直下で実行する。
 ./scripts/bringup.sh manual recording_max_cache_bytes:=268435456
 ./scripts/bringup.sh --dry-run manual recording_profile:=mapping
 ```
+
+地図走行の対話起動では操作方法の次に、その回の記録プロファイルを選ぶ。画像も残す場合は `mapping`、画像を省いて計画・制御や車両状態を残す場合は `inputs`、車両校正用は `calibration`、記録機能を起動しない場合は OFF を選ぶ。選択だけでは記録は始まらない。`recording_profile`、`recording_config`、`recording` のいずれかを引数で指定すると記録メニューを省略する。
 
 `calibration` はプロポで手動走行して車両モデルを校正するための記録設定。左右の IR 画像と CameraInfo、静的 TF、分離した加速度・ジャイロ、Pico のテレメトリを必須にする。画像の記録は左右 IR に絞る。D455 の起動設定は別に選択できる。[車両校正用の走行と解析手順](vehicle_calibration.md)
 

@@ -79,6 +79,11 @@ atd_bringup_choose_ftg_emitter() {
     atd_bringup_pick $'false\tOFF · 赤外線ドットを投影しない（既定）\ntrue\tON · Depth 用に赤外線ドットを投影する\nalternating\t交互 · 60 Hz → 左右IR / Depth 各30 Hz\nalternating90\t交互 · 90 Hz → 左右IR / Depth 各45 Hz（試験）' 'FTG · D455 IR エミッター（今回の起動のみ）'
 }
 
+atd_bringup_choose_recording() {
+    local task_choices=$'mapping\tmapping · 左右IR画像＋走行データ（既定）\ninputs\tinputs · 走行データのみ（画像なし）\ncalibration\tcalibration · 車両校正用（左右IR・加速度・ジャイロ・Pico 必須）\noff\tOFF · rosbag 記録機能を無効化'
+    atd_bringup_pick "$task_choices" '地図走行 · 記録プロファイル（今回のみ。録画開始は別操作）'
+}
+
 atd_bringup_choose_joy_modes() {
     local task_choices=$'false\tプロポ（操作権スイッチで手動／自動を切替）\ntrue\tDualSense（操作権スイッチで Jetson を許可、□で自動・△保持で手動）'
     atd_bringup_pick "$task_choices" '自動走行の開始・手動介入に使う操作を選択（標準車両の操作権は CH5）'

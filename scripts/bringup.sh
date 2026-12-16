@@ -14,7 +14,7 @@ usage() {
   manual     D455・車両TF・DualSense 手動走行・地図用記録待機
   vslam      保存地図なしの相対位置推定（tracking:=vo|vio、infra_profile:=640x480x30|640x480x60|640x480x90）
   localization  地図と参照ラインを選び、手動走行中の自己位置・前方軌道・操舵計算・速度 FF＋PID を監視
-  autonomous    対話メニューで地図走行／FTG評価／FTG低速走行を選択。地図走行ではプロポ／DualSenseと走行ラインを選択
+  autonomous    対話メニューで地図走行／FTG評価／FTG低速走行を選択。地図走行ではプロポ／DualSense・記録プロファイル・地図・走行ラインを選択
   ftg           左右IR・Depthで地図なしFTGの目標を計算（車両出力なし）
   ftg-depth     FTG評価＋Depth可視化（車両出力なし）
   ftg-eye       FTG評価＋目線スキャン、Depth可視化（車両出力なし）
@@ -40,6 +40,7 @@ usage() {
     scripts/bringup.sh --dry-run input propo:=false
     scripts/bringup.sh d455
     scripts/bringup.sh manual camera_serial:=D455_SERIAL enable_depth:=false
+    scripts/bringup.sh autonomous recording_profile:=inputs
     scripts/bringup.sh manual recording_profile:=mapping
     scripts/bringup.sh manual recording_profile:=calibration
     scripts/bringup.sh vslam tracking:=vo monitoring:=light
@@ -300,8 +301,10 @@ elif [[ "$task_setup" == map ]]; then
     task_has_map=false
     task_has_line=false
     task_has_joy_modes=false
+    task_has_recording=false
     for task_arg in ${task_launch_arguments[@]+"${task_launch_arguments[@]}"}; do
         case "$task_arg" in
+            recording:=*|recording_profile:=*|recording_config:=*) task_has_recording=true ;;
             map_id:=) fail 'map_id に地図 ID を指定してください' ;;
             map_id:=*) $task_has_map && fail 'map_id が重複しています'; task_has_map=true ;;
             line:=raceline|line:=centerline|line:=custom)
@@ -321,6 +324,14 @@ elif [[ "$task_setup" == map ]]; then
         task_joy_modes="$(atd_bringup_choose_joy_modes)" || exit 0
         case "$task_joy_modes" in
             false|true) task_launch_arguments+=("joy_modes:=$task_joy_modes") ;;
+            *) exit 0 ;;
+        esac
+    fi
+    if [[ "$task_profile" == autonomous && -t 0 && -t 1 ]] && ! $task_dry_run && ! $task_has_recording; then
+        task_recording="$(atd_bringup_choose_recording)" || exit 0
+        case "$task_recording" in
+            mapping|inputs|calibration) task_launch_arguments+=("recording_profile:=$task_recording") ;;
+            off) task_launch_arguments+=(recording:=false) ;;
             *) exit 0 ;;
         esac
     fi

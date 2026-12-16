@@ -372,6 +372,16 @@ case "$first" in
         selected=$(printf '%s\\n' "$first"; cat)
         printf '%s\\n' "$selected" | awk -F '\\t' '$1 == (ENVIRON["ATD_TEST_PICK"] ~ /^ftg/ ? ENVIRON["ATD_TEST_PICK"] : "autonomous")'
         ;;
+    mapping*)
+        selected=$(printf '%s\\n' "$first"; cat)
+        case "$ATD_TEST_PICK" in
+            cancel) exit 130 ;;
+            true) choice=inputs ;;
+            false) choice=mapping ;;
+            *) choice=$ATD_TEST_PICK ;;
+        esac
+        printf '%s\\n' "$selected" | awk -F '\\t' -v choice="$choice" '$1 == choice'
+        ;;
     false*OFF*)
         cat >/dev/null
         case "$ATD_TEST_PICK" in
@@ -390,7 +400,7 @@ esac
 ''')
         picker.chmod(0o755)
         for arguments, selected, expected in (
-                ((), 'true', ['choose_localization_map', '--autonomous', 'joy_modes:=true']),
+                ((), 'true', ['choose_localization_map', '--autonomous', 'joy_modes:=true', 'recording_profile:=inputs']),
                 ((), 'vslam', ['vslam.launch.py', 'tracking:=vio', 'infra_profile:=640x480x60', 'monitoring:=light']),
                 ((), 'ftg', ['atd_bringup', 'ftg.launch.py', 'ftg_emitter:=false']),
                 (('ftg-eye',), 'cancel', None),
@@ -403,10 +413,14 @@ esac
                 ((), 'ftg-drive-eye', ['ftg.launch.py', 'ftg_emitter:=true', 'ftg_eye_level:=true', 'ftg_depth_preview:=true',
                                        'ftg_target_speed_mps:=0.3', 'ftg_throttle_max:=0.08']),
                 (('autonomous', 'map_id:=track', 'line:=centerline'), 'false',
-                 ['autonomous.launch.py', 'map_id:=track', 'line:=centerline', 'joy_modes:=false']),
+                 ['autonomous.launch.py', 'map_id:=track', 'line:=centerline', 'joy_modes:=false', 'recording_profile:=mapping']),
                 (('autonomous',), 'cancel', None),
-                (('autonomous', 'joy_modes:=true'), 'cancel',
-                 ['choose_localization_map', '--autonomous', 'joy_modes:=true']),
+                (('autonomous', 'joy_modes:=true'), 'cancel', None),
+                (('autonomous', 'joy_modes:=true'), 'off', ['joy_modes:=true', 'recording:=false']),
+                (('autonomous', 'joy_modes:=true'), 'calibration', ['joy_modes:=true', 'recording_profile:=calibration']),
+                *((('autonomous', 'joy_modes:=true', value), 'cancel', ['joy_modes:=true', value])
+                  for value in ('recording:=false', 'recording:=true', 'recording_config:=/tmp/custom.yaml',
+                                'recording_profile:=inputs')),
                 (('--dry-run', 'autonomous'), 'cancel', ['choose_localization_map', '--autonomous'])):
             with self.subTest(arguments=arguments, selected=selected):
                 self.output.unlink(missing_ok=True)

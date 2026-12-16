@@ -67,3 +67,26 @@ class CalibrationTest(unittest.TestCase):
         messages = ((eye, stamp+i*10**9, msg) for i in range(15) for eye, (stamp, msg) in group)
         with self.assertRaisesRegex(ValueError, '採用 1 組'):
             cal.collect(messages, cal.MODES['stereo_rgb_calib'], 12)
+
+    def test_workbench_compares_same_board_and_preserves_reference(self):
+        from atd_sensors.camera_workbench import fit
+        eyes = cal.MODES['stereo_rgb_calib']
+        views, _, sizes, _ = cal.collect(synthetic(), eyes, 12)
+        frames = [{'points': {k: p.reshape(-1, 2).tolist() for k, p in v.items()}} for v in views]
+        info = {}
+        sdk = {'cameras': {}}
+        for eye, (w, h) in sizes.items():
+            k = [.8*w, 0, w/2, 0, .8*w, h/2, 0, 0, 1]
+            info[eye] = dict(P=np.c_[np.reshape(k, (3, 3)), [0., 0., 0.]].ravel().tolist(),
+                             K=k, model='plumb_bob', D=[0.]*5, size=[w, h])
+            dx = {'infra1': 0., 'infra2': -.095, 'color': -.04}[eye]
+            sdk['cameras'][eye] = {'R': np.eye(3).tolist(), 't_m': [dx, 0, 0]}
+        data = dict(info=info, sdk=sdk, frames=frames, square=25, mode='stereo_rgb_calib')
+        result = fit(data)
+        self.assertLess(result['scores']['original']['rms']['infra2'], 1)
+        self.assertLess(result['scores']['candidate']['rms']['color'], 1)
+        self.assertEqual(len(result['scores']['candidate']['poses']), len(views))
+        self.assertEqual(result['models']['original']['pairs']['infra2_from_infra1']['baseline_m'], .095)
+        data['compare'] = dict(past=result['candidate'])
+        again = fit(data)
+        self.assertEqual(again['scores']['past'], result['scores']['candidate'])

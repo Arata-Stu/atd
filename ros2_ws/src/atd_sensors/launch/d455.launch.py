@@ -74,7 +74,7 @@ def start_camera(context):
             reference = probe.reference(settings, mode_name == 'stereo_rgb_calib')
             nodes.append(ComposableNode(package='atd_sensors', plugin='atd_sensors::CalibrationPreview',
                 name='atd_calibration_preview', parameters=[{'mode': mode_name,
-                    'reference_json': json.dumps(reference)}], extra_arguments=[{'use_intra_process_comms': True}]))
+                    'reference_json': 'json:' + json.dumps(reference, separators=(',', ':'))}], extra_arguments=[{'use_intra_process_comms': True}]))
         return [GroupAction(scoped=True, forwarding=False, actions=[
             LoadComposableNodes(target_container=target, composable_node_descriptions=nodes)])]
     # Do not inherit unpublished driver overrides such as config_file/json_file_path.

@@ -87,7 +87,7 @@ STATUS_READER = r'''
 import http.client, json, sys
 port = int(sys.argv[1])
 path = sys.argv[2]
-if path not in ('/propo/status', '/live/monitoring/status', '/live/status'):
+if path not in ('/camera/calibration', '/propo/status', '/live/monitoring/status', '/live/status'):
     raise ValueError('Invalid status path')
 for line in sys.stdin:
     nonce = line.strip()
@@ -182,6 +182,8 @@ class _StatusSession:
 _propo = _StatusSession('/propo/status')
 _monitoring = _StatusSession('/live/monitoring/status')
 _live = _StatusSession('/live/status')
+_camera = _StatusSession('/camera/calibration')
+atexit.register(_camera.close)
 atexit.register(_live.close)
 atexit.register(_propo.close)
 atexit.register(_monitoring.close)
@@ -208,6 +210,8 @@ def request(connection: dict, path: str, method: str = 'GET', body: dict | None 
                     '-o', 'ServerAliveCountMax=1', '-p', str(port), f'{user}@{host}'])
     if path == '/live/status' and method == 'GET' and body is None:
         return _live.read(command, bridge_port, nonce)
+    if path == '/camera/calibration' and method == 'GET' and body is None:
+        return _camera.read(command, bridge_port, nonce)
     if path == '/propo/status' and method == 'GET' and body is None:
         return _propo.read(command, bridge_port, nonce)
     if path == '/live/monitoring/status' and method == 'GET' and body is None:

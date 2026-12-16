@@ -476,6 +476,8 @@ def create_app(record_root=None, result_root=None, static_dir=None):
     app.include_router(auto_calibration_router, prefix='/api')
     from .manual_drive_replay import router as manual_drive_replay_router
     app.include_router(manual_drive_replay_router, prefix='/api')
+    from .camera_calibration import router as camera_router
+    app.include_router(camera_router, prefix='/api')
     from .stereo_bag_diagnostics import router as stereo_diagnostics_router
     app.include_router(stereo_diagnostics_router, prefix='/api')
     from .jetson_bag_diagnostics import router as jetson_diagnostics_router

@@ -35,7 +35,7 @@ def gray(msg):
     return cv2.cvtColor(raw.reshape(msg.height, msg.width, 3), conversion)
 
 
-def read_bag(path, eyes, info):
+def read_bag(path, eyes, info, sdk=None):
     import rosbag2_py
     from rclpy.serialization import deserialize_message
     from sensor_msgs.msg import CameraInfo, Image
@@ -51,11 +51,21 @@ def read_bag(path, eyes, info):
     for topic, (_, cls) in topics.items():
         if available.get(topic) != 'sensor_msgs/msg/' + cls.__name__:
             raise ValueError(f'校正用トピックがありません {topic}')
+    reference = '/camera/calibration/reference'
+    if sdk is not None and available.get(reference) == 'std_msgs/msg/String':
+        from std_msgs.msg import String
+        topics[reference] = None, String
     reader.set_filter(rosbag2_py.StorageFilter(topics=list(topics)))
     while reader.has_next():
         topic, raw, _ = reader.read_next()
         eye, cls = topics[topic]
         msg = deserialize_message(raw, cls)
+        if topic == reference:
+            value = json.loads(msg.data)
+            if sdk and sdk != value:
+                raise ValueError('記録途中でカメラの基準値が変化しました')
+            sdk.update(value)
+            continue
         if cls is CameraInfo:
             value = dict(size=[msg.width, msg.height], frame=msg.header.frame_id,
                          model=msg.distortion_model, K=list(msg.k), D=list(msg.d), P=list(msg.p), R=list(msg.r))
@@ -113,7 +123,7 @@ def detect(group):
     return corners
 
 
-def collect(messages, eyes, rgb_ms):
+def collect(messages, eyes, rgb_ms, on_view=None):
     views, stamps, sizes = [], [], {}
     count = 0
     for group in samples(messages, eyes, rgb_ms):
@@ -129,11 +139,13 @@ def collect(messages, eyes, rgb_ms):
         if any(np.sqrt(np.mean((corners['infra1'] - v['infra1'])**2)) < sizes['infra1'][0] * .015
                for v in views):
             continue
+        if on_view:
+            on_view(group, corners)
         views.append(corners)
         stamps.append({eye: frame[0] for eye, frame in group.items()})
         print(f'校正板を採用 {len(views)} 組 / 同期候補 {count} 組', file=sys.stderr)
-    if len(views) < 12:
-        raise ValueError(f'異なる姿勢が12組以上必要です（同期候補 {count} 組、採用 {len(views)} 組）。画像・時刻・盤面を確認してください')
+    if len(views) < (1 if on_view else 12):
+        raise ValueError(f'異なる姿勢が{1 if on_view else 12}組以上必要です（同期候補 {count} 組、採用 {len(views)} 組）。画像・時刻・盤面を確認してください')
     return views, stamps, sizes, count
 
 

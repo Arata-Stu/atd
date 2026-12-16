@@ -56,6 +56,21 @@ class CameraLaunchTests(unittest.TestCase):
         return {'config': '/tmp/requested.yaml', 'serial': '', 'target_container': '', 'calibration_mode': '', 'diagnostics_period': '1.0',
                 'emitter_enabled': 'false', **{key: '' for key in OVERRIDE_ARGUMENTS}}
 
+    def test_calibration_preview_uses_same_container_and_serial(self):
+        settings = deepcopy(DEFAULTS)
+        settings['serial'] = '123456'
+        with loaded_launch() as launch, patch.object(launch, 'load', return_value=settings), \
+                patch.object(launch.probe, 'validate', return_value=settings), \
+                patch.object(launch.probe, 'reference', return_value={'serial': '123456'}) as read, \
+                patch.object(launch, 'run_path', return_value={'configurable_parameters': []}):
+            for mode in ('stereo_calib', 'stereo_rgb_calib'):
+                group, = launch.start_camera(dict(self.context(), target_container='/cam', calibration_mode=mode))
+                camera, preview = group.actions[0].composable_node_descriptions
+                read.assert_called_with(settings, mode == 'stereo_rgb_calib')
+                self.assertEqual(preview.parameters[0]['mode'], mode)
+                self.assertEqual(preview.extra_arguments, camera.extra_arguments)
+                self.assertTrue(preview.parameters[0]['reference_json'].startswith('json:'))
+
     def test_emitter_override_is_integer_and_does_not_persist(self):
         settings = deepcopy(DEFAULTS)
         with loaded_launch() as launch, patch.object(launch, 'load', return_value=settings), \

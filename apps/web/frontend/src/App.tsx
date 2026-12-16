@@ -15,6 +15,7 @@ import { TransferWorkspace } from './TransferWorkspace';
 import { JetsonConnectionDialog } from './JetsonConnectionDialog';
 import type { JetsonConnection } from './JetsonConnectionDialog';
 
+const CameraWorkspace = lazy(() => import('./CameraWorkspace'));
 const InputWorkspace = lazy(() => import('./InputWorkspace').then(module => ({ default: module.InputWorkspace })));
 const LiveWorkspace = lazy(() => import('./LiveWorkspace').then(module => ({ default: module.LiveWorkspace })));
 const SetupWorkspace = lazy(() => import('./SetupWorkspace'));
@@ -25,7 +26,7 @@ const ClosedLoopWorkspace = lazy(() => import('./ClosedLoopWorkspace'));
 const ReplayErrorsWorkspace = lazy(() => import('./ReplayErrorsWorkspace'));
 const JobHistory = lazy(() => import('./JobHistory'));
 
-type Page = 'setup' | 'map' | 'transfer' | 'bag-analysis' | 'live' | 'input' | 'vehicle' | 'calibration' | 'localization' | 'esc' | 'simulation' | 'replay' | 'closed-loop';
+type Page = 'camera' | 'setup' | 'map' | 'transfer' | 'bag-analysis' | 'live' | 'input' | 'vehicle' | 'calibration' | 'localization' | 'esc' | 'simulation' | 'replay' | 'closed-loop';
 const EVALUATIONS: { id: Page; title: string }[] = [
   { id: 'closed-loop', title: 'Gazebo 閉ループ' },
   { id: 'simulation', title: '2D シミュレーター' },
@@ -37,6 +38,7 @@ const PAGES: { id: Page; icon: string; title: string; subtitle: string }[] = [
   { id: 'map', icon: 'map', title: '地図とライン', subtitle: '地図作成・HDMap編集' },
   { id: 'transfer', icon: 'transfer', title: 'データ転送', subtitle: 'bag受信・地図送信' },
   { id: 'bag-analysis', icon: 'folder', title: 'rosbag解析', subtitle: '走行記録・センサ診断' },
+  { id: 'camera', icon: 'live', title: 'カメラ校正', subtitle: 'D455・Stereo / RGB' },
   { id: 'calibration', icon: 'chart', title: '車両校正', subtitle: '速度・加速度・操舵応答' },
   { id: 'closed-loop', icon: 'chart', title: '走行評価', subtitle: 'Gazebo・2D・自己位置' },
   { id: 'live', icon: 'live', title: 'ライブ', subtitle: '自動走行・自己位置' },
@@ -154,6 +156,7 @@ export function App() {
           {page === 'localization' && <LocalizationWorkspace jobs={jobs} onLog={openJobLog}/>}
           {page === 'live' && <LiveWorkspace key={jetsonKey} notify={notify} capture={capture} onCapture={showCapture}/>}
           {page === 'input' && <InputWorkspace notify={notify} onDirty={onDirty}/>}
+          {page === 'camera' && <CameraWorkspace key={jetsonKey} jobs={jobs} onJob={updateJobList} onDirty={onDirty}/>}
           {page === 'calibration' && <CalibrationWorkspace jobs={jobs} onLog={openJobLog} onTransfer={() => navigate('transfer')} onOpenMap={id => navigate('map', id)}/>}
           {page === 'esc' && <EscTrialWorkspace/>}
           {page === 'closed-loop' && <ClosedLoopWorkspace/>}

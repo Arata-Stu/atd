@@ -504,6 +504,9 @@ class CompositionTests(unittest.TestCase):
             self.assertEqual(defaults['recording_placement'], 'separate')
             setup, = [e.function for e in entities if hasattr(e, 'function') and e.function.__name__ == 'start_manual_camera']
             context = dict(defaults, propo='false')
+            for profile in ('stereo_calib', 'stereo_rgb_calib'):
+                _, _, preview = setup(dict(context, recording_placement='default', recording_profile=profile))
+                self.assertEqual(dict(preview.actions[0].launch_arguments)['calibration_mode'], profile)
             legacy_camera, = setup(dict(context, recording_placement='default', rpm_calibration_path=''))
             self.assertNotIn('target_container', dict(legacy_camera.actions[0].launch_arguments))
             separate, separate_target, camera = setup(dict(context, recording_placement='separate'))

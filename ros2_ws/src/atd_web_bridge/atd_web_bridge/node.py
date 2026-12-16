@@ -45,7 +45,7 @@ from .core import Cache, ProfileStore, TeleopProfileStore, PropoProfileStore, Ve
 
 OBSERVATION_PATHS = frozenset((
     '/live/status', '/input/status', '/teleop/status', '/propo/status', '/vehicle/status',
-    '/vehicle/auto-calibration-input', '/recording/status',
+    '/vehicle/auto-calibration-input', '/recording/status', '/camera/calibration',
 ))
 
 
@@ -144,6 +144,7 @@ class BridgeNode(ObservationNode):
             'vehicle_profile_path': '/data/results/runs/vehicle/layout.yaml',
             'auto_calibration_path': '/data/results/runs/vehicle/auto_drive.yaml',
             'feedforward_path': '/data/results/runs/vehicle/throttle_feedforward.json',
+            'camera_calibration_topic': '/camera/calibration/preview',
             'recording_status_topic': '/recording/status',
             'realsense_diagnostics_topic': '/diagnostics',
             'jetson_diagnostics_topic': '/system/jetson/diagnostics',
@@ -213,6 +214,7 @@ class BridgeNode(ObservationNode):
         from diagnostic_msgs.msg import DiagnosticArray
         latest = QoSProfile(depth=1, reliability=ReliabilityPolicy.BEST_EFFORT)
         self.subscribe(DiagnosticArray, 'realsense_diagnostics_topic', self.receive_realsense, latest)
+        self.subscribe(String, 'camera_calibration_topic', self.calibration_frame, latest)
         self.ftg_events = FtgEvents()
         self.subscribe(String, 'ftg_preview_topic', self.receive_ftg_preview, latest)
         if self.identity['environment'] == 'jetson':
@@ -370,6 +372,16 @@ class BridgeNode(ObservationNode):
             self.cache.put('vehicle_layout_status', value)
         except (ValueError, yaml.YAMLError):
             self.get_logger().warning('Invalid vehicle/layout/status YAML')
+
+    def calibration_frame(self, message):
+        if len(message.data) > 1500000:
+            return
+        try:
+            frame = json.loads(message.data)
+            if isinstance(frame, dict):
+                self.cache.put('calibration_frame', frame)
+        except ValueError:
+            return
 
     def recording_status(self, message):
         try:
@@ -901,6 +913,10 @@ class BridgeNode(ObservationNode):
                 if 'floor_correction' in body:
                     return self.vehicle_profiles.save_floor_correction(body, self.cache.vehicle_status())
                 return self.vehicle_profiles.write(body.get('profile'), body.get('revision'), self.cache.vehicle_status())
+            if path == '/camera/calibration' and method == 'GET':
+                frame = self.cache.get('calibration_frame')
+                return dict(frame=frame if frame and not frame['stale'] else None,
+                            recording=recent_recording(self.cache.recording_status()))
             if path == '/recording/status' and method == 'GET':
                 return self.cache.recording_status()
             if path == '/input/profile' and method == 'GET':

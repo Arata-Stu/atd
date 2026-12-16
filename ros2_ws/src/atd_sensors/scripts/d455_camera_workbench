@@ -1,0 +1,4 @@
+#!/usr/bin/env python3
+from atd_sensors.camera_workbench import main
+
+raise SystemExit(main())

@@ -138,10 +138,9 @@ def description(manual=False, localization=False, camera=True, autonomous=False,
             def start_manual_camera(context):
                 rpm_actions, target = manual_rpm_actions(context)
                 placement = arguments['recording_placement'].perform(context)
-                calibration = arguments['recording_profile'].perform(context)
-                if calibration in ('stereo_calib', 'stereo_rgb_calib'):
-                    camera_args['calibration_mode'] = calibration
-                if not target and ('calibration_mode' in camera_args or placement != 'default' or
+                profile = LaunchConfiguration('recording_profile', default='mapping').perform(context)
+                preview = profile in ('stereo_calib', 'stereo_rgb_calib')
+                if not target and (preview or placement != 'default' or
                                    arguments['camera_emitter'].perform(context) == 'alternating'):
                     container, target = d455_container()
                     rpm_actions.append(container)
@@ -150,6 +149,8 @@ def description(manual=False, localization=False, camera=True, autonomous=False,
                 if placement == 'shared':
                     rpm_actions.append(SetLaunchConfiguration('recording_target_container', target))
                 selected_camera_args = {**camera_args, 'target_container': target} if target else camera_args
+                if preview:
+                    selected_camera_args['calibration_mode'] = profile
                 return [*rpm_actions, include('atd_sensors', 'd455.launch.py', selected_camera_args)]
 
             actions.append(OpaqueFunction(function=start_manual_camera))

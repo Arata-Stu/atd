@@ -89,6 +89,7 @@
   .tuning-open .ftg-details { align-self: stretch; }
 }
 
+.ftg-floor-details { align-self: stretch; scrollbar-gutter: stable; }
 .ftg-floor { padding: 10px; border: 1px solid #cfdfd7; border-radius: 8px; background: #f6faf8; margin-bottom: 10px; font-size: 12px; }
 .ftg-floor p { font-size: 11px; line-height: 1.6; margin: 5px 0; color: #486156; }
 .ftg-floor table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; margin: 7px 0; }

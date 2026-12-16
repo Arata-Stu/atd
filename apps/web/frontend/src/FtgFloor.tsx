@@ -1,5 +1,6 @@
 import {useEffect, useState} from 'react';
 import {api} from './api';
+import {floorGapMs} from './live_timing';
 import {floorCorrection, sameVehicleProfile, type VehicleProfileResult} from './vehicle_profile';
 import {floorStats, reading, type DepthAnalysis, type DepthFrame, type FloorReading} from './ftg_depth';
 
@@ -16,9 +17,9 @@ type Measurement = {start:number; geometry:string; mount:Mount; rows:Row[]; done
 type Stats = ReturnType<typeof floorStats>;
 const geometry=(d:DepthFrame)=>JSON.stringify([d.origin,d.axes,d.rear_axle_m,d.intrinsics,d.width,d.height]);
 
-export function FtgFloor({d,analysis,withImu,fresh,instance,moving}:{
+export function FtgFloor({d,analysis,withImu,fresh,instance,moving,interrupted}:{
   d:DepthFrame; analysis:DepthAnalysis; withImu:boolean; fresh:boolean;
-  instance?:string; moving:boolean;
+  instance?:string; moving:boolean; interrupted:boolean;
 }) {
   const [run,setRun]=useState<Measurement>();
   const [saving,setSaving]=useState(false);
@@ -33,7 +34,7 @@ export function FtgFloor({d,analysis,withImu,fresh,instance,moving}:{
       if(!prev || prev.done) return prev;
       const stamp=d.stamp_s;
       const last=prev.rows.at(-1)?.stamp ?? prev.start;
-      if(!fresh || stamp<last || stamp-last>1) {
+      if(interrupted || stamp<last || (stamp-last)*1000>floorGapMs) {
         return {...prev,done:true,error:'観測が途切れました。再測定してください'};
       }
       if(geometry(d)!==prev.geometry) {
@@ -42,7 +43,7 @@ export function FtgFloor({d,analysis,withImu,fresh,instance,moving}:{
       if(moving || (withImu && d.floor_imu?.state==='motion')) {
         return {...prev,done:true,error:'動きを検出しました。停車して再測定してください'};
       }
-      if(stamp===last) return prev;
+      if(!fresh || stamp===last) return prev;
       const a=reading(d.origin,analysis.floor), b=reading(d.origin,analysis.imuFloor);
       const rows=a && (!withImu || b) ? [...prev.rows,{stamp,depth:a,imu:b}] : prev.rows;
       const done=stamp-prev.start>=5;
@@ -51,7 +52,7 @@ export function FtgFloor({d,analysis,withImu,fresh,instance,moving}:{
       }
       return {...prev,rows,done};
     });
-  },[running,d,analysis,withImu,fresh,moving]);
+  },[running,d,analysis,withImu,fresh,moving,interrupted]);
   useEffect(()=>{
     if(!running) return;
     const id=setTimeout(()=>setRun(prev=>prev && !prev.done ?
@@ -60,30 +61,30 @@ export function FtgFloor({d,analysis,withImu,fresh,instance,moving}:{
   },[running]);
   const stats=run?.done && !run.error ? floorStats(run.rows.map(r=>r.depth)) : null;
   const paired=stats && withImu ? floorStats(run!.rows.map(r=>r.imu!)) : null;
-  const issue=!fresh?'観測の更新待ち':moving?'停車して測定してください':!withImu?'':!gravity?'IMU 併用の起動が必要です':
+  const issue=!fresh?'更新待ち · 最終観測を表示中':moving?'停車して測定してください':!withImu?'':!gravity?'IMU 併用の起動が必要です':
     gravity.state!=='ok'?issues[gravity.state]:!imu?'水平面と一致する Depth が不足しています':'';
   const result=(v:ReturnType<typeof floorStats>[number],i:number)=>
     <>{format(v.median,i)}<small>σ {format(v.sd,i)}</small></>;
   return <section className="ftg-floor" aria-label="床面の静止測定">
     <b>{withImu?'Depth と IMU の比較':'Depth 単独の床面推定'}</b>
     <p>水平な床で停車してください。測定後に取付 TF の補正案を確認できます。測定だけでは保存されません。</p>
-    {issue && <p className="ftg-floor-warning">{issue}</p>}
-    <table><thead><tr><th>現在値</th><th>Depth</th>{withImu && <th>Depth＋IMU</th>}</tr></thead>
+    <table><thead><tr><th>{fresh?'現在値':'最終観測'}</th><th>Depth</th>{withImu && <th>Depth＋IMU</th>}</tr></thead>
       <tbody>{labels.map((label,i)=><tr key={label}><th>{label}</th>
-        <td>{fresh && depth ? format(depth[i],i):'—'}</td>
-        {withImu && <td>{fresh && imu ? format(imu[i],i):'—'}</td>}</tr>)}</tbody></table>
-    {fresh && withImu && gravity?.state==='ok' && <>
+        <td>{depth ? format(depth[i],i):'—'}</td>
+        {withImu && <td>{imu ? format(imu[i],i):'—'}</td>}</tr>)}</tbody></table>
+    <button className="button small" disabled={saving || (!running && !ready)}
+      onClick={()=>setRun(running?undefined:{start:d.stamp_s,geometry:geometry(d),rows:[],done:false,
+        mount:{origin:d.origin,rear_axle_m:d.rear_axle_m}})}>
+      {running?'測定中止':'5 秒間測定'}</button>
+    {run && <span role="status">{running?'測定中 · ':run.error?'': '測定完了 · '}{run.rows.length} フレーム</span>}
+    {issue && <p className="ftg-floor-warning">{issue}</p>}
+    {withImu && gravity?.state==='ok' && <>
       <p>直前 0.5 秒 · 加速度 {gravity.accel_samples} 件 / ジャイロ {gravity.gyro_samples} 件
         <br/>加速度のばらつき {gravity.rms.toFixed(3)} m/s² · 最大角速度 {gravity.peak.toFixed(3)} rad/s</p>
       {analysis.imuFloor && <p>IMU 併用時の床残差 RMS {(analysis.imuFloor.rms*1000).toFixed(1)} mm</p>}
       {imu && depth && Math.hypot(imu[1]-depth[1],imu[2]-depth[2])>.5 &&
         <p className="ftg-floor-warning">傾斜の差が 0.5° を超えています。床の水平度やセンサーの偏りを確認してください。</p>}
     </>}
-    <button className="button small" disabled={saving || (!running && !ready)}
-      onClick={()=>setRun(running?undefined:{start:d.stamp_s,geometry:geometry(d),rows:[],done:false,
-        mount:{origin:d.origin,rear_axle_m:d.rear_axle_m}})}>
-      {running?'測定中止':'5 秒間測定'}</button>
-    {run && <span role="status">{running?'測定中 · ':run.error?'': '測定完了 · '}{run.rows.length} フレーム</span>}
     {run?.error && <p className="ftg-floor-warning">{run.error}</p>}
     {stats && <table><thead><tr><th>5 秒中央値</th><th>Depth</th>{paired && <th>Depth＋IMU</th>}</tr></thead>
       <tbody>{labels.map((label,i)=><tr key={label}><th>{label}</th><td>{result(stats[i],i)}</td>

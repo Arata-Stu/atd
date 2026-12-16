@@ -1,6 +1,20 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { captureTiming } from '../src/live_timing.ts';
+import { captureTiming, floorDeadline } from '../src/live_timing.ts';
+
+test('床面測定はFTGの期限をまたいで新しいDepthを受け取り、同じ観測では延長しない', () => {
+  const first = floorDeadline(undefined, 100, 500, .56, 480);
+  assert.equal(first.until, 1500);
+  assert.equal(floorDeadline(first, 100, 1100, .6, 450).until, 1500);
+  assert.equal(floorDeadline(first, 100, 1600, .6, 450).until, 1500);
+  assert.equal(floorDeadline(first, 100.6, 1100, .55, 480).until, 2100);
+});
+
+test('受信時点で期限切れのフレームで床面測定を開始しない', () => {
+  for (const remaining of [0, .1, .48, NaN]) {
+    assert.equal(floorDeadline(undefined, 100, 500, remaining, 480).until, 500);
+  }
+});
 
 const sample = {now_s: 1_800_000_000.25, session_id: 'run', publishers: 1,
   current: {board: {stamp_s: 1_800_000_000.21875}}};

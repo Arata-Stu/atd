@@ -70,10 +70,10 @@ const TopView = memo(function TopView({data, event}: {data: FtgSample; event?: F
   </svg>;
 });
 
-export function FtgPreview({instance, data, frame, depthFrame, connected, enabled, expired, driveExpired}: {
+export function FtgPreview({instance, data, frame, depthFrame, connected, enabled, expired, floorExpired, driveExpired}: {
   instance?:string; depthFrame?: FtgSample | null;
   data?: LiveStatus['ftg']; frame: FtgSample | null; connected: boolean; enabled: boolean;
-  expired: boolean; driveExpired: boolean;
+  expired: boolean; floorExpired: boolean; driveExpired: boolean;
 }) {
   const [editor, setEditor] = useState<{instance:string; initial:number[]}>();
   const [view, setView] = useState<'live'|'stop'|'loss'>('live');
@@ -88,22 +88,27 @@ export function FtgPreview({instance, data, frame, depthFrame, connected, enable
     data?.available ? '新しいFTGデータを待っています' : data ? 'FTGの配信元を特定できません' : 'FTGの配信を待っています';
   const historical = frame && (!current || current.state === 'waiting_input');
   const visual = event ? current ?? frame : historical ? frame : current;
-  const reading = event ?? current;
+  const hasDepth = current ? current.depth_enabled : depthFrame?.depth_enabled;
+  const d = depthFrame?.depth;
+  const panel = !event && hasDepth ? (mode==='imu' && !d?.floor_imu ? 'floor' : mode) : 'plan';
+  const floorView = panel==='floor' || panel==='imu';
+  const floorLive = !!live && !floorExpired;
+  const floorSample = floorLive && data?.current?.depth ? data.current : null;
+  const reading = floorView ? null : event ?? current;
   const diag = reading?.diagnostics;
   const reasons = breakdown(diag);
   const waiting = reading?.state === 'waiting_input';
   const showCounts = diag && !waiting;
   const active = event ? view : 'live';
-  const hasDepth = current ? current.depth_enabled : depthFrame?.depth_enabled;
-  const d = depthFrame?.depth;
-  const panel = !event && hasDepth ? (mode==='imu' && !d?.floor_imu ? 'floor' : mode) : 'plan';
-  const oldDepth = !current?.depth || current.stamp_s !== depthFrame?.stamp_s;
+  const oldDepth = floorView ? !floorSample || floorSample.depth?.stamp_s !== d?.stamp_s :
+    !current?.depth || current.stamp_s !== depthFrame?.stamp_s;
   const analysis = useMemo(()=> d && panel !== 'plan' ? analyse(d) : null, [d, panel === 'plan']);
   const depthTime = d ? clockText(d.stamp_s) : '';
   const editing = editor && editor.instance === instance ? editor : undefined;
   return <section className="content-card ftg-preview" aria-label="地図なしFTGモニター">
-    <div className="card-heading"><h3>FTG 局所経路</h3><span role="status">現在 · {state}</span>
-      {instance && <button className="button small" aria-expanded={!!editing} disabled={!editing && !current?.tuning}
+    <div className="card-heading"><h3>FTG 局所経路</h3><span role="status">
+      {floorView && live ? (oldDepth ? '床面校正 · Depth 更新待ち' : '床面校正 · Depth 観測中') : '現在 · '+state}</span>
+      {instance && (!floorView || editing) && <button className="button small" aria-expanded={!!editing} disabled={!editing && !current?.tuning}
         onClick={()=>{if(editing) setEditor(undefined); else if(current?.tuning) {
           setEditor({instance,initial:current.tuning}); setView('live'); setMode('plan');
         }}}>{editing?'調整を閉じる':'FTG 調整'}</button>}</div>
@@ -121,7 +126,7 @@ export function FtgPreview({instance, data, frame, depthFrame, connected, enable
             <button key={key} aria-pressed={!event && panel === key} onClick={() => {setMode(key); setView('live');}}>{modes[key]}</button>) :
             <button aria-pressed={active === 'live'} onClick={() => setView('live')}>ライブ</button>}
           {stop && <button aria-pressed={active === 'stop'} onClick={() => setView('stop')}>出力停止時</button>}
-          {loss && <button aria-pressed={active === 'loss'} onClick={() => setView('loss')}>直近の経路消失</button>}
+          {!floorView && loss && <button aria-pressed={active === 'loss'} onClick={() => setView('loss')}>直近の経路消失</button>}
         </div>
         {panel !== 'plan' ? (depthFrame && d && analysis ?
           <DepthViewer key={panel} sample={depthFrame} mode={panel} d={d} analysis={analysis}/> :
@@ -134,13 +139,13 @@ export function FtgPreview({instance, data, frame, depthFrame, connected, enable
           historical ? '最終フレーム · ' + clockText(frame.stamp_s) + ' · 現在の経路は未確認' :
           current && !waiting ? '車体基準 · ' + clockText(current.stamp_s) : ''}</p>
       </div>
-      <div className="ftg-details">
-        {(panel==='floor' || panel==='imu') && d && analysis &&
+      <div className={'ftg-details'+(floorView?' ftg-floor-details':'')}>
+        {floorView && d && analysis &&
           <Suspense fallback={<p>床面測定を準備中…</p>}>
             <FtgFloor key={panel+instance} d={d} analysis={analysis} withImu={panel==='imu'} fresh={!oldDepth}
-              instance={instance} moving={Math.abs(current?.input_speed_mps ?? 0)>.02}/>
+              instance={instance} interrupted={!floorLive} moving={Math.abs(data?.current?.input_speed_mps ?? 0)>.02}/>
           </Suspense>}
-        {!event && current?.body && current.tuning && <div className="ftg-width">
+        {!floorView && !event && current?.body && current.tuning && <div className="ftg-width">
           <b>直進断面 · 最狭部</b>
           <dl><div><dt>観測幅</dt><dd>{current.gap && !waiting ? Math.round((current.gap[2]-current.gap[1])*1000)+' mm':'未観測'}</dd></div>
           <div><dt>必要幅（車幅＋左右）</dt><dd>{Math.round(current.body[0]*1000)+2*current.tuning[0]} mm</dd></div></dl>
@@ -180,7 +185,7 @@ export function FtgPreview({instance, data, frame, depthFrame, connected, enable
           <span><i className="ftg-legend-center"/>中央の目標点</span>
         </div>}
         {reasons.length > 0 && <p className="small-note">× は最初の干渉点・視認できなかった確認点。重なった点は同じ位置に表示します。</p>}
-        {loss && !event && <p className="ftg-loss">直近の経路消失　{clockText(loss.stamp_s)}<br/>{explain(loss.diagnostics)}</p>}
+        {!floorView && loss && !event && <p className="ftg-loss">直近の経路消失　{clockText(loss.stamp_s)}<br/>{explain(loss.diagnostics)}</p>}
       </div>
     </div>
   </section>;

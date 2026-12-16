@@ -12,6 +12,7 @@ import { AutoDrivePanel } from './AutoDrivePanel';
 import { SpeedLimitNotice } from './SpeedLimitNotice';
 import { JetsonOverview } from './JetsonOverview';
 import { FtgPreview } from './FtgPreview';
+import { floorDeadline } from './live_timing';
 import { RealSenseMonitor } from './RealSenseMonitor';
 import { GazeboDrivePanel } from './GazeboDrivePanel';
 import { GazeboVehicleControls } from './GazeboVehicleControls';
@@ -133,6 +134,7 @@ function LiveSession({notify, capture, onCapture, target, selectTarget, heading,
   const [ftgFrame, setFtgFrame] = useState<FtgSample | null>(null);
   const [ftgDriveExpired, setFtgDriveExpired] = useState(true);
   const [ftgExpired, setFtgExpired] = useState(true);
+  const [floorExpired, setFloorExpired] = useState(true);
   const [mapError, setMapError] = useState(''), [mapReload, setMapReload] = useState(0);
   const [instanceId, setInstanceId] = useState('');
   const [displayedMap, setDisplayedMap] = useState<DisplayedMap | null>(null);
@@ -155,6 +157,8 @@ function LiveSession({notify, capture, onCapture, target, selectTarget, heading,
   useEffect(() => {
     if (!enabled && !gazebo) return; let cancelled = false; let timer: ReturnType<typeof setTimeout>, expiry: ReturnType<typeof setTimeout>, planExpiry: ReturnType<typeof setTimeout> | undefined, controlExpiry: ReturnType<typeof setTimeout> | undefined, speedExpiry: ReturnType<typeof setTimeout> | undefined;
     let ftgDriveExpiry: ReturnType<typeof setTimeout> | undefined;
+    let floorExpiry: ReturnType<typeof setTimeout> | undefined;
+    let floor: ReturnType<typeof floorDeadline> | undefined;
     let gtExpiry: ReturnType<typeof setTimeout> | undefined, cameraExpiry: ReturnType<typeof setTimeout> | undefined, ftgExpiry: ReturnType<typeof setTimeout> | undefined, rpmImuExpiry: ReturnType<typeof setTimeout> | undefined;
     async function poll() {
       let delay = 750;
@@ -188,6 +192,7 @@ function LiveSession({notify, capture, onCapture, target, selectTarget, heading,
           setCameraExpired(true);
           setFtgDepth(null);
           setFtgFrame(null);
+          floor = undefined;
         }
         const map = value.connected && (value.localization ?? (gazebo && value.identity?.environment === 'gazebo'
           ? value.gazebo?.ground_truth : null));
@@ -222,6 +227,14 @@ function LiveSession({notify, capture, onCapture, target, selectTarget, heading,
         }
         if (!gazebo) {
           const sample = value.connected && value.ftg?.available ? value.ftg.current : null;
+          clearTimeout(floorExpiry);
+          if (!value.connected || !value.ftg?.available || (sample && !sample.depth_enabled)) floor = undefined;
+          if (sample?.depth) {
+            floor = floorDeadline(floor, sample.depth.stamp_s, performance.now(), sample.remaining_s, elapsed);
+          }
+          const floorMs = (floor?.until ?? 0) - performance.now();
+          setFloorExpired(!(floorMs > 0));
+          if (floorMs > 0) floorExpiry = setTimeout(() => setFloorExpired(true), floorMs);
           // 入力待ちや欠測では、描画済みの障害物と経路を最後の観測として保持する。
           if (sample?.depth) {
             setFtgDepth(prev => prev?.stamp_s === sample.stamp_s && prev.state === sample.state ? prev : sample);
@@ -278,7 +291,7 @@ function LiveSession({notify, capture, onCapture, target, selectTarget, heading,
       }
       if (!cancelled) timer = setTimeout(poll, delay);
     }
-    void poll(); return () => { cancelled = true; clearTimeout(timer); clearTimeout(expiry); clearTimeout(planExpiry); clearTimeout(controlExpiry); clearTimeout(speedExpiry); clearTimeout(gtExpiry); clearTimeout(cameraExpiry); clearTimeout(ftgExpiry); clearTimeout(ftgDriveExpiry); clearTimeout(rpmImuExpiry); };
+    void poll(); return () => { cancelled = true; clearTimeout(timer); clearTimeout(expiry); clearTimeout(planExpiry); clearTimeout(controlExpiry); clearTimeout(speedExpiry); clearTimeout(gtExpiry); clearTimeout(cameraExpiry); clearTimeout(ftgExpiry); clearTimeout(ftgDriveExpiry); clearTimeout(floorExpiry); clearTimeout(rpmImuExpiry); };
   }, [enabled, target, gazebo]);
   useEffect(() => {
     let cancelled = false;
@@ -437,7 +450,7 @@ function LiveSession({notify, capture, onCapture, target, selectTarget, heading,
     {!gazebo && details && <RealSenseMonitor data={camera} expired={cameraExpired || !status?.connected} enabled={enabled}/>}
     {!details && gazebo && <GazeboDrivePanel data={status?.gazebo} enabled={enabled} captureMap={captureMap}/>}
     {!details && !gazebo && monitor === 'ftg' && <FtgPreview instance={capture ? undefined : presetBridge} data={status?.ftg} connected={!!status?.connected}
-      depthFrame={ftgDepth} driveExpired={ftgDriveExpired} frame={ftgFrame} expired={ftgExpired} enabled={enabled}/>}
+      depthFrame={ftgDepth} floorExpired={floorExpired} driveExpired={ftgDriveExpired} frame={ftgFrame} expired={ftgExpired} enabled={enabled}/>}
     {!details && !gazebo && monitor === 'vehicle' && <section className="content-card live-vehicle-only">{velocityPlot}</section>}
     {!details && !gazebo && monitor === 'map' && <AutoDrivePanel data={status?.auto_drive} connected={!!status?.connected} enabled={enabled}
       requestStartedAt={requestTiming?.startedAt ?? 0} capture={capture} receivedAtMs={requestTiming?.receivedAtMs}

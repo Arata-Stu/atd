@@ -7,6 +7,15 @@ export function clockText(stamp?: number) {
   return typeof stamp === 'number' && Number.isFinite(stamp) ? clock.format(stamp * 1000) : '—';
 }
 
+// 床面測定の許容間隔は1秒。経路の表示期限と分け、同じDepthの再取得で延長しない。
+export const floorGapMs = 1000;
+export function floorDeadline(previous: {stamp: number; until: number} | undefined,
+  stamp: number, received: number, remaining: number, elapsed: number) {
+  if (previous?.stamp === stamp) return previous;
+  const timely = Number.isFinite(stamp) && remaining * 1000 > elapsed && elapsed < floorGapMs;
+  return {stamp, until: timely ? received + floorGapMs : received};
+}
+
 export function captureTiming(data: AutoObservation | null | undefined, roundTripMs: number | null): {
   roundTripMs: number | null;
   boardAgeMs: [number, number] | null;

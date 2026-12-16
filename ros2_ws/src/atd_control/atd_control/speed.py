@@ -11,7 +11,7 @@ from .manual_inputs import PROPO_MAX_AGE_NS, manual_reading
 PID_MAX_GAP_NS = 500_000_000
 DRIVE_FEEDBACK_TTL_NS = 300_000_000
 DEFAULT_FEEDFORWARD_PATH = '/data/results/runs/vehicle/throttle_feedforward.json'
-MAP_DRIVE_DEFAULT_SPEED_MPS = 1.5
+MAP_DRIVE_DEFAULT_SPEED_MPS = 5.0
 MAP_DRIVE_MAX_SPEED_MPS = 10.0
 
 

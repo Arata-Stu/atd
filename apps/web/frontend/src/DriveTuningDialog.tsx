@@ -58,7 +58,8 @@ export function DriveTuningDialog({target, instanceId, connected, planLine, onCl
     const value = parameter(key)?.value, {label, unit} = tuningFields[key];
     return <Field key={key} label={`${label} [${unit}]`}
       hint={draft[key] !== undefined && Number.isFinite(value) && String(value) !== draft[key] ? `現在値 ${value}` : undefined}>
-      <input type="number" step="any" aria-label={`${label} [${unit}]`} disabled={fieldDisabled(key)}
+      <input type="number" step="any" min={key === 'max_speed_mps' ? speed.min : undefined}
+        max={key === 'max_speed_mps' ? speed.max : undefined} aria-label={`${label} [${unit}]`} disabled={fieldDisabled(key)}
         value={draft[key] ?? (typeof value === 'number' ? String(value) : '')}
         onChange={e => update(key, e.target.value)}/>
     </Field>;
@@ -90,7 +91,9 @@ export function DriveTuningDialog({target, instanceId, connected, planLine, onCl
               {lines.map(line => <option key={line} value={line}>{LINE_NAMES[line]}</option>)}
             </select>
           </Field>
-          <div>{numberField('max_speed_mps')}{speedHint && <small>{speedHint}</small>}</div>
+          <div>{numberField('max_speed_mps')}{speedHint && <small>{speedHint}</small>}
+            {target === 'jetson' && <small>走行ラインの計画速度と過速度停止の判定値は変わりません。</small>}
+          </div>
         </div>
         <fieldset><legend>Pure Pursuit の先読み</legend>
           <div className="tuning-fields three">{numberField('min_lookahead_m')}{numberField('lookahead_time_s')}{numberField('max_lookahead_m')}</div>

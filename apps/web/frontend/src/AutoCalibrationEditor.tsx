@@ -82,7 +82,7 @@ const DRAFT_KEY = 'atd.auto-drive.calibration.v1';
 const emptyDraft: Draft = {
   ...measuredMinimum,
   steering: [['', ''], ['0', ''], ['', '']], throttle: [['', ''], ['', '1500']],
-  brakeLevel: '', brakeHold: '', table: '', speedLimit: '1.5',
+  brakeLevel: '', brakeHold: '', table: '', speedLimit: '5.0',
 };
 
 function readDraft(): Draft {

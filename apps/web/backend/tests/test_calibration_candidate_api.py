@@ -256,7 +256,7 @@ def test_normalized_table_keeps_source_and_uses_recorded_endpoints(api):
     settings = dict(steering=[dict(angle_deg=-12, servo_us=1850), dict(angle_deg=0, servo_us=1516),
                               dict(angle_deg=10, servo_us=1250)],
                     throttle=dict(reference_forward_us=1100, start_min=.04, sustain_min=.038),
-                    brake_level=.1, brake_hold_s=.2, proposal_sha256=key)
+                    brake_level=.1, brake_hold_s=.2, proposal_sha256=key, max_speed_mps=1.5)
     result = api.post('/api/calibration/auto-drive', json=settings)
     assert result.status_code == 200 and 'forward_throttle' not in result.json()['yaml']
     imported = api.post('/api/calibration/read-auto-drive', json=dict(yaml_text=result.json()['yaml']))
@@ -275,7 +275,10 @@ def test_yaml_import_and_checked_drive_file_deployment(api):
                forward_throttle=[dict(ch2_raw=684, esc_us=1300), dict(ch2_raw=992, esc_us=1500)],
                throttle=dict(reference_forward_us=1000, start_min=.032, sustain_min=.032),
                brake_level=.5, brake_hold_s=.35)
-    text = api.post('/api/calibration/auto-drive', json=doc | dict(proposal_sha256=key)).json()['yaml']
+    endpoint = '/api/calibration/auto-drive'
+    default = api.post(endpoint, json=doc | dict(proposal_sha256=key))
+    assert default.status_code == 400 and '速度上限 5 m/s' in default.json()['detail']
+    text = api.post(endpoint, json=doc | dict(proposal_sha256=key, max_speed_mps=1.5)).json()['yaml']
     load = '/api/calibration/read-auto-drive'
     assert api.post(load, json=dict(yaml_text=text)).json() == doc
     for invalid in ('[]', '!!invalid_tag', 'schema: 1', text + 'unknown: 1', text + 'brake_level: 1'):

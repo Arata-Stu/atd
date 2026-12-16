@@ -43,3 +43,16 @@ test('empty input, nonfinite, negative and out-of-range values cannot be applied
   assert.deepEqual(tuningChanges(params, {lookahead_time_s: '0', max_speed_mps: '0.2'}), {
     values: {lookahead_time_s: 0, max_speed_mps: .2}, issue: ''});
 });
+
+test('live speed can rise above 1.5 up to the 5 m/s launch cap', () => {
+  const items = params.map(p => {
+    if (p.name === 'launch_speed_cap_mps') return {...p, value: 5};
+    if (p.name === 'max_speed_mps') return {...p, floating_point_range: [{from_value: .2, to_value: 5, step: 0}]};
+    return p;
+  });
+  for (const speed of [2, 3.5, 5]) {
+    assert.deepEqual(tuningChanges(items, {max_speed_mps: String(speed)}),
+      {values: {max_speed_mps: speed}, issue: ''});
+  }
+  assert.ok(tuningChanges(items, {max_speed_mps: '5.01'}).issue);
+});

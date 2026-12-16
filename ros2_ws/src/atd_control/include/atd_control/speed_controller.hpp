@@ -15,7 +15,7 @@
 
 namespace atd_control
 {
-inline constexpr double kMapDriveDefaultSpeedMps = 1.5;
+inline constexpr double kMapDriveDefaultSpeedMps = 5.0;
 inline constexpr double kMapDriveMaxSpeedMps = 10.0;
 
 struct SpeedTable

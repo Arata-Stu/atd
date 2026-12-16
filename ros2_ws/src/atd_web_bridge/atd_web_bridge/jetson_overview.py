@@ -150,5 +150,8 @@ def recent_recording(snapshot):
     sample = snapshot['status']
     if not sample or sample['stale']:
         return None
-    return dict(state=sample['state'], elapsed_s=sample.get('elapsed_s'),
-                remaining_s=max(0., snapshot['freshness_s'] - sample['age_s']))
+    result = dict(state=sample['state'], elapsed_s=sample.get('elapsed_s'),
+                  remaining_s=max(0., snapshot['freshness_s'] - sample['age_s']))
+    if sample['state'] == 'recording' and isinstance(sample.get('bag_path'), str) and sample['bag_path']:
+        result['bag_path'] = sample['bag_path']
+    return result

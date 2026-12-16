@@ -28,7 +28,7 @@ def preview(document, body, active=None):
         if not saved:
             raise ValueError('先に形状を生成してください')
         line = geometry.points(saved['points'], 3 if closed else 2)
-        result = dict(method=saved.get('method'))
+        result = saved
         edits = saved.get('edits', {})
     else:
         draft = dict(document)
@@ -58,7 +58,11 @@ def preview(document, body, active=None):
     params['vehicle_width'] = params.pop('width')
     corridor = footprint.corridor_for(document['left'], document['right'], closed, params)
     footprint.validate_line(line, closed, params, corridor=corridor, yaws=[r[3] for r in rows])
-    return dict(points=line, profile=rows, speeds=[r[5] for r in rows], method=result.get('method'),
+    metadata = {k: result[k] for k in ('method','closed','length','region_info','reference_info',
+                                         'optimizer_info','collision_model','widths','limitations') if k in result}
+    if kind == 'raceline' and document.get('raceline_calibration'):
+        metadata['raceline_calibration'] = document['raceline_calibration']
+    return dict(**metadata, points=line, profile=rows, speeds=[r[5] for r in rows],
                 settings=config, sections=limits, edits=edits)
 
 

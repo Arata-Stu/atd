@@ -255,10 +255,16 @@ class TeleopRouteTests(unittest.TestCase):
             result = post(**request)
             self.assertEqual(result['line'], 'custom')
             self.assertTrue(result['can_rollback'])
+            self.assertEqual(result['experiment']['line'], 'custom')
+            self.assertEqual(result['experiment']['action'], 'apply')
+            self.assertEqual(post(action='read')['experiment'], result['experiment'])
             with self.assertRaises(ValueError):
                 post(**request)
             old = post(**dict(request, action='rollback', expected=result['revision'], previous_line='custom'))
             self.assertIsNone(old['overlay'])
+            self.assertEqual(old['experiment']['previous'], result['revision'])
+            self.assertEqual(old['experiment']['action'], 'rollback')
+            self.assertEqual(old['experiment']['line'], 'centerline')
             self.assertEqual(old['line'], 'centerline')
             self.assertNotEqual(old['revision'], result['revision'])
             state['drive_session'] = 'another'

@@ -5,6 +5,7 @@ from fastapi import APIRouter, HTTPException, Query, Request
 
 from .jetson_bridge import BridgeUnavailable, gazebo_request, request as bridge_request
 from .parameter_presets import validate_preset
+from . import line_history
 
 router = APIRouter()
 
@@ -41,13 +42,28 @@ def call(request: Request, path: str, method: str = 'GET', body: dict | None = N
 
 @router.get('/live/status')
 def live_status(request: Request):
-    return call(request, '/live/status')
+    status = call(request, '/live/status')
+    if request.query_params.get('target', 'jetson') == 'jetson':
+        try:
+            line_history.observe(request.app.state.store, status)
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            status['history_issue'] = f'実験の観測値を保存できません。{exc}'
+    return status
 
 
 @router.post('/live/line')
 def live_line(request: Request, body: dict):
     from .live_line import operation
-    return operation(request.app.state.store, body, lambda payload: call(request, '/live/line', 'POST', payload))
+    store = request.app.state.store
+    result = operation(store, body, lambda payload: call(request, '/live/line', 'POST', payload))
+    if result.get('revision'):
+        try:
+            line_history.remember(store, result)
+            if not result.get('experiment'):
+                result['history_issue'] = '履歴保存に対応した Jetson bridge に更新してください'
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            result['history_issue'] = f'Jetson の設定は取得済みですが、Notebook の履歴を保存できません。{exc}'
+    return result
 
 
 @router.post('/live/ftg-tuning')

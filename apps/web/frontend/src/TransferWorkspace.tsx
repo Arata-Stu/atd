@@ -20,7 +20,7 @@ export function TransferWorkspace({ connection, onConnection, notify, onJob, onL
   const [selectedBags, setSelectedBags] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [maps, setMaps] = useState<MapDocument[]>([]);
-  const [map, setMap] = useState('');
+  const [map, setMap] = useState(() => new URLSearchParams(window.location.hash.split('?')[1]).get('map') ?? '');
   useEffect(() => {
     const abort = new AbortController();
     api<{ items: MapDocument[] }>('maps', undefined, undefined, abort.signal)
@@ -86,7 +86,7 @@ export function TransferWorkspace({ connection, onConnection, notify, onJob, onL
         <div className="send-content"><Field label="送信する地図"><select value={map} onChange={e => setMap(e.target.value)}><option value="">保存済みの地図を選択</option>{maps.map(item => <option key={item.id} value={item.id}>{item.title || item.id} · rev {item.revision}</option>)}</select></Field>
           <div className="transfer-route"><span>このPC<strong>地図・HDMap・ライン</strong></span><Icon name="arrow"/><span>Jetson<strong>{connection?.host || '未設定'}</strong></span></div>
           <p className="small-note">{map && !source?.cuvslam_ready && source?.kind !== 'nvidia_offline' && <strong>この地図はHDMapのみです。自己位置推定用のNVIDIA地図は含みません。<br/></strong>}地図を検証してから新しいディレクトリに配置します。転送した地図の走行への適用は別の操作です。</p>
-          <button className="button primary full" disabled={!canTransfer || transferring || !map} onClick={() => transfer('push', map)}><Icon name="upload" size={17}/>地図を送信する</button>
+          <button className="button primary full" disabled={!canTransfer || transferring || !selectedMap} onClick={() => transfer('push', map)}><Icon name="upload" size={17}/>地図を送信する</button>
         </div>
         <TransferProgress job={pushJob}/>
         {pushJob && <div className="card-footnote"><button className="text-button" onClick={() => onLog(pushJob.id)}>実行ログ</button></div>}

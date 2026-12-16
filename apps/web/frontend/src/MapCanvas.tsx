@@ -17,13 +17,14 @@ interface Props {
   controlTarget?: ControlOverlay;
   groundTruth?: GazeboGroundTruth | null;
   mappingTrajectory?: Point[];
+  trials?: {color:string; planned:Point[]; observed:Point[][]}[];
   occupancyGrid?: OccupancyOverlay & { image: HTMLImageElement };
   ekfSegments?: Point[][];
   correctedEkfSegments?: Point[][];
   overlay?: TrajectoryOverlay; selectedGap?: {index: number} | null; onSelectGap?: (index: number | null) => void;
   pose?: { x?: number; y?: number; yaw?: number } | null; fitKey?: number; autoFit?: boolean; trail?: Point[];
 }
-export function MapCanvas({ doc, cloud, target = 'left', mode = 'select', visible = {}, onChange, pose, fitKey = 0, autoFit = false, trail = [], overlay, ekfSegments, correctedEkfSegments, selectedGap, onSelectGap, speedLine = 'raceline', referenceLine, forwardPath, planPose, controlTarget, groundTruth, mappingTrajectory, occupancyGrid }: Props) {
+export function MapCanvas({ doc, cloud, target = 'left', mode = 'select', visible = {}, onChange, pose, fitKey = 0, autoFit = false, trail = [], overlay, ekfSegments, correctedEkfSegments, selectedGap, onSelectGap, speedLine = 'raceline', referenceLine, forwardPath, planPose, controlTarget, groundTruth, trials, mappingTrajectory, occupancyGrid }: Props) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const manualView = useRef(false);
   const [size, setSize] = useState({ width: 0, height: 0 });
@@ -180,6 +181,12 @@ export function MapCanvas({ doc, cloud, target = 'left', mode = 'select', visibl
         ctx.fillStyle = i === selected ? COLORS[target] : '#fff'; ctx.fill(); ctx.strokeStyle = COLORS[target]; ctx.lineWidth = 2; ctx.stroke();
       });
     }
+    if (doc && trials) {
+      for (const trial of trials) {
+        path(trial.planned, trial.color, 2, true, doc.closed);
+        for (const segment of trial.observed) path(segment, trial.color, 2.4);
+      }
+    }
     if (doc && trail.length) path(trail, '#16835e77', 2, false, false);
     if (doc && ekfSegments) {
       for (const points of ekfSegments) {
@@ -258,7 +265,7 @@ export function MapCanvas({ doc, cloud, target = 'left', mode = 'select', visibl
     const scaleWidth = Math.max(1, Math.floor(90 / view.scale / step)) * step * view.scale;
     ctx.strokeStyle = '#65796d'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(24, size.height - 31); ctx.lineTo(24 + scaleWidth, size.height - 31); ctx.stroke();
     ctx.fillStyle = '#65796d'; ctx.font = '11px ui-monospace, monospace'; ctx.fillText(`${(scaleWidth / view.scale).toFixed(step < 1 ? 1 : 0)} m`, 24, size.height - 40);
-  }, [doc, cloud, view, size, target, mode, selected, draft, visible, pose, project, onChange, trail, overlay, ekfSegments, correctedEkfSegments, selectedGap, speedLine, referenceLine, raceStrokes, forwardPath, planPose, controlTarget, groundTruth, mappingTrajectory, occupancyGrid]);
+  }, [doc, cloud, view, size, target, mode, selected, draft, visible, pose, project, onChange, trail, overlay, ekfSegments, correctedEkfSegments, selectedGap, speedLine, referenceLine, raceStrokes, forwardPath, planPose, controlTarget, groundTruth, trials, mappingTrajectory, occupancyGrid]);
   const pointAt = (e: React.PointerEvent | React.WheelEvent): Point => { const rect = canvas.current!.getBoundingClientRect(); return [e.clientX - rect.left, e.clientY - rect.top]; };
   function zoomBy(factor: number) {
     manualView.current = true;

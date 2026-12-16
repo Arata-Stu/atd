@@ -96,10 +96,41 @@ def _rewrite_id(path, field, source, target):
     atomic_json(path, value)
 
 
+def trial_for_map(store, key, trial):
+    from .line_history import read_trial
+    item = read_trial(store, key, trial)
+    ref = store.live_reference(key)
+    if any(item[k] != ref[k] for k in ('map_sha256', 'hdmap_sha256')):
+        raise ValueError('実験時の地図と保存地図の版が異なります')
+    return item
+
+
+def adopt_trial(stage, current, item, new_id):
+    kind, line = item['kind'], item['line']
+    lines = current['lines']
+    edits = line.pop('edits', {})
+    invalidated = set()
+    if kind == 'centerline':
+        if edits:
+            current.update({k: edits[k] for k in ('left','right') if k in edits})
+            invalidated.update(('raceline', 'custom'))
+        elif lines.get(kind, {}).get('points') != line['points']:
+            invalidated.add('raceline')
+    elif kind == 'custom' and 'custom' in edits:
+        current['custom'] = edits['custom']
+    for name in invalidated:
+        lines.pop(name, None)
+        (stage / 'lines' / (name + '.json')).unlink(missing_ok=True)
+    lines[kind] = line
+    current['line_experiment'] = dict(id=item['id'], source_map=item['map_id'], kind=kind)
+    atomic_json(stage / 'lines' / (kind + '.json'), dict(line, map_id=new_id, revision=current['revision'] + 1))
+
+
 def duplicate_map(store, task, payload):
     key, new_id = payload['id'], payload['destination']
     current = current_map(store, key, payload)
     source = store.folder(key)
+    experiment = trial_for_map(store, key, payload['trial']) if payload.get('trial') else None
     destination(store, new_id)
     with tempfile.TemporaryDirectory(dir=store.maps_root, prefix='.duplicate-') as tmp:
         stage = Path(tmp) / new_id
@@ -130,6 +161,8 @@ def duplicate_map(store, task, payload):
             for kind, line in current['lines'].items():
                 atomic_json(stage / 'lines' / (identifier(kind) + '.json'),
                             dict(line, map_id=new_id, revision=current['revision'] + 1))
+        if experiment:
+            adopt_trial(stage, current, experiment, new_id)
         if current is not None:
             current.update(id=new_id, title=new_id, revision=current['revision'] + 1, updated=time.time())
             atomic_json(stage / 'hdmap/map.json', current)
@@ -139,6 +172,23 @@ def duplicate_map(store, task, payload):
             target = destination(store, new_id)
             stage.rename(target)
     return dict(map=new_id, scope=payload['scope'])
+
+
+class AdoptTrial(BaseModel):
+    model_config = ConfigDict(extra='forbid', strict=True)
+    revision: int = Field(ge=1)
+    destination: str
+
+
+@router.post('/{key}/line-history/{trial}/adopt')
+def start_adoption(key: str, trial: str, body: AdoptTrial, request: Request):
+    store, jobs = request.app.state.store, request.app.state.jobs
+    payload = dict(id=key, scope='map', trial=trial, **body.model_dump())
+    current_map(store, key, payload)
+    destination(store, body.destination)
+    trial_for_map(store, key, trial)
+    return jobs.start('map_duplicate', payload, ['map:' + key, 'map:' + body.destination],
+                      f'実験ラインを採用: {key} → {body.destination}')
 
 
 @router.post('/{key}/duplicate')

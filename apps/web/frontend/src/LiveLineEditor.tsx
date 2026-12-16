@@ -12,7 +12,7 @@ import type { EditTarget, Line, LineKind, MapDocument, Point } from './types';
 import './live_line.css';
 
 export interface LineSnapshot {
-  session: string; revision: string; line: LineKind; kind: LineKind | null;
+  history_issue?: string; session: string; revision: string; line: LineKind; kind: LineKind | null;
   overlay: {lines: Record<string, Line>} | null; can_rollback: boolean;
 }
 interface Section {start: number; end: number; speed: number}
@@ -65,6 +65,9 @@ export function LiveLineEditor({reference, instance, snapshot, verified, pose, t
     finally { setBusy(false); }
   }
   return <Modal title="走行ライン編集" subtitle={doc.id + ' · 起動地図は変更しません。再起動で保存版に戻ります。'} onClose={() => !busy && onClose()}>
+    <p className="small-note" role="status">{snapshot.history_issue ||
+      (snapshot.revision ? 'Notebook に保存済み · 地図の「実験履歴」で比較・採用できます。' :
+        '走行への反映時に Notebook の実験履歴へ自動保存します。')}</p>
     <div className="live-line-grid">
       <div>
         <div className="button-row"><strong>{LINE_NAMES[snapshot.line]}</strong>

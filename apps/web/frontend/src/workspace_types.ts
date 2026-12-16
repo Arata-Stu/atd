@@ -9,6 +9,7 @@ export interface LiveVelocity {
   linear_mps: number; angular_rps: number; frame: string; stamp: unknown; age_s?: number; stale: boolean;
 }
 export interface LiveStatus {
+  history_issue?: string;
   connected: boolean; identity?: { hostname?: string; instance_id?: string; environment?: string }; message?: string;
   pose?: { x: number; y: number; z: number; yaw: number; frame: string; stamp: unknown; age_s?: number; stale: boolean } | null;
   velocity?: LiveVelocity | null;

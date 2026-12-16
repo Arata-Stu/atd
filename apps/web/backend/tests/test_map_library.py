@@ -143,3 +143,57 @@ def test_replaced_maps_root_cannot_delete_external_data(library, tmp_path):
     assert delete(client, 'map').status_code == 400
     assert client.post('/api/maps/track/duplicate', json=dict(scope='map', destination='copy', revision=1)).status_code == 400
     assert (outside / 'track/hdmap/map.json').is_file()
+
+
+def test_trial_readback_observe_review_and_adopt(library, monkeypatch):
+    from atd_api import live_input, exports
+    from atd_api.store import Store
+    from atd_api.line_history import read_trial
+    client, store, original = library
+    ref = store.live_reference('track')
+    identity = dict(map_id='track', map_sha256=ref['map_sha256'], hdmap_sha256=ref['hdmap_sha256'])
+    trial = 'b'*32
+    line = dict(points=[[0,0],[2,0]], speeds=[2,2], edits={'custom':[[0,0],[2,0]]},
+                settings={'max_speed':2})
+    response = dict(session='run', revision=trial, kind='custom', line='custom',
+                    overlay=dict(lines={'custom': line}), experiment=dict(identity, previous='', action='apply',
+                    line='custom', requested_at=123., bag='one'))
+    monkeypatch.setattr(live_input, 'call', lambda *args: response.copy())
+    base = '/api/maps/track/line-history'
+    for _ in range(2):
+        assert client.post('/api/live/line', json={'action':'read','instance_id':'test'}).status_code == 200
+    assert len(client.get(base).json()) == 1
+    plan = dict(identity, line_revision=trial, valid=True, session_id='tracking', epoch=1, line='custom', stamp=1.5)
+    samples = [[1,2,3,1,.1,2],[1.1,3,4,2,-.2,2],[1.5,4,5,3,0,2]]
+    def observe(*args):
+        return dict(planning=dict(plan, experiment_samples=samples), auto_drive=dict(session_id='run', publishers=1),
+                    jetson_overview=dict(recording=dict(state='recording',bag_path='two')))
+    monkeypatch.setattr(live_input, 'call', observe)
+    for _ in range(2):
+        data = client.get('/api/live/status').json()
+        assert 'experiment_samples' not in data['planning'] and 'history_issue' not in data
+    plan.update(session_id='other', line='raceline')
+    client.get('/api/live/status')
+    row, = client.get(base).json()
+    assert row['count'] == 3 and row['mae'] == pytest.approx(.1)
+    entry = base + '/' + trial
+    saved = client.get(entry).json()
+    assert saved['bags'] == ['one','two'] and saved['segments'] == [samples[:2],samples[2:]]
+    note = dict(rating='◎', note='採用候補', favorite=True)
+    assert client.put(entry, json=note).json() == note
+    assert read_trial(Store(store.record_root,store.result_root),'track',trial)['note'] == note['note']
+    assert client.put(entry, json=dict(note, line={})).status_code == 422
+    adopt = entry+'/adopt'
+    payload = dict(destination='approved', revision=1)
+    assert client.post(adopt, json=dict(payload,revision=2)).status_code == 400
+    job = wait_job(client,client.post(adopt,json=payload))
+    assert job['status'] == 'succeeded', job['message']
+    assert store.load_map('track') == ref['document']
+    document = store.load_map('approved')
+    assert document['custom'] == line['points'] and document['lines']['custom']['speeds'] == [2,2]
+    assert read_json(store.folder('approved')/'lines/custom.json')['map_id'] == 'approved'
+    assert exports.export_map(store,'approved')['revision'] == 2
+    assert client.post(adopt,json=payload).status_code == 400
+    atomic_json(original/'hdmap/map.json',dict(ref['document'],title='different'))
+    assert not client.get(base).json()[0]['compatible']
+    assert client.post(adopt,json=dict(payload,destination='another')).status_code == 400

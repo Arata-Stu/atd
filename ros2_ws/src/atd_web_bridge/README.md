@@ -49,6 +49,8 @@ HTTP は `127.0.0.1:8790` のみ。`GET /live/status`、`POST /live/parameters`�
 
 Jetson の `POST /live/line` は地図走行の設定を許可した場合のみ使用する。走行セッション・適用元の版を照合し、`line` と `live_line` を一括更新する。復帰用に直前の内容をメモリに保持する。`/live/status` の `localization.trail` は同じ追跡区間の [時刻秒, x, y]、`planning.line_revision` は planner が参照する版。[操作手順](../../../apps/web/README.md#jetson-走行中のライン編集)
 
+反映・復帰の版には反映要求時刻、元の版、地図の識別情報、要求時に記録中と確認できた bag のパスを含める。`/live/status` は同一の有効な編集版・追跡区間の計画を直近120点まで `planning.experiment_samples` で返す。Notebook がライブ取得時に重複を除いて永続化する。bridge の保持は一時的で、連続した全走行の記録は保証しない。
+
 Jetson の `/live/status` は、`jetson_overview` に Bluetooth コントローラと録画の状態、手動走行時の操作元、jtop の CPU／GPU 使用率・RAM 使用量・最高温度・瞬時総電力を含める。jtop は `/system/jetson/diagnostics` の `/jtop` 配信を使う。取得できた現在値には残り有効時間を付け、停止・期限切れ・配信元不明は欠測として返す。履歴は jtop の元の時刻で直近 60 秒分を bridge のメモリに保持する。
 
 役割設定は `GET /teleop/status`、`GET/PUT /teleop/profile`、`POST /teleop/reload`、`POST /teleop/configure`。Notebook の API では同じパスの先頭に `/api` を付ける。`status` は node の状態に `age_s` / `stale` を追加し、未受信なら null を返す。`profile` は物理配置と独立した `version: 1` YAML で、操舵・スロットルの入力軸／差し引く軸／倍率と、enable 要求・記録開始／終了のボタンを保存する。未割り当ては空文字、初期値は全て未割り当て。入力候補は `axes` / `buttons` 配列として応答する。全ての teleop 変更要求は、直前に取得した応答の `identity.instance_id` を `instance_id` として body に含める。省略・不一致なら変更せず拒否し、接続先や bridge が変わった場合は状態と設定を再取得する。

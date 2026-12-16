@@ -12,13 +12,15 @@ import type { GazeboMapEntry, MapScope } from './MapLibraryDialog';
 import { ACTIVE_MAP_JOBS, captureCloudNotes, completionUpdate, DEFAULT_GENERATION_SETTINGS, editingIssue, generationIssue, nvidiaMap, preparationJobs, restoredSettings } from './map_workflow';
 import type { TrackedMapJob } from './map_workflow';
 
+const LineHistory = lazy(() => import('./LineHistory'));
 const MapLibraryDialog = lazy(() => import('./MapLibraryDialog'));
 type Notice = (message: string, error?: boolean) => void;
-interface Props { notify: Notice; onDirty: (value: boolean) => void; onJob: (id: string) => void; jobs: Job[]; onTransfer: () => void }
+interface Props { notify: Notice; onDirty: (value: boolean) => void; onJob: (id: string) => void; jobs: Job[]; onTransfer: (map?: string) => void }
 const BUILD_DEFAULTS = { id: '', bag: '', left_image: '/camera/camera/infra1/image_rect_raw', right_image: '/camera/camera/infra2/image_rect_raw', left_info: '/camera/camera/infra1/camera_info', right_info: '/camera/camera/infra2/camera_info', base_frame: 'base_link', left_frame: 'camera_infra1_optical_frame', right_frame: 'camera_infra2_optical_frame' };
 
 export function MapWorkspace({ notify, onDirty, onJob, jobs, onTransfer }: Props) {
   const [entry] = useState(() => new URLSearchParams(window.location.hash.split('?')[1]));
+  const [showTrials, setShowTrials] = useState(false);
   const [maps, setMaps] = useState<MapDocument[]>([]), [bags, setBags] = useState<Bag[]>([]);
   const [doc, setDoc] = useState<MapDocument | null>(null), [cloud, setCloud] = useState<Cloud | null>(null);
   const [dirty, setDirty] = useState(false), [busy, setBusy] = useState(false), [target, setTarget] = useState<EditTarget>('left');
@@ -308,6 +310,8 @@ export function MapWorkspace({ notify, onDirty, onJob, jobs, onTransfer }: Props
       <div className="panel-title"><span>マイライブラリ</span><button className="icon-button" aria-label="地図一覧を更新" disabled={busy} onClick={() => void run(refresh)}><Icon name="refresh" size={16}/></button></div>
       <button className="button primary full" disabled={busy || !!offlineJob} onClick={() => setShowBuild(true)}><Icon name="plus" size={17}/>rosbag から地図を作成</button>
       <button className="button full vgl-library-button" onClick={() => setVglDialog('library')}><Icon name="folder" size={16}/>VGLモデル一覧</button>
+      <button className="button full" disabled={!doc || locked || dirty} title={dirty ? '先に編集を保存してください' : ''} onClick={() => setShowTrials(true)}>実験履歴・比較</button>
+      {doc?.line_experiment != null && <button className="button full" disabled={locked || dirty} onClick={() => onTransfer(doc.id)}>採用地図の転送へ</button>}
       <div className="catalog-heading"><span>保存済みの地図</span><span>{maps.length}</span></div>
       <div className="map-list">{maps.map(map => <button key={map.id} className={'map-card ' + (doc?.id === map.id ? 'selected' : '')} disabled={busy} onClick={() => void load(map.id)}><span className="map-card-icon"><Icon name="map" size={21}/></span><span><strong>{map.title || map.id}</strong><small>{map.id}</small><small>{nvidiaMap(map) && map.source?.pointcloud_status !== 'ready' ? '点群の取得待ち' : `${map.left.length + map.right.length} 境界点`} · rev {map.revision}</small></span><Icon name="chevron" size={15}/></button>)}{!maps.length && <p className="panel-empty">保存された地図がありません。<br/>「HDMapを作成」からお台場サンプルを開けます。</p>}</div>
       <button className="button quiet full" disabled={busy} onClick={() => { setSample(''); setNewId(''); setShowCreate(true); }}><Icon name="plus" size={16}/>HDMapを作成</button>
@@ -394,6 +398,13 @@ export function MapWorkspace({ notify, onDirty, onJob, jobs, onTransfer }: Props
         <Field label="地図ID" hint="英数字、ハイフン、アンダースコア"><input required maxLength={96} disabled={busy} pattern="[A-Za-z0-9][A-Za-z0-9_\-]*" value={newId} onChange={e => setNewId(e.target.value)} placeholder="practice_course"/></Field>
         <div className="modal-actions"><button className="button primary" disabled={busy}>作成する<Icon name="arrow" size={16}/></button></div>
       </form></Modal>}
+    {showTrials && doc && <Suspense fallback={null}><LineHistory doc={doc} onClose={() => setShowTrials(false)}
+      adopt={async (trial,destination) => {
+        await queue('maps/'+encodeURIComponent(doc.id)+'/line-history/'+trial+'/adopt',
+          {revision:doc.revision,destination},destination);
+        setShowTrials(false);
+        notify(destination+' の作成を開始しました。完了後に「採用地図の転送へ」から送信できます。');
+      }}/></Suspense>}
     {showBuild && <Modal title="rosbag から地図を作成" subtitle="最初にcuVSLAM地図を作成します。完了後、VGLと点群取得へ進めます。" onClose={() => setShowBuild(false)}><form onSubmit={e => { e.preventDefault(); void run(async () => { await queue('maps/build', build, build.id); setBuild(current => ({ ...current, id: '' })); setShowBuild(false); notify('cuVSLAM地図作成を開始しました。完了後に作成した地図を開きます'); }); }}><Field label="記録データ"><select required value={build.bag} onChange={e => setBuild({ ...build, bag: e.target.value })}><option value="">rosbagを選択</option>{bags.map(bag => <option key={bag.id} value={bag.id}>{bag.id} · {bytes(bag.bytes)}</option>)}</select></Field><Field label="新しい地図ID"><input required pattern="[A-Za-z0-9][A-Za-z0-9_\-]*" value={build.id} onChange={e => setBuild({ ...build, id: e.target.value })} placeholder="practice_course"/></Field><details><summary>画像トピック・frameの詳細</summary><div className="field-grid">{Object.entries(build).filter(([key]) => key !== 'id' && key !== 'bag').map(([key, value]) => <Field key={key} label={key}><input value={value} onChange={e => setBuild({ ...build, [key]: e.target.value })}/></Field>)}</div></details>{!bags.length && <p className="inline-note">bagがありません。「データ転送」からJetsonの記録を受信してください。</p>}<div className="modal-actions"><button className="button primary" disabled={busy || !!offlineJob || !bags.length}><Icon name="play" size={16}/>cuVSLAM地図作成を開始</button></div></form></Modal>}
     {vglDialog === 'library' && <VglExportsModal onClose={() => setVglDialog(null)}/>}
     {libraryAction && <Suspense fallback={<p role="status">地図の管理画面を読み込んでいます…</p>}><MapLibraryDialog key={libraryAction.item.id} doc={libraryAction.item} action={libraryAction.operation} busy={busy} onClose={() => setLibraryAction(null)} onSubmit={manageMap}/></Suspense>}

@@ -181,3 +181,18 @@ def test_trail_keeps_intermediate_samples_and_resets_at_tracking_breaks():
     assert len(cache.get('localization')['trail']) == 1
     cache.put('localization', observation(sample('lost')))
     assert 'trail' not in cache.get('localization')
+
+
+def test_line_history_samples_never_cross_an_edit_or_tracking_epoch():
+    cache = Cache()
+    plan = dict(valid=True, line_revision='a', epoch=1, vehicle_pose=dict(x=1,y=2),
+                estimated_speed_mps=3, lateral_error_m=-.1, target_speed_mps=4)
+    for t in (10,10.01,10.02):
+        cache.put('planning', dict(plan,stamp=t))
+    assert len(cache.get('planning')['experiment_samples']) == 3
+    cache.put('planning', dict(plan,stamp=10.03,line_revision='b'))
+    assert cache.get('planning')['experiment_samples'] == [(10.03,1,2,3,-.1,4)]
+    cache.put('planning', dict(plan,stamp=10.04,line_revision='b',epoch=2))
+    assert len(cache.get('planning')['experiment_samples']) == 1
+    cache.put('planning', dict(plan,valid=False))
+    assert 'experiment_samples' not in cache.get('planning')

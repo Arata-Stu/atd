@@ -434,10 +434,10 @@ function LiveSession({notify, capture, onCapture, target, selectTarget, heading,
     return () => clearTimeout(timer);
   }, [nextMonitor, autoActive, observedMonitor]);
   const monitor = jetsonMonitor !== 'auto' ? jetsonMonitor : observedMonitor?.view ?? 'vehicle';
-  const connectionMessage = enabled && (error || (status && !status.connected))
+  const connectionMessage = status?.history_issue || snapshot?.history_issue || (enabled && (error || (status && !status.connected))
     ? error || status?.message || availabilityText(status?.availability) ||
       (gazebo ? 'Notebook で atd gazebo closed-loop --web を起動してください。' : '右上の「Jetson 接続設定」を確認してください。')
-    : '';
+    : '');
   const groundTruth = gazebo ? gazeboGroundTruth(status, doc ? reference : null, !enabled || gtExpired) : undefined;
   const captureMap = <CaptureMap status={status} reference={doc ? reference : null} trail={trail} groundTruth={groundTruth}
     enabled={enabled} expired={expired} planExpired={planExpired} controlExpired={controlExpired}

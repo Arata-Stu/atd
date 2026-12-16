@@ -673,7 +673,7 @@ class BridgeNode(ObservationNode):
                 raise ValueError('ライブ編集対応の Jetson ノードを起動してください')
             edit = json.loads(values['live_line'] or '{}')
             return dict(session=values['drive_session'], line=values['line'], revision=edit.get('revision', ''),
-                        overlay=edit.get('document'), kind=edit.get('kind'))
+                        overlay=edit.get('document'), kind=edit.get('kind'), experiment=edit.get('experiment'))
 
         before = read()
         key = (before['session'], before['revision'], before['line'])
@@ -689,6 +689,11 @@ class BridgeNode(ObservationNode):
             raise ValueError('適用できるラインがありません')
         edit = {k: body[k] for k in ('session', 'expected', 'previous_line', 'map_id', 'map_sha256', 'hdmap_sha256')}
         edit['revision'] = uuid4().hex
+        recording = recent_recording(self.cache.recording_status()) or {}
+        edit['experiment'] = dict(map_id=edit['map_id'], map_sha256=edit['map_sha256'],
+                                  hdmap_sha256=edit['hdmap_sha256'], previous=edit['expected'],
+                                  line=candidate['line'], action=action, requested_at=time.time(),
+                                  bag=recording.get('bag_path'))
         if candidate.get('overlay') is not None:
             edit.update(document=candidate['overlay'], kind=candidate['kind'])
         elif action == 'apply':

@@ -22,12 +22,25 @@ class Cache:
         self.lock = threading.RLock()
         self.samples = {}
         self.pose_window = deque(maxlen=240)
+        self.plan_window = deque(maxlen=120)
         self.button_sequence = 0
         self.button_presses = deque(maxlen=16)
 
     def put(self, key, value):
         with self.lock:
             now = time.monotonic()
+            if key == 'planning':
+                previous = self.samples.get(key)
+                if (not value.get('valid') or not previous or any(previous[1].get(k) != value.get(k)
+                        for k in ('line_revision', 'line', 'session_id', 'epoch', 'map_id', 'map_sha256', 'hdmap_sha256'))):
+                    self.plan_window.clear()
+                if value.get('valid') and value.get('line_revision'):
+                    pose = value['vehicle_pose']
+                    if self.plan_window and value['stamp'] < self.plan_window[-1][0]:
+                        self.plan_window.clear()
+                    if not self.plan_window or value['stamp'] > self.plan_window[-1][0]:
+                        self.plan_window.append((value['stamp'], pose['x'], pose['y'], value['estimated_speed_mps'],
+                                                 value['lateral_error_m'], value['target_speed_mps']))
             if key == 'localization':
                 previous = self.samples.get(key)
                 pose = value.get('pose')
@@ -81,6 +94,8 @@ class Cache:
             received, value = found
             age = max(0.0, time.monotonic() - received)
             result = {**copy.deepcopy(value), 'age_s': age, 'stale': age > self.fresh_s}
+            if key == 'planning' and self.plan_window:
+                result['experiment_samples'] = list(self.plan_window)
             if key == 'localization' and self.pose_window:
                 result['trail'] = list(self.pose_window)
             return result

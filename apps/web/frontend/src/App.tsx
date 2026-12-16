@@ -124,6 +124,7 @@ export function App() {
     dirty.current = false;
     let hash = '#' + next;
     if (next === 'calibration') hash = calibrationHash(assetId);
+    if (next === 'transfer' && assetId) hash += '?' + new URLSearchParams({map: assetId});
     if (next === 'map' && assetId) hash += '?' + (assetId === 'sample:odaiba'
       ? new URLSearchParams({sample: 'odaiba'}) : new URLSearchParams({map: assetId, line: 'raceline'}));
     window.history.replaceState(null, '', hash);
@@ -147,7 +148,7 @@ export function App() {
       <div className="page-container">
         <Suspense fallback={<p role="status">画面を読み込んでいます…</p>}>
           {page === 'setup' && <SetupWorkspace key={setupRevision} onConnection={openConnection}/>}
-          {page === 'map' && <MapWorkspace notify={notify} onDirty={onDirty} onJob={updateJobList} jobs={jobs} onTransfer={() => navigate('transfer')}/>}
+          {page === 'map' && <MapWorkspace notify={notify} onDirty={onDirty} onJob={updateJobList} jobs={jobs} onTransfer={map => navigate('transfer',map)}/>}
           {page === 'transfer' && <TransferWorkspace key={jetsonKey} connection={jetson} onConnection={openConnection} notify={notify} onJob={updateJobList} onLog={openJobLog} jobs={jobs} onCalibration={bag => navigate('calibration', bag)}/>}
           {page === 'bag-analysis' && <BagAnalysisWorkspace jobs={jobs} onLog={openJobLog}/>}
           {page === 'localization' && <LocalizationWorkspace jobs={jobs} onLog={openJobLog}/>}

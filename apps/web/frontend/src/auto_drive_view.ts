@@ -93,6 +93,26 @@ export function autoSpeedLimit(data: AutoObservation | null | undefined, elapsed
 }
 
 type Series = 'target_mps' | 'estimated_mps' | 'command_servo' | 'board_servo' | 'command_esc' | 'board_esc';
+// 表示専用。操作権・停止判定などは autoReadout の有効値だけを使う。
+export function displaySamples(data: AutoObservation | null | undefined, elapsed: number) {
+  const live = autoReadout(data, elapsed);
+  let {board, command, speed} = live;
+  if (!data?.session_id || data.publishers !== 1 || !Number.isFinite(elapsed)) return live;
+  const now = data.now_s + elapsed;
+  const latest = data.current ?? data.history.at(-1);
+  if (!latest) return live;
+  for (let i = data.history.length - 1; i >= 0 && !(board && command && speed); i--) {
+    const row = data.history[i];
+    if (now - row.stamp_s > 1 || row.state !== latest.state || row.line !== latest.line ||
+        row.map_id !== latest.map_id || row.max_speed_mps !== latest.max_speed_mps) break;
+    if (!board && row.board && now - row.board.stamp_s <= 1) board = row.board;
+    if (!command && row.command && now - row.command.stamp_s <= 1) command = row.command;
+    if (!speed && row.speed && now - row.speed.stamp_s <= 1) speed = row.speed;
+  }
+  const deadlines = [board, command, speed].map(s => (s?.stamp_s ?? -Infinity) + 1 - now).filter(t => t > 0);
+  return {...live, board, command, speed, refreshIn: live.refreshIn ?? (deadlines.length ? Math.min(...deadlines) : null)};
+}
+
 export type AutoSeries = Series;
 type XY = [number, number];
 

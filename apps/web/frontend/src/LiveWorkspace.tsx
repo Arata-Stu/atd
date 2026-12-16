@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { api, availabilityText } from './api';
 import type { Cloud, FtgSample, LiveStatus, MapDocument, Parameter, RealSenseStatus } from './workspace_types';
 import type { Point } from './types';
@@ -8,6 +8,8 @@ import { captureRoute, LINE_NAMES, livePlanIssue, usablePlan } from './planning_
 import { ControlReadout, LiveControlConfig } from './ControlReadout';
 import { controlOverlay, liveControlIssue } from './control_view';
 import { PlanningMetrics } from './PlanningMetrics';
+import { LiveLineEditor } from './LiveLineEditor';
+import type { LineSnapshot } from './LiveLineEditor';
 import { AutoDrivePanel } from './AutoDrivePanel';
 import { SpeedLimitNotice } from './SpeedLimitNotice';
 import { JetsonOverview } from './JetsonOverview';
@@ -109,7 +111,7 @@ function LiveSession({notify, capture, onCapture, target, selectTarget, heading,
   const [status, setStatus] = useState<LiveStatus | null>(null), [error, setError] = useState(''), [enabled, setEnabled] = useState(true);
   const [operatorStatus, setOperatorStatus] = useState<GazeboOperatorStatus | null>(null);
   const [requestTiming, setRequestTiming] = useState<{startedAt: number; receivedAtMs: number; roundTripMs: number} | null>(null);
-  const [maps, setMaps] = useState<MapDocument[]>([]), [mapId, setMapId] = useState(''), [reference, setReference] = useState<MapReference | null>(null), [cloud, setCloud] = useState<Cloud | null>(null);
+  const [maps, setMaps] = useState<MapDocument[]>([]), [mapId, setMapId] = useState(''), [baseReference, setReference] = useState<MapReference | null>(null), [cloud, setCloud] = useState<Cloud | null>(null);
   const [node, setNode] = useState(''), [parameters, setParameters] = useState<Parameter[]>([]), [drafts, setDrafts] = useState<Record<string, string>>({}), [busy, setBusy] = useState(false);
   const [parameterInstance, setParameterInstance] = useState('');
   const [tuningInstance, setTuningInstance] = useState('');
@@ -141,11 +143,41 @@ function LiveSession({notify, capture, onCapture, target, selectTarget, heading,
   const [parameterNodes, setParameterNodes] = useState<string[]>([]);
   const observedInstance = useRef('');
   const selectedId = (details && mapId) || displayedMap?.map_id || '';
+  const [editingLine, setEditingLine] = useState(false);
+  const [snapshot, setSnapshot] = useState<LineSnapshot | null>(null);
+  const [lineError, setLineError] = useState('');
+  const [lineRead, setLineRead] = useState(0);
+  const session = status?.auto_drive?.session_id;
+  const revision = status?.planning?.line_revision;
+  const runningLine = status?.planning?.line;
+  const lineInstance = !gazebo && liveInstance && session ? liveInstance : '';
+  useEffect(() => {
+    if (!lineInstance || revision === undefined || !runningLine) return;
+    let cancelled = false;
+    setLineError('');
+    api<LineSnapshot>('live/line', {action:'read',instance_id:lineInstance}).then(result => {
+      if (!cancelled) setSnapshot(result);
+    }).catch(e => { if (!cancelled) setLineError((e as Error).message); });
+    return () => { cancelled = true; };
+  }, [lineInstance, session, revision, runningLine, lineRead]);
+  const synced = !!snapshot && snapshot.session === session && snapshot.revision === revision && snapshot.line === runningLine;
+  const overlay = snapshot?.session === session ? snapshot?.overlay : null;
+  const editedReference = useMemo(() => {
+    if (!overlay || !baseReference) return baseReference;
+    const document = baseReference.document;
+    return {...baseReference, document:{...document, lines:{...document.lines, ...overlay.lines}}};
+  }, [baseReference, overlay]);
+  const reference = !gazebo && (revision || overlay) && !synced ? null : editedReference;
   const doc = reference?.document.id === selectedId ? reference.document : null;
   const deployment = displayedMap?.hdmap_sha256;
   const visualMap = displayedMap?.map_sha256;
   const [trail, setTrail] = useState<Point[]>([]);
   const poseStream = useRef('');
+  const lastPose = useRef(0);
+  const [hz, setHz] = useState(10);
+  const [actualHz, setActualHz] = useState(0);
+  const rate = useRef(hz);
+  rate.current = hz;
   const gazeboVelocityStream = useRef('');
   useEffect(() => {
     if (!details) return;
@@ -160,6 +192,7 @@ function LiveSession({notify, capture, onCapture, target, selectTarget, heading,
     let floorExpiry: ReturnType<typeof setTimeout> | undefined;
     let floor: ReturnType<typeof floorDeadline> | undefined;
     let gtExpiry: ReturnType<typeof setTimeout> | undefined, cameraExpiry: ReturnType<typeof setTimeout> | undefined, ftgExpiry: ReturnType<typeof setTimeout> | undefined, rpmImuExpiry: ReturnType<typeof setTimeout> | undefined;
+    let since = performance.now(), replies = 0;
     async function poll() {
       let delay = 750;
       try {
@@ -202,7 +235,8 @@ function LiveSession({notify, capture, onCapture, target, selectTarget, heading,
             previous.map_sha256 === map_sha256 ? previous : {map_id, hdmap_sha256, map_sha256});
         }
         if (value.connected && value.parameter_nodes?.length) setParameterNodes(value.parameter_nodes);
-        if (value.gazebo || value.auto_drive?.publishers === 1) delay = 100;
+        if (value.gazebo) delay = 100;
+        else if (value.auto_drive?.publishers === 1 || value.localization) delay = 1000 / rate.current;
         else if (value.ftg?.available) delay = 250;
         clearTimeout(expiry); clearTimeout(planExpiry); clearTimeout(controlExpiry); clearTimeout(speedExpiry);
         const expireAfter = (seconds: number | undefined, set: (expired: boolean) => void) => {
@@ -260,18 +294,39 @@ function LiveSession({notify, capture, onCapture, target, selectTarget, heading,
           }
         }
         const loc = value.localization;
+        if (!gazebo && (loc || value.auto_drive?.publishers === 1)) {
+          const now = performance.now();
+          delay = Math.max(0, 1000 / rate.current - (now - start));
+          replies++;
+          if (now - since >= 1500) {
+            setActualHz(1000 * replies / (now - since));
+            replies = 0; since = now;
+          }
+        }
         const remaining = loc ? loc.remaining_s * 1000 - (performance.now() - start) : 2500;
         const timely = Number.isFinite(remaining) && remaining > 0;
         setExpired(!timely);
         const pose = timely ? trackingPose(value) : null;
         const stream = pose ? streamId(value) : '';
-        if (stream !== poseStream.current) { poseStream.current = stream; setTrail([]); }
+        if (stream !== poseStream.current) { poseStream.current = stream; lastPose.current = 0; setTrail([]); }
         if (timely) expiry = setTimeout(() => {
           setExpired(true); setTrail([]); poseStream.current = '';
           setVelocityHistory(previous => updateVelocityHistory(previous));
         }, remaining);
-        if (pose) {
-          setTrail(previous => { const last = previous.at(-1); return last && Math.hypot(last[0] - pose.x, last[1] - pose.y) < .01 ? previous : [...previous.slice(-5999), [pose.x, pose.y]]; });
+        if (pose && loc) {
+          const batch = loc.trail ?? [[loc.stamp, pose.x, pose.y]];
+          const reset = loc.stamp < lastPose.current || (loc.trail && batch[0]?.[0] > lastPose.current);
+          const after = reset ? 0 : lastPose.current;
+          lastPose.current = loc.stamp;
+          setTrail(previous => {
+            const points: Point[] = reset ? [] : previous.slice();
+            for (const [t, x, y] of batch) {
+              if (t <= after || t > loc.stamp || ![t,x,y].every(Number.isFinite)) continue;
+              const last = points.at(-1);
+              if (!last || Math.hypot(last[0]-x, last[1]-y) >= .005) points.push([x,y]);
+            }
+            return points.slice(-6000);
+          });
         }
         const velocity = value.connected && timely && (!loc || stream) ? value.velocity : null;
         const velocityStream = loc ? stream : `${value.identity?.instance_id ?? ''}:${velocity?.frame ?? ''}`;
@@ -416,7 +471,7 @@ function LiveSession({notify, capture, onCapture, target, selectTarget, heading,
       setStatus(null);
       setCameraExpired(true);
     }
-    setTrail([]);
+    lastPose.current = 0; setTrail([]);
     setVelocityHistory(previous => updateVelocityHistory(previous));
     setRpmImuHistory(previous => updateVelocityHistory(previous));
     setEnabled(!enabled);
@@ -437,6 +492,17 @@ function LiveSession({notify, capture, onCapture, target, selectTarget, heading,
       {gazebo && <GazeboVehicleControls key={operatorStatus?.instance ?? ''} status={operatorStatus}/>}
       {!capture && <button className="button" disabled={!presetBridge || !presetNodes.length}
         onClick={() => setPresetInstance(presetBridge || '')}>パラメータプリセット</button>}
+      {!gazebo && !details && monitor === 'map' && <label title="応答を受け取ってから次の要求を送ります。実測は直近の受信頻度です。">
+        更新 <select value={hz} onChange={e => setHz(Number(e.target.value))}>
+          {[2,5,10,20,30].map(n => <option key={n} value={n}>{n} Hz</option>)}
+        </select> {enabled && status?.connected && actualHz > 0 && <small>実測 {actualHz.toFixed(1)} Hz</small>}
+      </label>}
+      {!capture && lineInstance && <button className="button" title={lineError || '走行ラインの形状・速度を調整'}
+        onClick={() => {
+          if (!synced || !reference || !loc || mapIssue(loc, reference)) {
+            notify(lineError || '走行中の地図とライン版を照合しています。', true); setLineRead(n => n+1);
+          } else setEditingLine(true);
+        }}>ライン編集</button>}
       {!capture && <button className="button" disabled={!liveInstance} onClick={() => setTuningInstance(liveInstance || '')}>
         <Icon name="settings" size={15}/>走行設定</button>}
       <button className="button live-poll-toggle" onClick={togglePolling}>{enabled ? '表示を一時停止' : '表示を再開'}</button>
@@ -482,6 +548,12 @@ function LiveSession({notify, capture, onCapture, target, selectTarget, heading,
       expired={speedExpired || expired || planExpired} enabled={enabled} canSave={enabled && !autoActive}/>}
     <section className="content-card">{velocityPlot}</section>
     </>}
+    {editingLine && snapshot && baseReference && !gazebo && <LiveLineEditor
+      key={snapshot.session + snapshot.revision + snapshot.line} instance={lineInstance}
+      snapshot={snapshot} reference={editedReference ?? baseReference} trail={trail} pose={trackingPose(status)}
+      cap={status?.auto_drive?.current?.max_speed_mps}
+      verified={synced && !!lineInstance && !!loc && !!reference && !mapIssue(loc,reference) && !!planFrame && !!current}
+      onChange={setSnapshot} onClose={() => setEditingLine(false)}/>}
     {tuningInstance && <DriveTuningDialog target={target} instanceId={tuningInstance} connected={liveInstance === tuningInstance}
       planLine={enabled ? route.plan?.line ?? null : null} onClose={() => setTuningInstance('')}/>}
     {presetInstance && <ParameterPresetsDialog target={target} instance={presetInstance} connected={presetBridge === presetInstance}

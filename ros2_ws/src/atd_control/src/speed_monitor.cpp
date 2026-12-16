@@ -456,6 +456,7 @@ private:
       next.gains = {numeric("speed_kp"), numeric("speed_ki"), numeric("speed_kd")};
       next.validate();
       if (next.limit == 0.) {throw std::invalid_argument("正の低速走行上限が必要です");}
+      line_revision_ = data.value("line_revision", std::string{});
       tuning_stamp_ = stamp;
       tuning_route_ = candidate;
       pid_ = next;
@@ -504,7 +505,7 @@ private:
 
   void observe(Plan::ConstSharedPtr msg)
   {
-    if (tuned_ && !tuned_for(*msg)) {return;}
+    if (tuned_ && (msg->line_revision != line_revision_ || !tuned_for(*msg))) {return;}
     auto key = std::make_tuple(route(*msg), msg->session_id, msg->epoch);
     if (identity_ != key) {
       identity_ = std::move(key);
@@ -675,6 +676,7 @@ private:
   JoyStream joy_stream_;
   std::pair<std::string, std::string> pico_session_;
   std::optional<Gid> joy_gid_, drive_gid_;
+  std::string line_revision_;
   Stamp joy_received_{}, tuning_stamp_{};
   DriveFeedback drive_feedback_;
   std::optional<Route> tuning_route_;

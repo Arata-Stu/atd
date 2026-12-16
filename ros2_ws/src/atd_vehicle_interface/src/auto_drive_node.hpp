@@ -5,7 +5,7 @@
 #include "auto_gate.hpp"
 #include "joy_modes.hpp"
 #include "atd_control/pure_pursuit.hpp"
-#include "atd_planning/reference_document.hpp"
+#include "atd_planning/live_line.hpp"
 #include "atd_planning/verify_assets.hpp"
 
 #include <array>
@@ -45,12 +45,13 @@ using Sources = std::array<Gid, 4>;
 struct Tuning
 {
   std::string line;
+  std::string snapshot;
   double cap{};
   atd_control::Lookahead lookahead;
   std::array<double, 3> gains{40., 8., 1.};
   bool operator==(const Tuning & other) const
   {
-    return line == other.line && cap == other.cap && lookahead.minimum == other.lookahead.minimum &&
+    return snapshot == other.snapshot && line == other.line && cap == other.cap && lookahead.minimum == other.lookahead.minimum &&
       lookahead.time == other.lookahead.time && lookahead.maximum == other.lookahead.maximum && gains == other.gains;
   }
 };
@@ -180,11 +181,11 @@ public:
       if (limits.from_value <= limits.to_value) {tune.floating_point_range.push_back(limits);}
     }
     ceiling_ = declare_parameter("max_speed_mps", atd_control::kMapDriveDefaultSpeedMps, tune);
+    session_ = session_id();
     gate_.emplace(map_id_, initial_line_, ceiling_, *calibration_);
     if (tuning_enabled_) {
       configure_tuning(declare_parameter<std::string>("results_root", "/data/results", fixed));
     }
-    session_ = session_id();
     publisher_ = create_publisher<String>("/vehicle/auto_drive/status", 10);
     loc_ = subscribe<Loc>(localization, "/localization/status");
     if (tuning_enabled_) {
@@ -241,6 +242,10 @@ private:
     identity_[0] = assets.at("identity").at("map_id").get<std::string>();
     identity_[1] = assets.at("identity").at("map_sha256").get<std::string>();
     identity_[2] = assets.at("identity").at("hdmap_sha256").get<std::string>();
+    base_document_ = assets.at("doc");
+    if (!declare_parameter<std::string>("live_line", "").empty()) {
+      throw std::invalid_argument("ライブ編集は起動時に指定できません");
+    }
     for (const auto line : atd_planning::lines) {
       try {
         const auto ref = atd_planning::reference_line(assets.at("doc"), std::string(line));
@@ -252,6 +257,7 @@ private:
     validate_tuning(tuning_);
     rcl_interfaces::msg::ParameterDescriptor fixed;
     fixed.read_only = true;
+    declare_parameter("drive_session", session_, fixed, true);
     declare_parameter("available_lines", available_, fixed, true);
     declare_parameter("launch_speed_cap_mps", ceiling_, fixed, true);
     tuning_pub_ = create_publisher<String>("/vehicle/drive_tuning", rclcpp::QoS(1).reliable().transient_local());
@@ -273,10 +279,58 @@ private:
       });
   }
 
+  const Json & document(const Tuning & cfg, const Json & edit) const
+  {
+    return edit.contains("document") && edit.at("kind") == cfg.line ? edit.at("document") : base_document_;
+  }
+
+  void validate_edit(const Tuning & cfg, const Json & edit, bool changing) const
+  {
+    const auto revision = edit.at("revision").get<std::string>();
+    if (changing && (revision.size() != 32 || revision == revision_ || edit.at("expected") != revision_ ||
+      edit.at("session") != session_ || edit.at("previous_line") != tuning_.line ||
+      edit.at("map_id") != identity_[0] || edit.at("map_sha256") != identity_[1] ||
+      edit.at("hdmap_sha256") != identity_[2]))
+    {
+      throw std::invalid_argument("地図・走行セッション・ライン版が変わりました。再取得してください");
+    }
+    if (edit.contains("document")) {
+      const auto & doc = edit.at("document");
+      const auto kind = edit.at("kind").get<std::string>();
+      if (doc.at("closed") != base_document_.at("closed") ||
+        doc.at("lines").at(kind).at("points").size() > 2000 ||
+        atd_planning::reference_line(doc, kind).minimum_speed() < calibration_->table.speeds.front())
+      {
+        throw std::invalid_argument("ラインの開閉・点数・前進 FF 表の最低速度を確認してください");
+      }
+    }
+    if (!pose_ || !fresh(wall_ns(), pose_stamp_, kMaxAgeNs)) {
+      throw std::invalid_argument("新しい自己位置を取得してから反映してください");
+    }
+    const auto & q = pose_->pose.orientation;
+    const auto & p = pose_->pose.position;
+    if (!(std::abs(std::hypot(std::hypot(q.x, q.y), std::hypot(q.z, q.w)) - 1.) <= .001)) {
+      throw std::invalid_argument("車体姿勢を確認できません");
+    }
+    const auto yaw = std::atan2(2 * (q.w * q.z + q.x * q.y), 1 - 2 * (q.y * q.y + q.z * q.z));
+    atd_planning::check_join(
+      atd_planning::reference_line(document(tuning_, active_edit_), tuning_.line),
+      atd_planning::reference_line(document(cfg, edit), cfg.line),
+      p.x, p.y, yaw, pose_->speed_mps, cfg.lookahead.maximum);
+  }
+
   void validate_tuning(const Tuning & cfg) const
   {
     cfg.lookahead.validate();
-    if (std::find(available_.begin(), available_.end(), cfg.line) == available_.end()) {
+    if (cfg.snapshot.size() > 524288) {throw std::invalid_argument("ライブ編集の容量上限を超えました");}
+    const auto changing = cfg.snapshot != tuning_.snapshot;
+    const auto parsed = changing ? Json::parse(cfg.snapshot) : Json{};
+    const auto & edit = changing ? parsed : active_edit_;
+    if (changing || (cfg.line != tuning_.line && edit.contains("document"))) {
+      validate_edit(cfg, edit, changing);
+    }
+    if (&document(cfg, edit) == &base_document_ &&
+      std::find(available_.begin(), available_.end(), cfg.line) == available_.end()) {
       throw std::invalid_argument("選択した地図に前進校正域で走行できるラインがありません");
     }
     if (!(0. < cfg.cap && cfg.cap <= ceiling_)) {
@@ -302,6 +356,7 @@ private:
     for (const auto & arg : parameters) {
       const auto & name = arg.get_name();
       if (name == "line") {values.line = arg.as_string();}
+      else if (name == "live_line") {values.snapshot = arg.as_string();}
       else if (name == "max_speed_mps") {values.cap = arg.as_double();}
       else if (name == "min_lookahead_m") {values.lookahead.minimum = arg.as_double();}
       else if (name == "lookahead_time_s") {values.lookahead.time = arg.as_double();}
@@ -317,6 +372,10 @@ private:
   {
     tuning_stamp_ = std::max(tuning_stamp_ + 1, wall_ns());
     gate_->retune(value.line, value.cap, tuning_stamp_);
+    if (value.snapshot != tuning_.snapshot) {
+      active_edit_ = Json::parse(value.snapshot);
+      revision_ = active_edit_.at("revision").get<std::string>();
+    }
     tuning_ = value;
     Json doc = {{"map_id", identity_[0]}, {"map_sha256", identity_[1]}, {"hdmap_sha256", identity_[2]},
       {"stamp_ns", tuning_stamp_}, {"line", value.line}, {"max_speed_mps", value.cap},
@@ -324,8 +383,10 @@ private:
       {"max_lookahead_m", value.lookahead.maximum}, {"speed_kp", value.gains[0]},
       {"speed_ki", value.gains[1]}, {"speed_kd", value.gains[2]}};
     auto msg = std::make_unique<String>();
+    doc["line_revision"] = revision_;
+    RCLCPP_INFO(get_logger(), "走行設定を適用 %s", doc.dump().c_str());
+    if (&document(value, active_edit_) != &base_document_) {doc["live_document"] = active_edit_.at("document");}
     msg->data = doc.dump();
-    RCLCPP_INFO(get_logger(), "走行設定を適用 %s", msg->data.c_str());
     tuning_pub_->publish(std::move(msg));
   }
 
@@ -378,6 +439,7 @@ private:
   void receive(Kind kind, const Message & message, const rclcpp::MessageInfo & info)
   {
     using namespace detail;
+    if constexpr(std::is_same_v<Message, Loc>) {pose_.reset();}
     const auto & gid = info.get_rmw_message_info().publisher_gid;
     if (!sources_ || !std::equal((*sources_)[kind].begin(), (*sources_)[kind].end(), gid.data)) {
       gate_->invalidate("制御または自己位置の配信元を確認できません");
@@ -403,6 +465,12 @@ private:
     {
       gate_->invalidate("ROS 観測の地図と起動時の地図が一致しません");
       return;
+    }
+    if constexpr(std::is_same_v<Message, Loc>) {
+      if (message.state == "tracking" && value.stamp_valid && value.frame == "map") {
+        pose_ = message;
+        pose_stamp_ = value.stamp;
+      }
     }
     if (gate_->receive(kind, std::move(value), wall_ns(), steady_ns()) && gate_->host_since) {
       tick();
@@ -490,6 +558,10 @@ private:
   double ceiling_{}, horizon_{};
   bool tuning_enabled_{};
   Tuning tuning_;
+  Json base_document_, active_edit_;
+  std::string revision_;
+  std::optional<detail::Loc> pose_;
+  int64_t pose_stamp_{};
   std::array<std::string, 3> identity_;
   std::vector<std::string> available_;
   int64_t tuning_stamp_{}, next_graph_{}, next_open_{}, last_wall_{}, next_heartbeat_{};

@@ -11,7 +11,7 @@ def _invalid(status, reason):
 
 def source_status(message):
     return dict(map_id=message.map_id, map_sha256=message.map_sha256, hdmap_sha256=message.hdmap_sha256,
-                  session_id=message.session_id, epoch=message.epoch, line=message.line,
+                  session_id=message.session_id, epoch=message.epoch, line=message.line, line_revision=getattr(message, 'line_revision', ''),
                   stamp=message.header.stamp.sec + message.header.stamp.nanosec * 1e-9,
                   validity_s=message.validity_s if math.isfinite(message.validity_s) else None)
 

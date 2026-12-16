@@ -13,7 +13,7 @@ export const MAPPING_TRAJECTORY_COLOR = '#a74219';
 interface Props {
   doc: MapDocument | null; cloud?: Cloud | null; target?: EditTarget; mode?: 'select' | 'add' | 'pan';
   visible?: Record<string, boolean>; onChange?: (target: EditTarget, points: Point[]) => void;
-  referenceLine?: LineKind | null; forwardPath?: Point[]; planPose?: {x: number; y: number} | null;
+  speedLine?: LineKind; referenceLine?: LineKind | null; forwardPath?: Point[]; planPose?: {x: number; y: number} | null;
   controlTarget?: ControlOverlay;
   groundTruth?: GazeboGroundTruth | null;
   mappingTrajectory?: Point[];
@@ -23,7 +23,7 @@ interface Props {
   overlay?: TrajectoryOverlay; selectedGap?: {index: number} | null; onSelectGap?: (index: number | null) => void;
   pose?: { x?: number; y?: number; yaw?: number } | null; fitKey?: number; autoFit?: boolean; trail?: Point[];
 }
-export function MapCanvas({ doc, cloud, target = 'left', mode = 'select', visible = {}, onChange, pose, fitKey = 0, autoFit = false, trail = [], overlay, ekfSegments, correctedEkfSegments, selectedGap, onSelectGap, referenceLine, forwardPath, planPose, controlTarget, groundTruth, mappingTrajectory, occupancyGrid }: Props) {
+export function MapCanvas({ doc, cloud, target = 'left', mode = 'select', visible = {}, onChange, pose, fitKey = 0, autoFit = false, trail = [], overlay, ekfSegments, correctedEkfSegments, selectedGap, onSelectGap, speedLine = 'raceline', referenceLine, forwardPath, planPose, controlTarget, groundTruth, mappingTrajectory, occupancyGrid }: Props) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const manualView = useRef(false);
   const [size, setSize] = useState({ width: 0, height: 0 });
@@ -34,8 +34,8 @@ export function MapCanvas({ doc, cloud, target = 'left', mode = 'select', visibl
   const [selected, setSelected] = useState(-1);
   const [draft, setDraft] = useState<Point[] | null>(null);
   const [pointerWorld, setPointerWorld] = useState<Point | null>(null);
-  const race = doc?.lines.raceline;
-  const showRace = referenceLine === 'raceline' || (referenceLine === undefined && visible.raceline !== false);
+  const race = doc?.lines[speedLine];
+  const showRace = referenceLine === speedLine || (referenceLine === undefined && visible[speedLine] !== false);
   const raceStrokes = useMemo(() => {
     if (!showRace || !race) return null;
     const speeds = savedSpeeds(race);
@@ -157,7 +157,7 @@ export function MapCanvas({ doc, cloud, target = 'left', mode = 'select', visibl
         const line = doc.lines[referenceLine];
         if (line && !raceStrokes) path(line.points, '#538ee4', 2.5, false, doc.closed);
       } else if (referenceLine === undefined) {
-        for (const [kind, line] of Object.entries(doc.lines)) if (visible[kind] !== false && !(kind === 'raceline' && raceStrokes))
+        for (const [kind, line] of Object.entries(doc.lines)) if (visible[kind] !== false && !(kind === speedLine && raceStrokes))
           path(line.points, COLORS[kind as keyof typeof COLORS] || '#538ee4', 2.5, false, doc.closed);
       }
       if (referenceLine === undefined && visible.custom !== false) path(target === 'custom' && draft ? draft : doc.custom, COLORS.custom, 2, true, doc.closed);
@@ -258,7 +258,7 @@ export function MapCanvas({ doc, cloud, target = 'left', mode = 'select', visibl
     const scaleWidth = Math.max(1, Math.floor(90 / view.scale / step)) * step * view.scale;
     ctx.strokeStyle = '#65796d'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(24, size.height - 31); ctx.lineTo(24 + scaleWidth, size.height - 31); ctx.stroke();
     ctx.fillStyle = '#65796d'; ctx.font = '11px ui-monospace, monospace'; ctx.fillText(`${(scaleWidth / view.scale).toFixed(step < 1 ? 1 : 0)} m`, 24, size.height - 40);
-  }, [doc, cloud, view, size, target, mode, selected, draft, visible, pose, project, onChange, trail, overlay, ekfSegments, correctedEkfSegments, selectedGap, referenceLine, raceStrokes, forwardPath, planPose, controlTarget, groundTruth, mappingTrajectory, occupancyGrid]);
+  }, [doc, cloud, view, size, target, mode, selected, draft, visible, pose, project, onChange, trail, overlay, ekfSegments, correctedEkfSegments, selectedGap, speedLine, referenceLine, raceStrokes, forwardPath, planPose, controlTarget, groundTruth, mappingTrajectory, occupancyGrid]);
   const pointAt = (e: React.PointerEvent | React.WheelEvent): Point => { const rect = canvas.current!.getBoundingClientRect(); return [e.clientX - rect.left, e.clientY - rect.top]; };
   function zoomBy(factor: number) {
     manualView.current = true;

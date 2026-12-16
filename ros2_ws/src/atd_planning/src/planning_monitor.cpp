@@ -72,6 +72,8 @@ public:
       const auto & meta = assets.at("identity");
       identity_ = {meta.at("map_id").get<std::string>(),
         meta.at("map_sha256").get<std::string>(), meta.at("hdmap_sha256").get<std::string>()};
+      horizon_ = horizon;
+      offset_ = max_offset;
       const auto & doc = assets.at("doc");
       planner_ = &planners_.try_emplace(line_, reference_line(doc, line_), horizon, max_offset).first->second;
       if (!selection_topic_.empty()) {
@@ -120,7 +122,13 @@ private:
   atd_monitoring::Monitor monitor_{*this};
   atd_monitoring::Metric input_metric_, output_metric_;
 
-  struct Selection {Gid gid; std::string line; int64_t stamp;};
+  struct Selection {
+    Gid gid;
+    std::string line;
+    int64_t stamp;
+    std::string revision;
+    std::optional<Reference> replacement;
+  };
 
   void select_line(const std_msgs::msg::String & msg, const rclcpp::MessageInfo & info)
   {
@@ -140,10 +148,15 @@ private:
         throw std::invalid_argument("参照ラインの地図 ID・版または選択時刻が一致しません");
       }
       auto name = data.at("line").get<std::string>();
-      if (!planners_.contains(name)) {
+      const auto revision = data.value("line_revision", std::string{});
+      std::optional<Reference> replacement;
+      if (selection_source_ == "atd_auto_drive" && data.contains("live_document")) {
+        if (revision.empty()) {throw std::invalid_argument("ライン版がありません");}
+        replacement = reference_line(data.at("live_document"), name);
+      } else if (!planners_.contains(name)) {
         throw std::invalid_argument("選択した参照ラインはこの走行地図で使用できません");
       }
-      pending_ = Selection{gid, std::move(name), stamp.get<int64_t>()};
+      pending_ = Selection{gid, std::move(name), stamp.get<int64_t>(), revision, std::move(replacement)};
       apply_selection();
     } catch (const std::exception & error) {
       RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 5000, "%s", error.what());
@@ -167,9 +180,16 @@ private:
       return;
     }
     switch_stamp_ = selection->stamp;
-    if (line_ != selection->line) {
+    if (line_ != selection->line || revision_ != selection->revision) {
       line_ = selection->line;
-      planner_ = &planners_.at(line_);
+      revision_ = selection->revision;
+      if (selection->replacement) {
+        replacement_.emplace(std::move(*selection->replacement), horizon_, offset_);
+        planner_ = &*replacement_;
+      } else {
+        planner_ = &planners_.at(line_);
+        replacement_.reset();
+      }
       planner_->reset();
     }
   }
@@ -181,6 +201,7 @@ private:
     msg->header.stamp = now();
     msg->validity_s = kMaxAgeS;
     msg->line = line_;
+    msg->line_revision = revision_;
     msg->valid = reason.empty();
     msg->reason = reason;
     msg->map_id = identity_[0];
@@ -285,6 +306,9 @@ private:
   std::string line_, asset_issue_, selection_topic_, selection_source_;
   Route identity_;
   std::map<std::string, Planner> planners_;
+  double horizon_{}, offset_{};
+  std::string revision_;
+  std::optional<Planner> replacement_;
   Planner * planner_{};
   std::optional<Selection> pending_;
   std::optional<Observation> last_;

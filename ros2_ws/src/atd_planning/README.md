@@ -1,5 +1,9 @@
 # atd_planning
 
+Jetson の地図走行は `/vehicle/drive_tuning` の `live_document` がある場合に限り、検証済みの起動地図と同じ座標系で一時ラインを参照する。`PlanningStatus.line_revision` は未編集なら空文字。編集時は同名のラインでも版が変われば投影を初期化する。起動時の HDMap のハッシュは基準地図の識別に使い続ける。
+
+`check_join` は現在位置から最大先読み距離まで新旧ラインを5 cm刻みで比較する。暫定の拒否条件は位置差5 cm超、接線の向きの差0.15 rad超、10 cmごとの方向変化の差0.10 rad超。推定位置が古い場合や投影が一意でない場合も拒否する。操舵の連続性や実車での許容値は未検証。
+
 タイムアタック用の参照軌道を計算し、プロポ手動走行中の車両と保存ラインの関係を観測する。Jetson の `/localization/status` を購読し、`/planning/status` (`atd_interfaces/msg/PlanningStatus`) を配信する。Pico・ESC の出力はプロポ手動走行のまま試せる。
 
 `line` は `raceline`（既定）、`centerline`、`custom` から選ぶ。対象は地図画面で生成・保存したライン。`hdmap/map.json` の `lines[line].points` と `profile` の座標・弧長・速度を照合する。Customline は開路も利用でき、終点で前方軌道が終わる。

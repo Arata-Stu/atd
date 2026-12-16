@@ -94,6 +94,7 @@ export interface GazeboDriveSample {
 
 export type TrackingState = 'waiting_hint' | 'localizing' | 'tracking' | 'lost' | 'stale';
 export interface Localization {
+  trail?: [number, number, number][];
   map_id: string; map_sha256: string; hdmap_sha256: string; session_id: string; epoch: number;
   state: TrackingState; reason: string; stamp: number; stale: boolean; age_s: number; remaining_s: number;
 }

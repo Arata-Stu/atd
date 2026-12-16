@@ -236,6 +236,34 @@ class TeleopRouteTests(unittest.TestCase):
             self.assertEqual(query.result()['items'], [])
             self.assertTrue(mutation.result()['applied'])
 
+    def test_live_line_revision_rollback_and_session_guard(self):
+        node = self.node
+        node.settings = {'drive_tuning': True}
+        state = dict(drive_session='drive', line='centerline', live_line='')
+        node.parameters = lambda _, names: dict(items=[dict(name=n, value=state[n]) for n in names])
+        def atomic(service, parameters):
+            self.assertEqual(service, 'set_parameters_atomically')
+            state.update(parameters)
+            return types.SimpleNamespace(result=types.SimpleNamespace(successful=True))
+        node.client = lambda _: types.SimpleNamespace(call=atomic)
+        parameter = lambda name, value: types.SimpleNamespace(to_parameter_msg=lambda: (name, value))
+        def post(**body):
+            return self.dispatch('/live/line', 'POST', body)
+        request = dict(action='apply', expected='', previous_line='centerline', session='drive', map_id='course',
+                       map_sha256='a', hdmap_sha256='b', kind='custom', line='custom', overlay={'lines': {}})
+        with patch.object(self.bridge, 'Parameter', parameter):
+            result = post(**request)
+            self.assertEqual(result['line'], 'custom')
+            self.assertTrue(result['can_rollback'])
+            with self.assertRaises(ValueError):
+                post(**request)
+            old = post(**dict(request, action='rollback', expected=result['revision'], previous_line='custom'))
+            self.assertIsNone(old['overlay'])
+            self.assertEqual(old['line'], 'centerline')
+            self.assertNotEqual(old['revision'], result['revision'])
+            state['drive_session'] = 'another'
+            self.assertFalse(post(action='read')['can_rollback'])
+
     def test_live_auto_history_requires_one_matching_driver_and_fresh_payload(self):
         node = self.node
         endpoint = self.prepare_live()

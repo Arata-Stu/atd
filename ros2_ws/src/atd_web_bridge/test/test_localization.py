@@ -164,3 +164,20 @@ def test_speed_comparison_keeps_real_channels_independent_and_expires_together()
         malformed = speed_observation(NS(**{**vars(msg), field: bad}))
         assert malformed['joy_throttle'] is None and malformed['manual_source'] == 'host'
         assert malformed['joy_enable_requested'] is None and malformed['calculated_raw'] == 1210.
+
+
+def test_trail_keeps_intermediate_samples_and_resets_at_tracking_breaks():
+    cache = Cache()
+    for i in range(300):
+        msg = sample()
+        msg.header.stamp.sec += i // 100
+        msg.header.stamp.nanosec = (i % 100) * 10000000
+        msg.pose.position.x = i
+        cache.put('localization', observation(msg))
+    rows = live_observations(cache, 1, 13.)['localization']['trail']
+    assert len(rows) == 240 and [r[1] for r in rows] == list(range(60, 300))
+    msg.epoch += 1
+    cache.put('localization', observation(msg))
+    assert len(cache.get('localization')['trail']) == 1
+    cache.put('localization', observation(sample('lost')))
+    assert 'trail' not in cache.get('localization')

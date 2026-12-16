@@ -44,6 +44,12 @@ def live_status(request: Request):
     return call(request, '/live/status')
 
 
+@router.post('/live/line')
+def live_line(request: Request, body: dict):
+    from .live_line import operation
+    return operation(request.app.state.store, body, lambda payload: call(request, '/live/line', 'POST', payload))
+
+
 @router.post('/live/ftg-tuning')
 def ftg_tuning(request: Request, body: dict):
     return call(request, '/live/ftg-tuning', 'POST', body)

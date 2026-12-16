@@ -169,6 +169,7 @@ private:
         throw std::invalid_argument("走行設定の地図 ID または版が不正です");
       }
       if (stamp.get<int64_t>() <= tuning_stamp_) {return;}
+      line_revision_ = data.value("line_revision", std::string{});
       route_.emplace(std::move(map_id), std::move(map_sha), std::move(hdmap_sha), line);
       tuning_stamp_ = stamp.get<int64_t>();
       lookahead_ = cfg;
@@ -206,7 +207,7 @@ private:
 
   void observe(Plan::ConstSharedPtr source)
   {
-    if (tuned_ && !tuning_matches(*source)) {return;}
+    if (tuned_ && (source->line_revision != line_revision_ || !tuning_matches(*source))) {return;}
     if (!source_ || route(*source_) != route(*source) || source_->session_id != source->session_id ||
       source_->epoch != source->epoch)
     {
@@ -287,6 +288,7 @@ private:
   std::chrono::steady_clock::time_point changed_at_;
   std::optional<decltype(route(Plan{}))> route_;
   std::optional<std::pair<Gid, std::string>> pending_;
+  std::string line_revision_;
   int64_t tuning_stamp_{};
   rclcpp::Publisher<Status>::SharedPtr status_;
   rclcpp::Publisher<TunedStatus>::SharedPtr tuned_;

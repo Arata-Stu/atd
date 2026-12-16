@@ -28,7 +28,7 @@ ros2 launch atd_control control.launch.py min_lookahead_m:=0.35 lookahead_time_s
 
 `profile` の既定は `/data/results/runs/vehicle/layout.yaml`。node 起動時に読み込む。目標・姿勢・舵角は同じ planner 元観測の時刻と地図・セッション・追跡世代を持つ。有効期限切れ、元時刻逆行、planner 無効、後退、または複数 planner を検出すると数値を失効させる。`valid` と `has_steering` を確認して表示する。
 
-`control.launch.py` 単体では `drive_tuning` の既定は `false`。実車自動走行では `true` と正の `max_target_speed_mps` を渡す。変更を受けると古い計画と PID 履歴を破棄し、同じ地図・ラインで設定時刻より新しい計画から計算を再開する。設定が同じでも追跡を失えば無効状態を配信する。
+`control.launch.py` 単体では `drive_tuning` の既定は `false`。実車自動走行では `true` と正の `max_target_speed_mps` を渡す。変更を受けると古い計画と PID 履歴を破棄し、同じ地図・ライン・編集版（`line_revision`）で設定時刻より新しい計画から計算を再開する。設定が同じでも追跡を失えば無効状態を配信する。
 
 将来 MPC / MPPI を追加する場合も `PlanningStatus` の姿勢・推定速度・軌道・速度列を利用できる。`ControlStatus.controller` は計算法を識別する。先読み距離・終端フラグは Pure Pursuit 固有の診断情報である。
 

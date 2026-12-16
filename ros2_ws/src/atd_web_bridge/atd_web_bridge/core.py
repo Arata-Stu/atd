@@ -21,12 +21,24 @@ class Cache:
         self.fresh_s = fresh_s
         self.lock = threading.RLock()
         self.samples = {}
+        self.pose_window = deque(maxlen=240)
         self.button_sequence = 0
         self.button_presses = deque(maxlen=16)
 
     def put(self, key, value):
         with self.lock:
             now = time.monotonic()
+            if key == 'localization':
+                previous = self.samples.get(key)
+                pose = value.get('pose')
+                if (not pose or not previous or value.get('state') != 'tracking'
+                        or any(previous[1].get(k) != value.get(k) for k in
+                               ('session_id', 'epoch', 'map_id', 'map_sha256', 'hdmap_sha256'))
+                        or not 0 <= value['stamp'] - previous[1]['stamp'] <= .25):
+                    self.pose_window.clear()
+                if pose and value.get('state') == 'tracking':
+                    if not self.pose_window or self.pose_window[-1][0] != value['stamp']:
+                        self.pose_window.append((value['stamp'], pose['x'], pose['y']))
             if key == 'raw':
                 self._capture_button_presses(value, now)
             self.samples[key] = (now, copy.deepcopy(value))
@@ -68,7 +80,10 @@ class Cache:
                 return None
             received, value = found
             age = max(0.0, time.monotonic() - received)
-            return {**copy.deepcopy(value), 'age_s': age, 'stale': age > self.fresh_s}
+            result = {**copy.deepcopy(value), 'age_s': age, 'stale': age > self.fresh_s}
+            if key == 'localization' and self.pose_window:
+                result['trail'] = list(self.pose_window)
+            return result
 
     def input_status(self):
         with self.lock:

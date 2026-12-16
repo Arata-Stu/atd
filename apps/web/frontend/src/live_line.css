@@ -1,0 +1,10 @@
+.modal:has(.live-line-grid) {width: min(1160px, 96vw);}
+.live-line-grid {display:grid; grid-template-columns:minmax(0,1fr) 300px; gap:22px; font-size:12px;}
+.live-line-grid .map-canvas-stage {height:clamp(280px,48vh,560px); margin:12px 0; border:1px solid var(--line); border-radius:8px;}
+.live-line-grid fieldset {border:0; padding:0; min-width:0; max-height:60vh; overflow:auto;}
+.live-line-grid .field, .live-line-grid button {margin-bottom:10px;}
+.live-line-grid p {line-height:1.65; color:#546c61; margin:8px 0;}
+.live-line-grid .line-error {color:#a53217;}
+.line-section {display:grid; grid-template-columns:repeat(3,minmax(0,1fr)) auto;gap:6px;}
+.line-section input {min-width:0; width:100%;}
+@media(max-width:840px){.live-line-grid {grid-template-columns:1fr;}}

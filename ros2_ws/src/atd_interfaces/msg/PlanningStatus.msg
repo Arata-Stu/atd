@@ -7,6 +7,8 @@ string session_id
 uint32 epoch
 # raceline, centerline, custom
 string line
+# 起動地図は空文字。ライブ編集後は受理した版を制御側と照合する。
+string line_revision
 float64 validity_s
 bool valid
 string reason

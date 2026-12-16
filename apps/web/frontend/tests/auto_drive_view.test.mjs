@@ -93,3 +93,15 @@ test('通信断、欠測、追跡世代、操作元、基板の交代を超え�
   const changed={...row(30.04),source:'propo'}, swapped=row(30.06); swapped.board.serial='PICO-B';
   assert.deepEqual(autoSegments([row(30),row(30.02),changed,swapped],'board_servo',30.1).map(a=>a.length),[2,1,1]);
 });
+
+test('短い欠測の表示だけを補い、操作元・現在値や別の走行状態に使わない', async () => {
+  const {displaySamples} = await import('../src/auto_drive_view.ts');
+  const gap = {...current, stamp_s:10.2, board:null, command:null, speed:null};
+  const snap = {...data, now_s:10.2, current:gap, history:[current,gap]};
+  assert.equal(autoReadout(snap,0).command,null);
+  assert.equal(displaySamples(snap,0).command,current.command);
+  assert.equal(displaySamples(snap,0).source,'unknown');
+  assert.equal(displaySamples(snap,.9).board,null);
+  assert.equal(displaySamples({...snap,current:{...gap,state:'propo'}},0).command,null);
+  assert.equal(displaySamples(snap,Infinity).speed,null);
+});

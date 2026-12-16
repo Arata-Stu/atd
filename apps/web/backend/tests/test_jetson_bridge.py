@@ -53,22 +53,19 @@ for line in sys.stdin:
             self.assertEqual(run.call_count, 1)
 
     def test_strict_ssh_and_identity_checked_without_dds(self):
-        def run(argv, **kwargs):
-            body = json.loads(kwargs['input'])
-            self.assertIn('StrictHostKeyChecking=yes', argv)
-            self.assertIn('BatchMode=yes', argv)
-            self.assertEqual(body['path'], '/live/status')
-            return subprocess.CompletedProcess(argv, 0, json.dumps({
-                'identity': {'schema': 'atd.web_bridge.v1', 'instance_id': 'test'},
-                'request_id': body['nonce'], 'data': {'pose': None}}), '')
-        with patch('atd_api.jetson_bridge.subprocess.run', side_effect=run):
-            self.assertTrue(request(self.connection, '/live/status')['connected'])
+        with patch('atd_api.jetson_bridge._live.read') as read:
+            request(self.connection, '/live/status')
+            command, port, nonce = read.call_args.args
+            self.assertIn('StrictHostKeyChecking=yes', command)
+            self.assertIn('BatchMode=yes', command)
+            self.assertIn('-C', command)
+            self.assertTrue(nonce)
 
     def test_wrong_identity_and_injection_host_refused(self):
         with patch('atd_api.jetson_bridge.subprocess.run', return_value=subprocess.CompletedProcess([], 0,
                 json.dumps({'identity': {'schema': 'other'}, 'request_id': 'stale', 'data': {}}), '')):
             with self.assertRaises(BridgeUnavailable):
-                request(self.connection, '/live/status')
+                request(self.connection, '/input/status')
         with patch('atd_api.jetson_bridge.subprocess.run') as run:
             with self.assertRaises(BridgeUnavailable):
                 request({**self.connection, 'host': 'jetson;echo invalid'}, '/live/status')

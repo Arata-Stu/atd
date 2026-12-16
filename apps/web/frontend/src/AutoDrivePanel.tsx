@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
-import { AUTO_HISTORY_S, autoReadout, autoSegments, autoStates, commandLabels, controlSources,
+import { AUTO_HISTORY_S, autoReadout, displaySamples, autoSegments, autoStates, commandLabels, controlSources,
   switchPositions } from './auto_drive_view';
 import type { AutoObservation, AutoSeries } from './auto_drive_view';
 import type { VelocitySeries } from './live_velocity';
@@ -85,9 +85,9 @@ export function AutoDrivePanel({data, enabled, connected, requestStartedAt, capt
   const observed = enabled && connected;
   const timing = captureTiming(data, observed ? roundTripMs ?? null : null);
   const live = autoReadout(data, elapsed);
-  const {refreshIn} = live;
+  const {refreshIn, board, command, speed} = displaySamples(data, elapsed);
   // SSH 経由の観測は採取時刻も表示し、次の応答を待つ間に古くなった項目を明示する。
-  const {state, board, source, command, speed} = autoReadout(data, enabled && connected ? 0 : Infinity);
+  const {state} = autoReadout(data, enabled && connected ? 0 : Infinity);
   useEffect(() => {
     if (refreshIn === null) return;
     const timer = setTimeout(() => refresh(t => t + 1), Math.ceil(refreshIn * 1000) + 1);
@@ -103,7 +103,7 @@ export function AutoDrivePanel({data, enabled, connected, requestStartedAt, capt
   </div>;
   const issue = !enabled ? '表示を一時停止しています。' : !connected ? 'Jetson の観測接続を待っています。'
     : data?.issue || (!data?.publishers ? 'Jetson で autonomous を起動すると観測できます。'
-      : !live.state ? '新しい自動走行状態を待っています。' : '');
+      : !live.state && !state ? '新しい自動走行状態を待っています。' : '');
   return <section className="content-card auto-drive-panel" aria-label="自動走行モニター">
     <header className="card-heading"><h3>自動走行モニター</h3>
       {state && <span>{!capture && <>Jetson 取得 {clockText(data?.now_s)} · </>}{state.map_id} · {LINE_NAMES[state.line]} · 設定上限 {value(state.max_speed_mps,2)} m/s
@@ -121,8 +121,8 @@ export function AutoDrivePanel({data, enabled, connected, requestStartedAt, capt
     <div className="auto-body">
       {showAutoTelemetry && <div className="auto-details">
       {!compact && <dl className="auto-authority">
-        <div><dt>プロポの操作権</dt><dd>{board ? (live.board ? '' : '前回 ') + switchPositions[board.ch3] : '未確認'} <small>{board?.rx_mode_us != null && board.rx_mode_us + ' µs'}</small></dd></div>
-        <div><dt>現在の操作元</dt><dd>{board && !live.board && '前回 '}{controlSources[live.board ? live.source : source]}</dd></div>
+        <div><dt>プロポの操作権</dt><dd>{live.board ? switchPositions[live.board.ch3] : '未確認'} <small>{live.board?.rx_mode_us != null && live.board.rx_mode_us + ' µs'}</small></dd></div>
+        <div><dt>現在の操作元</dt><dd>{controlSources[live.source]}</dd></div>
         <div><dt>自動走行ノード</dt><dd>{state ? (live.state ? '' : '前回 ') + autoStates[state.state] : '未確認'}</dd></div>
       </dl>}
       <div className="auto-readings">

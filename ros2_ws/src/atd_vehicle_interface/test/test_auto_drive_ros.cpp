@@ -214,6 +214,10 @@ void test_atomic_tuning(const Assets & assets)
   require(driver->describe_parameter("launch_speed_cap_mps").read_only, "initial cap is mutable");
   require(driver->get_parameter("launch_speed_cap_mps").as_double() == .5, "initial cap differs");
   const rclcpp::Parameter line("line", "centerline");
+  require(driver->describe_parameter("drive_session").read_only, "drive session is mutable");
+  const auto bad_edit = driver->set_parameters_atomically({line, rclcpp::Parameter("live_line", "{}")});
+  require(!bad_edit.successful && driver->get_parameter("line").as_string() == "raceline" &&
+    driver->get_parameter("live_line").as_string().empty(), "invalid edit replaced the original line");
   const auto invalid = driver->set_parameters_atomically({line, rclcpp::Parameter("max_lookahead_m", 20.)});
   require(!invalid.successful && driver->get_parameter("line").as_string() == "raceline", "bad tuning was applied");
   const auto good = driver->set_parameters_atomically({line, rclcpp::Parameter("max_speed_mps", .4)});

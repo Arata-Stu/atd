@@ -493,6 +493,8 @@ class BridgeNode(ObservationNode):
         client = self.client(node)
         if names is None:
             names = self.wait(client.call('list_parameters', prefixes=[], depth=0)).result.names
+            if node == '/atd_auto_drive':
+                names = [n for n in names if n != 'live_line']
             if len(names) > 512:
                 raise ValueError('Parameter count exceeds 512')
         elif (not isinstance(names, list) or not 1 <= len(names) <= 64
@@ -658,6 +660,51 @@ class BridgeNode(ObservationNode):
         if sample:
             self.cache.put('gazebo_hold', sample)
 
+    def live_line(self, body):
+        from uuid import uuid4
+        node = '/atd_auto_drive'
+        if not self.settings.get('drive_tuning') or body.get('instance_id') != self.identity['instance_id']:
+            raise ValueError('地図走行の接続先を確認してください')
+
+        def read():
+            params = self.parameters(node, ['drive_session', 'line', 'live_line'])
+            values = {p['name']: p['value'] for p in params['items']}
+            if not values['drive_session'] or values['live_line'] is None:
+                raise ValueError('ライブ編集対応の Jetson ノードを起動してください')
+            edit = json.loads(values['live_line'] or '{}')
+            return dict(session=values['drive_session'], line=values['line'], revision=edit.get('revision', ''),
+                        overlay=edit.get('document'), kind=edit.get('kind'))
+
+        before = read()
+        key = (before['session'], before['revision'], before['line'])
+        previous = getattr(self, '_line_previous', None)
+        revert = previous[1] if previous and previous[0] == key else None
+        action = body.get('action')
+        if action == 'read':
+            return dict(before, can_rollback=revert is not None)
+        if action not in ('apply', 'rollback') or key != (body.get('session'), body.get('expected'), body.get('previous_line')):
+            raise ValueError('走行ノードまたはラインが変更されました。再取得してください')
+        candidate = revert if action == 'rollback' else body
+        if not candidate or candidate.get('line') not in ('custom', 'centerline', 'raceline'):
+            raise ValueError('適用できるラインがありません')
+        edit = {k: body[k] for k in ('session', 'expected', 'previous_line', 'map_id', 'map_sha256', 'hdmap_sha256')}
+        edit['revision'] = uuid4().hex
+        if candidate.get('overlay') is not None:
+            edit.update(document=candidate['overlay'], kind=candidate['kind'])
+        elif action == 'apply':
+            raise ValueError('候補が空です')
+        raw = json.dumps(edit, separators=(',', ':'), allow_nan=False)
+        params = [Parameter('line', value=candidate['line']).to_parameter_msg(),
+                  Parameter('live_line', value=raw).to_parameter_msg()]
+        result = self.wait(self.client(node).call('set_parameters_atomically', parameters=params)).result
+        if not result.successful:
+            raise ValueError(result.reason or 'ライン更新が拒否されました')
+        self._line_previous = ((before['session'], edit['revision'], candidate['line']), before)
+        after = read()
+        if (after['session'], after['revision'], after['line']) != self._line_previous[0]:
+            raise ValueError('反映後の版を確認できません。再取得してください')
+        return dict(after, can_rollback=True)
+
     def dispatch(self, path, method, body):
         if path == '/live/monitoring/status' and method == 'GET':
             from .monitor_archive import status
@@ -675,6 +722,8 @@ class BridgeNode(ObservationNode):
                     raise ValueError('Gazebo bridge はライブ表示とシミュレーターのパラメータに対応します')
                 if path == '/live/parameters' and 'values' in body and body.get('instance_id') != self.identity['instance_id']:
                     raise ValueError('Gazebo の試行が切り替わりました。再接続して設定を取得してください')
+            if path == '/live/line' and method == 'POST':
+                return self.live_line(body)
             tuning_vehicle = (not simulation and path == '/live/parameters' and body.get('node') == '/atd_auto_drive'
                               and 'values' in body)
             if (tuning_vehicle or path.startswith(('/teleop/', '/propo/', '/vehicle/'))) and method in ('PUT', 'POST'):
@@ -902,6 +951,8 @@ def handler(node):
                     raise ValueError('SSH adapter request identity required')
                 length = int(self.headers.get('Content-Length', '0'))
                 limit = 262144 if self.path in ('/live/speed-table', '/vehicle/drive-files') else 65536
+                if self.path == '/live/line':
+                    limit = 786432
                 if not 0 <= length <= limit:
                     raise ValueError('Request too large')
                 if self.command != 'GET' and self.headers.get('Content-Type') != 'application/json':

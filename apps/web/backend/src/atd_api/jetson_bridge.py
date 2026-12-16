@@ -47,6 +47,7 @@ if type(port) is not int or not 1024 <= port <= 65535:
 path = request['path']
 allowed = {
     '/setup/progress': ('GET',),
+    '/live/line': ('POST',),
     '/live/ftg-tuning': ('POST',),
     '/live/status': ('GET',), '/live/parameters': ('POST',), '/live/speed-table': ('PUT',),
     '/input/status': ('GET',), '/input/profile': ('GET', 'PUT'),
@@ -86,7 +87,7 @@ STATUS_READER = r'''
 import http.client, json, sys
 port = int(sys.argv[1])
 path = sys.argv[2]
-if path not in ('/propo/status', '/live/monitoring/status'):
+if path not in ('/propo/status', '/live/monitoring/status', '/live/status'):
     raise ValueError('Invalid status path')
 for line in sys.stdin:
     nonce = line.strip()
@@ -180,6 +181,8 @@ class _StatusSession:
 
 _propo = _StatusSession('/propo/status')
 _monitoring = _StatusSession('/live/monitoring/status')
+_live = _StatusSession('/live/status')
+atexit.register(_live.close)
 atexit.register(_propo.close)
 atexit.register(_monitoring.close)
 
@@ -203,6 +206,8 @@ def request(connection: dict, path: str, method: str = 'GET', body: dict | None 
     command.extend(['-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes',
                     '-o', 'ConnectTimeout=5', '-o', 'ServerAliveInterval=5',
                     '-o', 'ServerAliveCountMax=1', '-p', str(port), f'{user}@{host}'])
+    if path == '/live/status' and method == 'GET' and body is None:
+        return _live.read(command, bridge_port, nonce)
     if path == '/propo/status' and method == 'GET' and body is None:
         return _propo.read(command, bridge_port, nonce)
     if path == '/live/monitoring/status' and method == 'GET' and body is None:

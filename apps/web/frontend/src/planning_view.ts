@@ -12,6 +12,7 @@ export interface PlanFrame {
   vehicle_pose: PlanPose | null; trajectory: Point[]; trajectory_speeds_mps: number[];
 }
 export interface LivePlan extends PlanFrame {
+  line_revision?: string;
   map_id: string; map_sha256: string; hdmap_sha256: string; session_id: string; epoch: number;
   line: LineKind; stamp: number; remaining_s: number; stale: boolean;
 }

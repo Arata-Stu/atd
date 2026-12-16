@@ -44,7 +44,8 @@ class VehicleRoutesTests(unittest.TestCase):
         return self.node.dispatch(path, method, {'instance_id': 'vehicle-target', **(body or {})})
 
     def test_ftg_tuning_keeps_trial_and_disk_separate_from_control(self):
-        from atd_web_bridge import ftg_tuning
+        # fake_node_module が読み込んだインスタンスを直接差し替え、実車設定への保存を防ぐ。
+        ftg_tuning = self.module.ftg_tuning
         current = [55, 55, 350, 21, 35]
         draft = [30, 55, 150, 41, 20]
         node = self.node

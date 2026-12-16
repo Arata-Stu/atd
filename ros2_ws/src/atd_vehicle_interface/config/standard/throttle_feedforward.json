@@ -1,0 +1,134 @@
+{
+  "schema": "atd.throttle_feedforward.v2",
+  "usable": true,
+  "input_unit": "m/s",
+  "output_unit": "normalized_throttle",
+  "interpolation": "linear",
+  "extrapolation": "none",
+  "direction": "decreasing",
+  "run_id": "2026-12-16-th-st-rpm",
+  "bag": "01-01/09-06/calibration_ir12-640x480-90Hz_accel-200Hz_gyro-400Hz_pico_ekf",
+  "speed_min_mps": 0.7034,
+  "speed_max_mps": 6.99321,
+  "points": [
+    {
+      "speed_mps": 0.7034,
+      "throttle_raw": 938,
+      "throttle": 0.096
+    },
+    {
+      "speed_mps": 1.32407,
+      "throttle_raw": 895,
+      "throttle": 0.148
+    },
+    {
+      "speed_mps": 1.86191,
+      "throttle_raw": 853,
+      "throttle": 0.196
+    },
+    {
+      "speed_mps": 2.35854,
+      "throttle_raw": 810,
+      "throttle": 0.248
+    },
+    {
+      "speed_mps": 2.83971,
+      "throttle_raw": 767,
+      "throttle": 0.298
+    },
+    {
+      "speed_mps": 3.2273,
+      "throttle_raw": 725,
+      "throttle": 0.348
+    },
+    {
+      "speed_mps": 3.64107,
+      "throttle_raw": 682,
+      "throttle": 0.398
+    },
+    {
+      "speed_mps": 3.9308,
+      "throttle_raw": 639,
+      "throttle": 0.448
+    },
+    {
+      "speed_mps": 4.26151,
+      "throttle_raw": 597,
+      "throttle": 0.498
+    },
+    {
+      "speed_mps": 6.99321,
+      "throttle_raw": 170,
+      "throttle": 1.0
+    }
+  ],
+  "source": {
+    "th": {
+      "bag": "01-01/09-06/calibration_ir12-640x480-90Hz_accel-200Hz_gyro-400Hz_pico_ekf",
+      "metadata_sha256": "1b30e18bd4eedc33ad4f74c912eb56c94080cfa018ce2d6cd756119f16d542d8"
+    },
+    "steer": {
+      "bag": "01-01/09-13/calibration_ir12-640x480-90Hz_accel-200Hz_gyro-400Hz_pico_ekf_02",
+      "metadata_sha256": "5219e5264f15aa046c47cd1714570072753f4f41b45e547a4fb9847c8fe4f729"
+    },
+    "wheelbase_m": 0.257,
+    "rpm_pulses_per_meter": 40.22222222222222,
+    "speed_reference": "median_rpm_speed_mps",
+    "window_s": 0.6,
+    "window_step_s": 0.15,
+    "settling_s": 1.4,
+    "full_throttle_source": "steer"
+  },
+  "normalization": {
+    "source_proposal_sha256": "5b062561fe527c1b2d4d468b01b9473e091e95227547e6aed64f94bf58e8437d",
+    "neutral_us": 1500,
+    "forward_us": 1000,
+    "forward_throttle": [
+      {
+        "ch2_raw": 170,
+        "esc_us": 1000
+      },
+      {
+        "ch2_raw": 597,
+        "esc_us": 1251
+      },
+      {
+        "ch2_raw": 639,
+        "esc_us": 1276
+      },
+      {
+        "ch2_raw": 682,
+        "esc_us": 1301
+      },
+      {
+        "ch2_raw": 725,
+        "esc_us": 1326
+      },
+      {
+        "ch2_raw": 767,
+        "esc_us": 1351
+      },
+      {
+        "ch2_raw": 810,
+        "esc_us": 1376
+      },
+      {
+        "ch2_raw": 853,
+        "esc_us": 1402
+      },
+      {
+        "ch2_raw": 895,
+        "esc_us": 1426
+      },
+      {
+        "ch2_raw": 938,
+        "esc_us": 1452
+      },
+      {
+        "ch2_raw": 1023,
+        "esc_us": 1500
+      }
+    ]
+  },
+  "proposal_sha256": "e31ae0f25f5b41df975a4420cac85a40f9527cb0518fa58302d8732f491a722b"
+}

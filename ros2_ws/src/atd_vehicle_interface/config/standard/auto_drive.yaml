@@ -1,0 +1,15 @@
+schema: atd.auto_drive.v1
+steering:
+  - {angle_deg: -21.802, servo_us: 2000}
+  - {angle_deg: -18.185, servo_us: 1767}
+  - {angle_deg: -9.637, servo_us: 1667}
+  - {angle_deg: 0.0, servo_us: 1518}
+  - {angle_deg: 9.267, servo_us: 1369}
+  - {angle_deg: 15.375, servo_us: 1269}
+  - {angle_deg: 21.008, servo_us: 1018}
+throttle:
+  reference_forward_us: 1000
+  start_min: 0.032
+  sustain_min: 0.032
+brake_level: 1.0
+brake_hold_s: 0.35

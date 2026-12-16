@@ -1,3 +1,4 @@
+import hashlib
 import json
 import math
 from pathlib import Path
@@ -6,8 +7,32 @@ from types import SimpleNamespace
 import pytest
 import yaml
 
-from atd_control.speed import FeedforwardTable
+from atd_control.speed import FeedforwardTable, MAP_DRIVE_DEFAULT_SPEED_MPS
 from atd_vehicle_interface.auto_calibration import AutoCalibration, load_calibration
+
+
+def test_standard_vehicle_tables():
+    root = Path(__file__).resolve().parents[1] / 'config/standard'
+    ff_path = root / 'throttle_feedforward.json'
+    cal = load_calibration(root / 'auto_drive.yaml', ff_path)
+    table = cal.table
+    doc = json.loads(ff_path.read_text())
+    digest = doc.pop('proposal_sha256')
+    payload = json.dumps(doc, sort_keys=True, separators=(',', ':')).encode()
+    assert digest == hashlib.sha256(payload).hexdigest()
+    assert table.normalized and len(table.speeds) == 10
+    assert table.interpolate(.7) is None and table.interpolate(7.) is None
+    assert table.interpolate(MAP_DRIVE_DEFAULT_SPEED_MPS) is not None
+    assert cal.minimum == (.032, .032)
+    ff = table.interpolate(5.)
+    assert ff == pytest.approx(.6337110883)
+    msg = SimpleNamespace(valid=True, has_speeds=True, normalized=True, calibration_run_id=table.run_id,
+                          proposal_sha256=digest, target_speed_mps=5., feedforward_throttle=ff,
+                          calculated_throttle=ff)
+    for angle, pwm in [(-21.802, 2000), (0., 1518), (21.008, 1018)]:
+        steering, drive = cal.commands(math.radians(angle), msg, max_speed_mps=5., straight_us=1518)
+        assert 1500 + 500 * steering == pytest.approx(pwm)
+        assert drive == pytest.approx(ff)
 
 
 def feedforward(increasing=False):

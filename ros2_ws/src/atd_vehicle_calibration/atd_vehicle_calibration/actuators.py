@@ -40,6 +40,86 @@ def _limit(points):
     return [points[round(i * (len(points) - 1) / (MAX_POINTS - 1))] for i in range(MAX_POINTS)]
 
 
+def _motion(samples):
+    # VO must agree over the whole window. RPM edges may occur without motion.
+    if len(samples) < 3 or samples[-1]['stamp'] - samples[0]['stamp'] < .25:
+        return None
+    speeds = [row['vo_vx_mps'] for row in samples]
+    if max(map(abs, speeds)) <= .03:
+        return 'stopped'
+    if min(speeds) > .05 and max(speeds) - min(speeds) <= .05:
+        return 'moving'
+    return None
+
+
+def _minimum_trials(rows):
+    """Compare adjacent held PWM levels, leaving unobserved boundaries unset."""
+    trials = defaultdict(list)
+    previous, held = [], []
+
+    def observe():
+        if not previous or not held or held[-1]['stamp'] - held[0]['stamp'] < 1.:
+            return
+        old, esc = previous[-1]['esc_us'], held[0]['esc_us']
+        if (not 1000 <= esc < 1500 or old > 1500 or old == esc or
+                len({r['pwm_stamp'] for r in held}) < MIN_REPORTS):
+            return
+        before = [r for r in previous if r['stamp'] >= previous[-1]['stamp'] - .4]
+        initial = _motion(before)
+        if initial == 'stopped' and old > esc:
+            kind = 'start'
+        elif initial == 'moving' and old < esc:
+            kind = 'sustain'
+        else:
+            return
+        tail = [r for r in held if r['stamp'] >= held[-1]['stamp'] - .5]
+        outcome = _motion(tail)
+        if outcome is None:
+            return
+        first, last = held[0].get('rpm_edges'), held[-1].get('rpm_edges')
+        edges = last - first if first is not None and last is not None and last >= first else None
+        gyros = [abs(r['imu_gyro_z_rps']) for r in held if r['imu_gyro_z_rps'] is not None]
+        trials[kind, esc].append((outcome, median(r['vo_vx_mps'] for r in tail),
+                                  edges, max(gyros, default=None)))
+
+    for row in rows:
+        if (not row['valid'] or abs(row['vo_yaw_rate_rps']) > .15 or
+                abs(row['imu_gyro_z_rps'] or 0.) > .15):
+            observe()
+            previous, held = [], []
+            continue
+        if row['esc_us'] is None:
+            continue  # Both sides of a PWM change must have matching reports.
+        if held:
+            gap = row['stamp'] - held[-1]['stamp']
+            same = row['esc_us'] == held[-1]['esc_us']
+            continuous = row['segment'] == held[-1]['segment'] and 0 < gap <= (.11 if same else .16)
+            if not continuous or not same:
+                observe()
+                previous, held = held if continuous else [], []
+        held.append(row)
+    observe()
+
+    def typical(values):
+        measured = [v for v in values if v is not None]
+        return round(median(measured), 3) if measured else None
+
+    points = {}
+    for (kind, esc), samples in sorted(trials.items()):
+        outcomes, speeds, edges, gyros = zip(*samples)
+        points[kind, esc] = dict(kind=kind, esc_us=esc, moving=outcomes.count('moving'),
+                                 stopped=outcomes.count('stopped'), speed_mps=typical(speeds),
+                                 rpm_edges=typical(edges), peak_gyro_rps=typical(gyros))
+    result = dict(points=list(points.values()), start_us=None, sustain_us=None)
+    for (kind, esc), point in points.items():
+        weaker = points.get((kind, esc + 1))
+        if (point['moving'] >= 2 and not point['stopped'] and weaker and
+                weaker['stopped'] >= 2 and not weaker['moving'] and
+                not any(p['moving'] for (k, us), p in points.items() if k == kind and us > esc)):
+            result[kind + '_us'] = esc
+    return result
+
+
 def candidates(rows, reports, wheelbase, min_speed):
     steer, throttle = defaultdict(dict), defaultdict(dict)
     serials = {row['pwm_serial'] for row in rows if row['pwm_serial'] and
@@ -89,4 +169,4 @@ def candidates(rows, reports, wheelbase, min_speed):
     forward = _limit(sorted(forward, key=lambda point: point['ch2_raw']))
     status = 'missing_pwm' if not reports else 'no_matching_samples' if not (steering or forward) else 'available'
     return dict(steering=steering, forward_throttle=forward, status=status, wheelbase_m=wheelbase,
-                pico_serial=next(iter(serials), None))
+                pico_serial=next(iter(serials), None), minimum_throttle=_minimum_trials(rows))

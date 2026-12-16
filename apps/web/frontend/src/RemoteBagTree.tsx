@@ -112,6 +112,10 @@ export function RemoteBagTree({ enabled, canReceive, selected, load, onSelect, o
                 <Icon name="folder" size={16}/><strong>{entry.name}</strong>
               </button>
             </div>}
+            {!relative && !entry.is_bag && /^01-01(?:_(?:boot|session)-.+)?$/.test(entry.name) &&
+              <p className="remote-tree-note">{entry.name === '01-01'
+                ? '日付要確認 · 時計の未同期で複数日の記録が混在している可能性があります。'
+                : '日付要確認 · ' + (entry.name.startsWith('01-01_boot-') ? 'Jetson の起動別' : '録画プロセス別') + 'に保存しています。'}</p>}
             {!entry.is_bag && open && <div className="remote-tree-branch">{branch(entry.relative)}</div>}
           </li>;
         })}

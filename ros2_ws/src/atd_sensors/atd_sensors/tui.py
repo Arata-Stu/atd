@@ -11,6 +11,8 @@ from . import probe
 from .profile import DEFAULT_PATH, OVERRIDE_ARGUMENTS, STREAMS, VIDEO, load, mode, save, with_overrides
 
 
+EMITTER_MODES = {'false': 'OFF（既定）', 'true': 'ON', 'alternating': '交互（左右IR・Depth 各30 Hz）'}
+
 RECORDING_PROFILES = {
     'mapping': 'mapping（地図作成、左右 IR 必須）',
     'calibration': 'calibration（車両校正、左右 IR・加速度・ジャイロ・Pico 必須）',
@@ -141,6 +143,8 @@ def main(argv=None):
     settings['serial'] = device['serial']
     recording_profiles = {}
     recording_profile = values.get('recording_profile', 'mapping')
+    emitter = values.get('camera_emitter', 'false')
+    emitter_overrides = {}
     recording_overrides = {}
     if args.bringup_profile == 'manual' and values.get('recording', 'true').strip().lower() not in ('0', 'false'):
         recording_profiles = RECORDING_PROFILES.copy()
@@ -157,6 +161,8 @@ def main(argv=None):
         if recording_profiles:
             label = recording_profiles.get(recording_profile, recording_profile)
             choices.append(('recording_profile', f'記録プロファイル: {label}'))
+        if args.bringup_profile == 'manual':
+            choices.append(('camera_emitter', f'IR エミッター（今回のみ）: {EMITTER_MODES[emitter]}'))
         for key in STREAMS:
             value = settings['streams'][key]
             numbers = mode(value) if key in VIDEO else (value['fps'],)
@@ -172,6 +178,12 @@ def main(argv=None):
             if selected == 'device':
                 device = select_device(available)
                 settings['serial'] = device['serial']
+            elif selected == 'camera_emitter':
+                try:
+                    emitter = choose('IR エミッター（今回のみ）', list(EMITTER_MODES.items()))
+                except Cancelled:
+                    continue
+                emitter_overrides['camera_emitter'] = emitter
             elif selected == 'recording_profile':
                 try:
                     profile = choose('記録プロファイル', list(recording_profiles.items()))
@@ -199,7 +211,7 @@ def main(argv=None):
                 if selected == 'save':
                     return 0
                 command = ['ros2', 'launch', 'atd_bringup', args.bringup_profile + '.launch.py',
-                           *launch_arguments(forwarded, path, **recording_overrides)]
+                           *launch_arguments(forwarded, path, **recording_overrides, **emitter_overrides)]
                 os.execvp(command[0], command)
         except Cancelled:
             return 0

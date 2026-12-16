@@ -78,6 +78,8 @@ CSV の `vo_vx_mps` は前進正・後退負の後輪軸縦速度。除外され
 
 bag に `/vehicle/joy_drive/status` がある場合は、`analysis.actuator_candidates` に等価舵角とサーボ PWM、CH2 raw と ESC PWM の候補も保存する。同じ Pico のプロポ経路で、入力・VO 時刻を挟む近接報告の PWM が一致した持続区間から求める。候補には独立した基板報告の件数が付き、操舵候補には実測ホイールベースが必要。ESC の停止試験は別に扱う。
 
+`analysis.actuator_candidates.minimum_throttle` は直進時の発進・維持の試行を分けて集計する。停止から強める試行と前進中に弱める試行を対象に、変更後の同一 ESC PWM が 1 秒以上、独立報告が 3 件以上の区間を使う。変更前 0.4 秒と終端 0.5 秒の VO 速度を調べ、絶対値 0.03 m/s 以下を停止、0.05 m/s 超で変動幅 0.05 m/s 以下を前進とする。旋回は VO・利用可能な IMU gyro Z の絶対値 0.15 rad/s 超で除外する。RPM パルス増分は補助表示用。1 µs 弱い側で停止、強い側で前進を各 2 回以上確認し、同じ PWM で判定が割れず、それより弱い側で前進がなければ候補とする。惰行や VO の誤差があり得るため、候補は実測と照合して手動で採用する。
+
 各区間・表に標本数と統計量を残し、空のセルは未知として保持する。加速／減速／定常／低速、左／右／直進の区間分けと、入力が安定したかは解析閾値による分類であり、ESC の前進・制動・後退モードを測定した結果ではない。
 
 別の bag で検証する場合は、その bag・姿勢を指定したコマンドに `--reference-summary '/data/results/runs/vehicle_calibration/<基準run>/summary.json'` を追加する。
@@ -90,6 +92,7 @@ bag に `/vehicle/joy_drive/status` がある場合は、`analysis.actuator_cand
 | --- | --- |
 | `stamp`, `motion_valid`, `valid`, `reason` | 元の運動推定時刻、運動量の可否、応答集計への採用可否、除外理由 |
 | `segment`, `motion_segment`, `pico_segment` | 対応付け・VO・Pico の連続区間 |
+| `rpm_edges` | 同期した Pico の RPM 累積パルス数。取得できない場合は空欄 |
 | `steering_raw`, `throttle_raw`, `pico_age_s` | 直前のプロポ受信値と、運動時刻との差 |
 | `pwm_stamp`, `pwm_serial`, `servo_us`, `esc_us` | 照合した最初の CDC0 報告時刻、Pico シリアル、出力報告のパルス幅 [µs] |
 | `vo_vx_mps`, `vo_ax_mps2`, `vo_yaw_rate_rps` | 後輪軸中心の符号付き縦速度、運動学的縦加速度、body angular velocity Z |

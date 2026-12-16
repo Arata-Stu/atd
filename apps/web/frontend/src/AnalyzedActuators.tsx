@@ -3,7 +3,41 @@ import { api } from './api';
 
 export type MeasurementPoint = [string, string];
 type Candidate = {input: number; output: number; samples: number};
+type MinimumTrials = {
+  start_us: number | null; sustain_us: number | null;
+  points: {kind: 'start' | 'sustain'; esc_us: number; moving: number; stopped: number;
+    speed_mps: number; rpm_edges: number | null; peak_gyro_rps: number | null}[];
+};
+type ApplyMinimum = (kind: 'startUs' | 'sustainUs', us: number) => void;
+
+function MinimumCandidates({trials, apply}: {trials?: MinimumTrials; apply: ApplyMinimum}) {
+  const [message, setMessage] = useState('');
+  if (!trials) return <p>発進・維持の判定には、保存済みの VO 軌跡で元の bag を再解析してください。</p>;
+  if (!trials.points.length) return <p>発進・維持を判定できる直進区間がありません。下の校正欄で手入力できます。</p>;
+  return <div className="auto-calibration-candidate">
+    <h4>発進と走行維持の記録</h4>
+    <p>同じ PWM を 1 秒以上保持した直進区間の終盤を VO で判定します。速度・RPM パルス増分・最大絶対ヨーレートは試行間の中央値です。</p>
+    <div className="auto-ff-scroll"><table aria-label="発進と走行維持の記録">
+      <thead><tr><th>試験</th><th>µs</th><th>前進</th><th>停止</th><th>VO [m/s]</th><th>RPM パルス</th><th>IMU [rad/s]</th></tr></thead>
+      <tbody>{trials.points.map(p => <tr key={p.kind + p.esc_us}>
+        <td>{p.kind === 'start' ? '発進' : '維持'}</td><td>{p.esc_us}</td><td>{p.moving} 回</td><td>{p.stopped} 回</td>
+        <td>{p.speed_mps.toFixed(3)}</td><td>{p.rpm_edges ?? '—'}</td><td>{p.peak_gyro_rps ?? '—'}</td>
+      </tr>)}</tbody>
+    </table></div>
+    <p>1 µs 差で前進と停止を各 2 回以上確認した場合に候補を表示します。惰性や VO の誤差があるため、実測と計測時の前進端を確認して採用してください。</p>
+    <div className="button-row wrapping">
+      {([['発進', 'startUs', trials.start_us], ['維持', 'sustainUs', trials.sustain_us]] as const).map(([label, key, us]) =>
+        us == null ? <p key={key}>{label}下限は判定保留</p> :
+          <button type="button" key={key} className="button small" onClick={() => {
+            apply(key, us); setMessage(label + '下限に ' + us + ' µs を入力しました。');
+          }}>{label}候補 {us} µs を入力</button>)}
+    </div>
+    <p role="status">{message}</p>
+  </div>;
+}
+
 type Proposal = {
+  minimum_throttle?: MinimumTrials;
   status: string; bag: string; pico_serial?: string | null; wheelbase_m: number | null;
   steering: {angle_deg: number; servo_us: number; samples: number}[];
   forward_throttle: {ch2_raw: number; esc_us: number; samples: number}[];
@@ -34,7 +68,8 @@ function CandidateTable({title, inputLabel, outputLabel, candidates, onApply}: {
   </div>;
 }
 
-export function AnalyzedActuators({runId, onApply}: {
+export function AnalyzedActuators({runId, onApply, onMinimum}: {
+  onMinimum: ApplyMinimum;
   runId: string; onApply: (kind: 'steering' | 'throttle', points: MeasurementPoint[]) => string;
 }) {
   const [data, setData] = useState<Proposal | null>(null);
@@ -57,6 +92,8 @@ export function AnalyzedActuators({runId, onApply}: {
     {error ? <p role="alert">{error}</p> : !data ? <p role="status">候補を読み込み中…</p> : <>
       <p>{data.bag}{data.pico_serial && ` · Pico ${data.pico_serial}`}</p>
       {messages[data.status] && <p>{messages[data.status]}</p>}
+      {(data.status === 'available' || data.status === 'no_matching_samples') &&
+        <MinimumCandidates trials={data.minimum_throttle} apply={onMinimum}/>}
       {data.wheelbase_m === null && data.status !== 'older_report' &&
         <p>操舵候補には実測ホイールベースが必要です。必要なら元の bag をその値で再解析してください。</p>}
       {data.status === 'available' && <>

@@ -107,7 +107,7 @@ Jetson で `./scripts/build.sh --packages-up-to atd_bringup` を実行し、Note
 
 ### FTG の低速走行
 
-Jetson で `./scripts/build.sh --packages-up-to atd_bringup` の後、`./scripts/bringup.sh ftg-drive` を実行する。対話起動では目標車速 [m/s] と前進スロットル上限（正規化値）を入力する。非対話起動では `ftg_target_speed_mps:=値` と `ftg_throttle_max:=値` を両方指定する。入力範囲は速度が 0 超〜1 m/s、スロットル上限が 0.002〜1。上限は実機で確認した値を使う。
+Jetson で `./scripts/build.sh --packages-up-to atd_bringup` の後、`./scripts/bringup.sh ftg-drive` を実行する。対話起動では目標車速 [m/s] と前進スロットル上限（正規化値）を入力する。非対話起動では `ftg_target_speed_mps:=値` と `ftg_throttle_max:=値` を両方指定する。入力範囲は速度が 0 超〜1 m/s、スロットル上限が 0.002〜1。上限は実機で確認した値を使う。0.002 刻みで切り下げた上限が `auto_drive.yaml` の発進下限（既定 0.032）を下回ると、走行ノードの起動を拒否する。
 
 `ftg_config` の既定は `/data/results/runs/vehicle/ftg.yaml`。`depth_ftg` の `ros__parameters` に実測の `wheelbase`、`vehicle_length`、`vehicle_width`、`rear_axle_to_rear`、`rear_axle_height`、`body_height` [m]、`steering_limit` [rad]、`speed_tau` [s]、`deceleration` [m/s²] を指定する。`auto_calibration_path` の既定は `/data/results/runs/vehicle/auto_drive.yaml` で、実測の `steering`、`brake_level`、`brake_hold_s` を読み込む。FTG 走行のスロットルは速度誤差の PI 制御で調整するため、前進 CH2 の変換表と速度 FF 表の導入は不要。実車での追従性と停止距離は測定が必要。
 
@@ -130,7 +130,7 @@ cp --update=none /workspaces/atd/ros2_ws/src/atd_bringup/config/ftg.example.yaml
 
 制動の2値は2026年12月11日の ESC 再校正前の VO 速度履歴から推定した。3試行の中で停止距離を長めに見積もる組合せを選んでいる。現在の路面・車両での停止距離の上限は未確認。走行前に同じ制動条件で確認し、条件の異なる車両では実測値を指定する。
 
-プロポ側で起動し、Pico が最初の RPM パルスを検出して新しい車速が得られてから停車する。停止を確認して操作権スイッチを HOST 側に入れると、切替後の有効な進路・車速と Pico の中立がそろってから発進する。入力した目標速度と FTG が計算した速度の小さい方を目標とし、スロットルは入力上限まで緩やかに増やす。未計測の車速は発進条件に使えない。
+プロポ側で起動し、Pico が最初の RPM パルスを検出して新しい車速が得られてから停車する。停止を確認して操作権スイッチを HOST 側に入れると、切替後の有効な進路・車速と Pico の中立がそろってから発進する。入力した目標速度と FTG が計算した速度の小さい方を目標とし、PI 制御の要求を入力上限まで緩やかに増やす。下限未満の間は中立を保ち、初回の前進出力は下限から始める。推定前進速度が 0.05 m/s を超えると発進下限から維持下限に切り替わる。未計測の車速は発進条件に使えない。
 
 標準車両の CH5 は3段式。プロポ側（1300 µs 以下）で停車し、中央を経て HOST 側（1700 µs 以上）へ切り替える。中央で待っても、受信と電源が正常ならプロポ側を確認した記録は残る。中央から起動した場合や HOST から中央に戻した場合は、改めてプロポ側で停車を確認する。2段式で直接切り替える場合にも対応する。
 

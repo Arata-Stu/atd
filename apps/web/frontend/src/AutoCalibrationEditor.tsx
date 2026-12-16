@@ -5,6 +5,7 @@ import { AnalyzedActuators } from './AnalyzedActuators';
 import type { MeasurementPoint } from './AnalyzedActuators';
 import { TableSelect, TablesNotice, useSpeedTables } from './SpeedComparison';
 import { Field, Icon } from './ui';
+import { measuredMinimum, minimumFromPwm, minimumToPwm, type ThrottleMinimum } from './throttle_minimum';
 import './auto_calibration.css';
 
 type Point = MeasurementPoint;
@@ -22,6 +23,7 @@ function downloadText(name: string, value: string, type: string) {
 }
 type PicoSample = {ch2_raw: number; esc_us: number; servo_us: number; serial: string; skew_ms: number};
 type Measurements = {
+  throttle?: ThrottleMinimum;
   steering: {angle_deg: number; servo_us: number}[];
   forward_throttle?: {ch2_raw: number; esc_us: number}[];
   brake_level: number; brake_hold_s: number;
@@ -72,12 +74,13 @@ function JetsonDriveFiles({yaml, table, speedLimit}: {yaml: string; table: strin
   </div>;
 }
 
-type Draft = {
+type Draft = typeof measuredMinimum & {
   steering: Point[]; throttle: Point[]; brakeLevel: string; brakeHold: string;
   table: string; speedLimit: string;
 };
 const DRAFT_KEY = 'atd.auto-drive.calibration.v1';
 const emptyDraft: Draft = {
+  ...measuredMinimum,
   steering: [['', ''], ['0', ''], ['', '']], throttle: [['', ''], ['', '1500']],
   brakeLevel: '', brakeHold: '', table: '', speedLimit: '1.5',
 };
@@ -89,7 +92,9 @@ function readDraft(): Draft {
       value.length >= min && value.length <= 50 && value.every(row => Array.isArray(row) &&
         row.length === 2 && row.every(cell => typeof cell === 'string'));
     if (saved && rows(saved.steering, 3) && rows(saved.throttle, 2) &&
-        ['brakeLevel', 'brakeHold', 'table', 'speedLimit'].every(key => typeof saved[key] === 'string')) return saved;
+        ['brakeLevel', 'brakeHold', 'table', 'speedLimit'].every(key => typeof saved[key] === 'string') &&
+        Object.keys(measuredMinimum).every(key => !(key in saved) || typeof saved[key] === 'string'))
+      return {...measuredMinimum, ...saved};
   } catch { /* The form works with browser storage unavailable. */ }
   return emptyDraft;
 }
@@ -131,6 +136,7 @@ export function AutoCalibrationEditor({measuredWheelbase, analysisRun}: {measure
     }
   }, []);
   const [draft, setDraft] = useState(readDraft);
+  const minimum = minimumFromPwm(draft);
   const [yaml, setYaml] = useState(''), [error, setError] = useState(''), [busy, setBusy] = useState(false);
   const [radius, setRadius] = useState(''), [wheelbase, setWheelbase] = useState<string | null>(null);
   const [side, setSide] = useState('right');
@@ -213,6 +219,7 @@ export function AutoCalibrationEditor({measuredWheelbase, analysisRun}: {measure
       if (file.size > 32768) throw Error('32 KiB 以下の車両校正 YAML を選んでください。');
       const saved = await api<Measurements>('calibration/read-auto-drive', {yaml_text: await file.text()});
       change({
+        ...minimumToPwm(saved.throttle),
         steering: saved.steering.map(p => [String(p.angle_deg), String(p.servo_us)]),
         throttle: saved.forward_throttle?.map(p => [String(p.ch2_raw), String(p.esc_us)]) ?? emptyDraft.throttle,
         brakeLevel: String(saved.brake_level), brakeHold: String(saved.brake_hold_s),
@@ -246,7 +253,9 @@ export function AutoCalibrationEditor({measuredWheelbase, analysisRun}: {measure
     if (busy) return;
     setBusy(true); setError(''); setYaml(''); setCopied(false);
     try {
+      if (!minimum) throw Error('最低発進スロットルの PWM と前進端を確認してください。');
       const result = await api<{yaml: string}>('calibration/auto-drive', {
+        throttle: minimum,
         steering: draft.steering.map(([angleDeg, servoUs]) => ({angle_deg: Number(angleDeg), servo_us: Number(servoUs)})),
         ...(!normalized ? {forward_throttle: forwardPoints()} : {}),
         brake_level: Number(draft.brakeLevel), brake_hold_s: Number(draft.brakeHold),
@@ -269,13 +278,14 @@ export function AutoCalibrationEditor({measuredWheelbase, analysisRun}: {measure
       <fieldset disabled={busy || reading} className="auto-calibration-inputs">
         <details className="calibration-optional">
           <summary>保存済みの車両校正 YAML を読み込む</summary>
-          <p>ファイル選択で操舵・前進・制動の入力欄を置き換えます。FF 表は別途選択してください。</p>
+          <p>ファイル選択で操舵・前進・発進と維持の下限・制動の入力欄を置き換えます。FF 表は別途選択してください。</p>
           <input type="file" accept=".yaml,.yml" aria-label="車両校正 YAML を読み込む" onChange={event => {
             const file = event.target.files?.[0]; event.target.value = '';
             if (file) void loadYaml(file);
           }}/>
         </details>
-        {analysisRun && <AnalyzedActuators key={analysisRun} runId={analysisRun} onApply={importPoints}/>}
+        {analysisRun && <AnalyzedActuators key={analysisRun} runId={analysisRun} onApply={importPoints}
+          onMinimum={(kind, us) => change({[kind]: String(us)})}/>}
         <details className="calibration-optional">
           <summary>実測した旋回半径から舵角を計算</summary>
           <div className="auto-calibration-brake">
@@ -309,6 +319,20 @@ export function AutoCalibrationEditor({measuredWheelbase, analysisRun}: {measure
             <p role="status">{reading ? 'Jetson から取得中…' : inputMessage}</p>
           </div>
         </PointRows>}
+        <fieldset className="auto-calibration-points"><legend>最低発進スロットル校正</legend>
+          <p>中立は 1500 µs です。前進では PWM が小さいほど強くなります。計測時の前進端を使って正規化し、車両校正に保存します。</p>
+          <div className="auto-calibration-brake">
+            {([['startUs', '発進下限'], ['sustainUs', '走行維持下限'], ['forwardUs', '計測時の前進端']] as const).map(([key, label]) =>
+              <Field key={key} label={label + ' [µs]'}><input type="number" min="1000" max="1499" step="1" required
+                value={draft[key]} onChange={e => change({[key]: e.target.value})}/></Field>)}
+          </div>
+          {minimum ? <p role="status">発進 <strong>{minimum.start_min.toFixed(3)}（{(minimum.start_min * 100).toFixed(1)}%）</strong>
+            {'　'}維持 <strong>{minimum.sustain_min.toFixed(3)}（{(minimum.sustain_min * 100).toFixed(1)}%）</strong></p> :
+            <p role="alert">1000 ≤ 前進端 ≤ 発進下限 ≤ 走行維持下限 &lt; 1500 の範囲で、整数の µs を入力してください。</p>}
+          <p>今回の実測では 1484 µs で発進・維持でき、1485 µs では発進せず、走行中も停止しました。床や荷重が変わったら再確認してください。</p>
+          <p>FTG・地図走行の前進要求が下限未満なら中立になります。速度 FF 表やプロポの出力は変わりません。</p>
+          <button type="button" className="button small" onClick={() => change(measuredMinimum)}>実測の既定値に戻す</button>
+        </fieldset>
         <fieldset className="auto-calibration-points"><legend>ブレーキ</legend>
           <p>ESC 試験で低速から後退せず停止できた、連続した一回の制動を入力します。</p>
           <div className="auto-calibration-brake">
@@ -362,7 +386,7 @@ export function AutoCalibrationEditor({measuredWheelbase, analysisRun}: {measure
           <button type="button" className="button" onClick={() => void copy()}>{copied ? 'コピー済み' : 'YAML をコピー'}</button>
         </div>
         {draft.table && <JetsonDriveFiles yaml={yaml} table={draft.table} speedLimit={draft.speedLimit}/>}
-        <p>Jetson コンテナの <code>/data/results/runs/vehicle/auto_drive.yaml</code> に配置すると、次回の地図走行起動時に読み込まれます。</p>
+        <p>Jetson コンテナの <code>/data/results/runs/vehicle/auto_drive.yaml</code> に配置すると、次回の地図走行・FTG 走行起動時に読み込まれます。</p>
       </div>}
     </form>
   </section>;

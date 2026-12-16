@@ -111,7 +111,8 @@ def description(manual=False, localization=False, camera=True, autonomous=False,
                        'ftg_depth_filter', 'ftg_vertical_scan', 'ftg_eye_level', 'ftg_floor_imu')
     actions = [DeclareLaunchArgument(key, default_value=value,
                                      choices=(['true'] if key in ftg_streams else
-                                              ['false', 'true', 'alternating'] if key == 'ftg_emitter' else
+                                              ['false', 'true', 'alternating'] if key == 'ftg_emitter' or
+                                              (manual_camera and key == 'camera_emitter') else
                                               ['false', 'alternating'] if key == 'camera_emitter' else
                                               ['default', 'separate', 'shared'] if key == 'recording_placement' else
                                               ['true', 'false'] if key in boolean_choices else None))

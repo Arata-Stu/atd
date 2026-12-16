@@ -90,6 +90,14 @@ def test_auto_drive_export_checks_measured_points_and_optional_ff_range(api):
         '  - {ch2_raw: 900, esc_us: 1440}\n'
         '  - {ch2_raw: 992, esc_us: 1500}\n'
         'brake_level: 0.13\nbrake_hold_s: 0.45\n')
+    minimum = dict(reference_forward_us=1000, start_min=.032, sustain_min=.032)
+    text = api.post(endpoint, json=doc | dict(throttle=minimum)).json()['yaml']
+    assert 'throttle:\n  reference_forward_us: 1000\n  start_min: 0.032\n  sustain_min: 0.032' in text
+    parsed = api.post('/api/calibration/read-auto-drive', json=dict(yaml_text=text)).json()
+    assert parsed['throttle'] == minimum
+    assert api.post(endpoint, json=parsed).json()['yaml'] == text
+    for change in (dict(reference_forward_us=1500), dict(start_min=.033), dict(sustain_min=.034)):
+        assert api.post(endpoint, json=doc | dict(throttle=minimum | change)).status_code == 400
     assert api.post(endpoint, json=doc | dict(brake_hold_s=0)).status_code == 400
     assert api.post(endpoint, json=doc | dict(brake_level=None)).status_code == 422
     table = api.post('/api/speed/tables/kart-throttle-test').json()['table']['proposal_sha256']
@@ -247,9 +255,12 @@ def test_normalized_table_keeps_source_and_uses_recorded_endpoints(api):
         assert api.post(base + '/normalize', json=request | bad).status_code == 400
     settings = dict(steering=[dict(angle_deg=-12, servo_us=1850), dict(angle_deg=0, servo_us=1516),
                               dict(angle_deg=10, servo_us=1250)],
+                    throttle=dict(reference_forward_us=1100, start_min=.04, sustain_min=.038),
                     brake_level=.1, brake_hold_s=.2, proposal_sha256=key)
     result = api.post('/api/calibration/auto-drive', json=settings)
     assert result.status_code == 200 and 'forward_throttle' not in result.json()['yaml']
+    imported = api.post('/api/calibration/read-auto-drive', json=dict(yaml_text=result.json()['yaml']))
+    assert imported.json()['throttle'] == settings['throttle']
     assert api.post('/api/calibration/auto-drive', json=settings | dict(proposal_sha256=src)).status_code == 400
 
 
@@ -262,6 +273,7 @@ def test_yaml_import_and_checked_drive_file_deployment(api):
     doc = dict(steering=[dict(angle_deg=-15, servo_us=1800), dict(angle_deg=0, servo_us=1516),
                          dict(angle_deg=15, servo_us=1200)],
                forward_throttle=[dict(ch2_raw=684, esc_us=1300), dict(ch2_raw=992, esc_us=1500)],
+               throttle=dict(reference_forward_us=1000, start_min=.032, sustain_min=.032),
                brake_level=.5, brake_hold_s=.35)
     text = api.post('/api/calibration/auto-drive', json=doc | dict(proposal_sha256=key)).json()['yaml']
     load = '/api/calibration/read-auto-drive'

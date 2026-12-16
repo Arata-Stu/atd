@@ -221,7 +221,7 @@ def _motion_reason(sample):
 def _empty_row(sample):
     row = dict(stamp=sample.get('stamp') if _number(sample.get('stamp')) else None, motion_valid=False,
                valid=False, reason='', segment=None, motion_segment=sample.get('segment'), pico_segment=None,
-               steering_raw=None, throttle_raw=None, pico_age_s=None, pwm_stamp=None, pwm_serial=None,
+               steering_raw=None, throttle_raw=None, pico_age_s=None, pwm_stamp=None, pwm_serial=None, rpm_edges=None,
                servo_us=None, esc_us=None,
                vo_vx_mps=None, vo_ax_mps2=None,
                vo_yaw_rate_rps=None, speed_mps=None, curvature_inv_m=None, equivalent_steering_rad=None,
@@ -407,7 +407,7 @@ def analyze(bag, motion, *, wheelbase_m=None, max_sync_s=0.05, max_gap_s=0.2, mi
         if synchronized:
             control, age, chunk, chunk_id = synchronized
             row.update(pico_segment=control.get('segment'), steering_raw=control.get('steering_raw'),
-                       throttle_raw=control.get('throttle_raw'), pico_age_s=age)
+                       throttle_raw=control.get('throttle_raw'), pico_age_s=age, rpm_edges=control.get('rpm_edges'))
             reason = _pico_reason(control)
             for field in ('steering_raw', 'throttle_raw'):
                 if not isinstance(row[field], int) or isinstance(row[field], bool) or not 0 <= row[field] <= 2047:

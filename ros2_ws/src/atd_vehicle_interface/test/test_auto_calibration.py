@@ -121,6 +121,12 @@ def test_normalized_output_survives_endpoint_change_and_checks_identity_units_an
                                        straight_us=1516, forward_min_us=endpoint)
         assert turn * 500 == pytest.approx(16.)
         assert requested == pytest.approx(.16)
+    assert cal.minimum == (.032, .032)
+    measurements['throttle'] = dict(reference_forward_us=1000, start_min=.18, sustain_min=.16)
+    split = AutoCalibration.from_document(measurements, table)
+    for speed, expected in [(.05, 0.), (.06, .16)]:
+        msg = status(table, **data, estimated_speed_mps=speed)
+        assert split.commands(0., msg, max_speed_mps=.5)[1] == pytest.approx(expected)
     for bad in [dict(normalized=False), dict(feedforward_throttle=.2), dict(calculated_throttle=.241),
                 dict(calculated_throttle=float('nan')), dict(calculated_throttle=None)]:
         with pytest.raises(ValueError):

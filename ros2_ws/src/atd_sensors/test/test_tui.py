@@ -80,6 +80,22 @@ class TuiTests(unittest.TestCase):
             self.assertIn('recording_profile:=inputs', command)
             self.assertNotIn('enable_depth:=true', command)
 
+    def test_manual_emitter_replaces_forwarded_value_for_one_launch(self):
+        for mode in ('true', 'false', 'alternating'):
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as temp:
+                path = Path(temp) / 'camera.yaml'
+                tui.save(path, deepcopy(DEFAULTS))
+                with patch('sys.stdin.isatty', return_value=True), patch('sys.stdout.isatty', return_value=True), \
+                        patch.object(tui.probe, 'devices', return_value=[device()]), \
+                        patch.object(tui, 'choose', side_effect=['camera_emitter', mode, 'start']) as choose, \
+                        patch.object(tui.probe, 'validate', side_effect=lambda value, _: value), \
+                        patch('os.execvp', side_effect=SystemExit(0)) as execute, self.assertRaises(SystemExit):
+                    tui.main(['--bringup-profile', 'manual', '--', f'camera_config:={path}', 'camera_emitter:=false'])
+                self.assertIn(mode, dict(choose.call_args_list[1].args[1]))
+                self.assertEqual([arg for arg in execute.call_args.args[1] if arg.startswith('camera_emitter:=')],
+                                 [f'camera_emitter:={mode}'])
+                self.assertNotIn('emitter', path.read_text())
+
     def test_manual_recording_menu_overrides_launch_arguments_without_changing_camera_settings(self):
         installed = Path(tui.__file__).resolve().parents[2] / 'atd_recording'
         packages = SimpleNamespace(get_package_share_directory=lambda _: str(installed),

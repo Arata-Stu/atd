@@ -10,10 +10,22 @@ int main()
   assert(speed.target(.2) == .2);
   assert(speed.overspeed(.5));
   const auto first = speed.step(.3, 0., .02);
-  assert(first > 0. && first <= .25 * .02);
+  assert(first == 0.);
+  for (int tick = 1; tick < 6; ++tick) {assert(speed.step(.3, 0., .02) == 0.);}
+  assert(speed.step(.3, 0., .02) == .032);
+  try {
+    atd_vehicle_interface::FtgSpeed invalid(.3, .03);
+    assert(false);
+  } catch (const std::invalid_argument &) {}
+  atd_vehicle_interface::FtgSpeed split(.3, .04, {.04, .03});
+  for (int tick = 0; tick < 6; ++tick) {assert(split.step(.3, 0., .02) == 0.);}
+  assert(split.step(.3, .06, .02) == .03);
+  assert(split.step(.3, .05, .02) == 0.);
+  split.reset();
+  assert(split.step(.3, .06, .02) == 0.);
   for (int tick = 0; tick < 500; ++tick) {
     const auto output = speed.step(.3, .05, .02);
-    assert(output >= 0. && output <= .1);
+    assert(output >= .032 && output <= .1);
   }
   assert(speed.step(.15, .3, .02) == 0.);
   assert(speed.step(.3, 0., .02) == first);

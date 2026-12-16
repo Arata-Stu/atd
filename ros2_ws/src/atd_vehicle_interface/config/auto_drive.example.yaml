@@ -11,6 +11,12 @@ steering:
 forward_throttle:
   - {ch2_raw: null, esc_us: null}
   - {ch2_raw: null, esc_us: null}
+# 微小前進の実測下限。中立1500 µs、前進端1000 µsで1484 µsは発進・維持可、1485 µsは不可。
+# 指令は正規化値で保持。旧ファイルで throttle を省略した場合も同じ既定値を使用。
+throttle:
+  reference_forward_us: 1000
+  start_min: 0.032
+  sustain_min: 0.032
 # 低速前進から停止できた単発・連続ブレーキの強さ（正、0〜1）と保持時間 [s]。
 brake_level: null
 brake_hold_s: null

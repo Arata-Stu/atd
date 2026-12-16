@@ -44,7 +44,14 @@ def normalize_table(request: Request, body: NormalizeTable):
     return _save_table(store, normalize_feedforward(source, curve, forward_us=body.forward_us))
 
 
+class ThrottleMinimum(CalibrationInput):
+    reference_forward_us: int
+    start_min: float
+    sustain_min: float
+
+
 class CalibrationExport(CalibrationInput):
+    throttle: ThrottleMinimum | None = None
     steering: list[SteeringPoint] = Field(min_length=3, max_length=50)
     forward_throttle: list[ThrottlePoint] = Field(default_factory=list, min_length=2, max_length=50)
     brake_level: float
@@ -57,7 +64,7 @@ class CalibrationExport(CalibrationInput):
 def export_auto_drive(request: Request, body: CalibrationExport):
     speed = _core('atd_control', 'speed')
     calibration = _core('atd_vehicle_interface', 'auto_calibration')
-    doc = dict(schema='atd.auto_drive.v1', **body.model_dump(exclude={'proposal_sha256', 'max_speed_mps'}))
+    doc = dict(schema='atd.auto_drive.v1', **body.model_dump(exclude={'proposal_sha256', 'max_speed_mps'}, exclude_none=True))
     doc['steering'].sort(key=lambda point: point['angle_deg'])
     doc['forward_throttle'].sort(key=lambda point: point['ch2_raw'])
     if body.proposal_sha256 is None:
@@ -85,6 +92,9 @@ def export_auto_drive(request: Request, body: CalibrationExport):
     if 'forward_throttle' in doc:
         lines.append('forward_throttle:')
         lines.extend(f"  - {{ch2_raw: {p['ch2_raw']}, esc_us: {p['esc_us']}}}" for p in doc['forward_throttle'])
+    if 'throttle' in doc:
+        lines.append('throttle:')
+        lines.extend(f'  {key}: {value}' for key, value in doc['throttle'].items())
     lines.extend(f'{key}: {doc[key]}' for key in ('brake_level', 'brake_hold_s'))
     return {'yaml': '\n'.join(lines) + '\n'}
 
@@ -99,7 +109,7 @@ def _read_yaml(text):
     try:
         doc = calibration.read_calibration_yaml(text)
         if (not isinstance(doc, dict) or doc.pop('schema', None) != 'atd.auto_drive.v1'
-                or set(doc) - {'steering', 'forward_throttle', 'brake_level', 'brake_hold_s'}):
+                or set(doc) - {'steering', 'forward_throttle', 'throttle', 'brake_level', 'brake_hold_s'}):
             raise ValueError('atd.auto_drive.v1 の校正ファイルを指定してください')
         measurements = CalibrationExport.model_validate(doc)
     except (RecursionError, ValueError, OverflowError) as error:

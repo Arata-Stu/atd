@@ -157,6 +157,8 @@ def _pico(message, bag_stamp):
                   power_ready=_boolean(field(message, 'power_ready')),
                   sbus_fresh=_boolean(field(message, 'sbus_fresh')),
                   fault_bits=_integer(field(message, 'fault_bits'), 0xffffffff))
+    edges = message.get('rpm_edges') if isinstance(message, dict) else getattr(message, 'rpm_edges', None)
+    result['rpm_edges'] = _integer(edges, 0xffffffff) if edges is not None else None
     result['manual_valid'] = (result['rc_valid'] and result['active_path'] == 1
                               and result['power_ready'] and result['sbus_fresh']
                               and not result['sbus_flags'] & 12 and result['sbus_age_ms'] <= 50

@@ -77,10 +77,13 @@ void check_switch(int offset, int dwell)
   for (int i = 0; i < 20; ++i) {
     command(i + 2, speed.step(1., 0., .02));
     fixture_step(20, kHost, 1);
+    if (i == 5 || i == 6) {
+      assert(report(ms + 50 + (i + 1) * 20).report.esc == (i == 5 ? 1500 : 1484));
+    }
     if ((i + 1) % 5 == 0) {
       const auto active = report(ms + 50 + (i + 1) * 20);
       assert(gate.update(active, active.stamp) && active.report.path == 2);
-      if (i == 19) {assert(active.report.esc == 1450);}
+      if (i == 19) {assert(active.report.esc == 1452);}
     }
   }
   if (dwell == 0) {

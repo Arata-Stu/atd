@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "atd_vehicle_interface/manual_board.hpp"
+#include "throttle_minimum.hpp"
 
 namespace atd_vehicle_interface
 {
@@ -78,6 +79,26 @@ inline YAML::Node load_drive_yaml(const std::string & path)
   return map;
 }
 
+inline ThrottleMinimum throttle_minimum(const YAML::Node & map)
+{
+  const auto node = map["throttle"];
+  if (!node.IsDefined()) {return {};}
+  if (!node.IsMap() || node.size() != 3) {
+    throw std::invalid_argument("throttle の校正項目を確認してください");
+  }
+  const auto ref = calibration_number(node["reference_forward_us"], 1000., 1499., "reference_forward_us");
+  const auto start = calibration_number(node["start_min"], .002, 1., "start_min");
+  const auto sustain = calibration_number(node["sustain_min"], .002, start, "sustain_min");
+  const auto canonical = [span = 1500 - static_cast<int>(ref)](double value) {
+      const auto delta = quantize(value) * span / 1000;
+      return delta > 0 && (delta * 1000 + span - 1) / span / 1000. == value;
+    };
+  if (ref != std::floor(ref) || !canonical(start) || !canonical(sustain)) {
+    throw std::invalid_argument("発進・維持の下限または収録時の前進端が不正です");
+  }
+  return {start, sustain};
+}
+
 inline Curve steering_calibration(const YAML::Node & map)
 {
   auto steering = calibration_curve(map["steering"], "angle_deg", "servo_us", -89.99, 89.99, 2000., false);
@@ -116,6 +137,7 @@ struct AutoCalibration
   Curve steering, throttle;
   atd_control::SpeedTable table;
   double brake_level, brake_hold_s;
+  ThrottleMinimum minimum{};
 
   static AutoCalibration load(const std::string & path, const std::string & feedforward)
   {
@@ -140,7 +162,7 @@ struct AutoCalibration
         }
       }
       const auto [level, hold] = brake_calibration(map);
-      return {std::move(steering), std::move(throttle), std::move(table), level, hold};
+      return {std::move(steering), std::move(throttle), std::move(table), level, hold, throttle_minimum(map)};
     } catch (const std::exception & error) {
       throw std::invalid_argument(std::string("前進用の実車校正を読み込めません。") + error.what());
     }
@@ -173,13 +195,13 @@ struct AutoCalibration
     if (!bounds) {throw std::invalid_argument("低速上限と FF 表の校正速度域が重なりません");}
     const auto output = std::clamp(speed.calculated, bounds->first, bounds->second);
     const auto turn = steering_command(steering, angle, board);
-    if (table.normalized()) {return {turn, output};}
+    if (table.normalized()) {return {turn, minimum.filter(output, speed.estimated)};}
     const auto esc = throttle.interpolate(output, "前進校正の CH2 raw");
     const auto forward = board.forward_min_us();
     if (!(1000 <= forward && forward < 1500 && forward <= esc)) {
       throw std::invalid_argument("前進校正の ESC PWM が前進端〜中立の範囲外です");
     }
-    return {turn, (1500. - esc) / (1500. - forward)};
+    return {turn, minimum.filter((1500. - esc) / (1500. - forward), speed.estimated)};
   }
 };
 }  // namespace atd_vehicle_interface

@@ -56,8 +56,11 @@ public:
     steering_ = steering_calibration(config);
     const auto [level, hold] = brake_calibration(config);
     board_.emplace(level, hold);
+    const auto minimum = throttle_minimum(config);
     speed_.emplace(declare_parameter("target_speed_mps", 0., fixed),
-      declare_parameter("throttle_max", 0., fixed));
+      declare_parameter("throttle_max", 0., fixed), minimum);
+    RCLCPP_INFO(get_logger(), "FTG 前進下限 発進 %.3f、維持 %.3f（%s）", minimum.start, minimum.sustain,
+      config["throttle"].IsDefined() ? "車両校正 YAML" : "既定値");
 
     // The DDS publisher identity is checked for both actuation inputs.
     rclcpp::SubscriptionOptions verified;
@@ -206,7 +209,7 @@ private:
     RCLCPP_INFO_THROTTLE(get_logger(), *get_clock(), 1000,
       "FTG 目標 %.3f m/s、車速 %.3f m/s、スロットル指令 %.3f、直近の Pico 報告 ESC %u us",
       plan_.linear, velocity_.linear, throttle, sample->report.esc);
-    return "FTG 低速走行中";
+    return throttle > 0. ? "FTG 低速走行中" : "FTG 前進要求が下限未満のため中立指令中";
   }
 
   void publish_status(int64_t steady)

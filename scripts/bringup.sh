@@ -59,7 +59,7 @@ FTG は対話端末かつ launch 引数なしなら D455 の IR エミッター�
 ftg_emitter:=true|false|alternating で今回のみ ON/OFF/交互を指定できます（既定 OFF）。
 manual / d455 / localization / 地図走行では camera_emitter:=alternating で交互発光します（既定 OFF）。
 d455/manual は対話端末かつlaunch引数なしなら設定TUIへ進みます。
-manual の設定TUIでは「記録プロファイル」を選べます。
+manual の設定TUIでは「記録プロファイル」と「IR エミッター」を選べます。固定ONは manual camera_emitter:=true。
 launch引数あり・非TTYでは保存設定/指定値で直接起動し、--configureで明示編集できます。
 保存先: /data/results/runs/bringup/d455.yaml（camera_config:=絶対パスで変更）
 既定要求: Infra左右640x480@90、RGB640x480@30、accel200Hz/gyro400Hz ON、Depth OFF。
@@ -183,7 +183,11 @@ for task_arg in ${task_launch_arguments[@]+"${task_launch_arguments[@]}"}; do
             case "$task_profile" in manual|d455|localization|autonomous) ;;
                 *) fail 'camera_emitter は manual / d455 / localization / 地図走行で指定してください' ;; esac
             $task_emitter_seen && fail 'camera_emitter が重複しています'
-            [[ "$task_arg" == camera_emitter:=false || "$task_arg" == camera_emitter:=alternating ]] || fail 'camera_emitter は false / alternating を指定してください'
+            case "$task_arg" in
+                camera_emitter:=false|camera_emitter:=alternating) ;;
+                camera_emitter:=true) [[ "$task_profile" == manual ]] || fail 'camera_emitter:=true は manual 専用です' ;;
+                *) fail 'camera_emitter は false / alternating / true（manual のみ）を指定してください' ;;
+            esac
             task_emitter_seen=true ;;
         emitter_enabled:=*|depth_module.emitter_enabled:=*|depth_module.emitter_on_off:=*|atd_emitter_split:=*)
             fail 'エミッターは ftg_emitter または camera_emitter で指定してください' ;;
@@ -262,7 +266,7 @@ if [[ "$task_setup" == ftg-drive ]]; then
             if $task_dry_run || [[ ! -t 0 || ! -t 1 ]]; then fail "$task_key を指定してください"; fi
             case "$task_key" in
                 ftg_target_speed_mps) task_prompt='目標車速 [m/s、0超〜1]（空欄で中止）: ' ;;
-                ftg_throttle_max) task_prompt='前進スロットル上限 [0.002〜1、正規化値]（空欄で中止）: ' ;;
+                ftg_throttle_max) task_prompt='前進スロットル上限 [発進下限（既定 0.032）以上〜1、正規化値]（空欄で中止）: ' ;;
             esac
             read -r -p "$task_prompt" task_value && [[ -n "$task_value" ]] || exit 0
             task_launch_arguments+=("$task_key:=$task_value")

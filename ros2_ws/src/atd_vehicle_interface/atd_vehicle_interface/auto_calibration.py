@@ -59,6 +59,25 @@ def forward_command(curve, raw, forward_us):
     return (1500. - esc) / (1500. - forward_us)
 
 
+def throttle_minimum(doc):
+    if 'throttle' not in doc:
+        return .032, .032
+    limits = doc['throttle']
+    if not isinstance(limits, dict) or set(limits) != {'reference_forward_us', 'start_min', 'sustain_min'}:
+        raise ValueError('throttle の校正項目を確認してください')
+    ref = limits['reference_forward_us']
+    if type(ref) is not int or not 1000 <= ref < 1500:
+        raise ValueError('計測時の前進端は 1000〜1499 µs の整数を指定してください')
+    start = _number(limits['start_min'], .002, 1., 'start_min')
+    sustain = _number(limits['sustain_min'], .002, start, 'sustain_min')
+    span = 1500 - ref
+    for value in (start, sustain):
+        delta = round(value * 1000) * span // 1000
+        if not delta or math.ceil(delta * 1000 / span) / 1000 != value:
+            raise ValueError('発進・維持下限は 1 µs 刻みの PWM から換算してください')
+    return start, sustain
+
+
 def validate_measurements(doc, *, normalized=False):
     if not isinstance(doc, dict) or doc.get('schema') != 'atd.auto_drive.v1':
         raise ValueError('実測した atd.auto_drive.v1 の校正ファイルを指定してください')
@@ -70,7 +89,7 @@ def validate_measurements(doc, *, normalized=False):
     if round(level * 1000) < 2:
         raise ValueError('brake_level が Rev6 のパルス幅分解能を下回っています')
     hold = _number(doc.get('brake_hold_s'), .1, 2., 'brake_hold_s')
-    return (tuple(math.radians(angle) for angle in angles), servo), throttle, level, hold
+    return (tuple(math.radians(angle) for angle in angles), servo), throttle, level, hold, throttle_minimum(doc)
 
 
 @dataclass(frozen=True)
@@ -80,19 +99,20 @@ class AutoCalibration:
     table: FeedforwardTable
     brake_level: float
     brake_hold_s: float
+    minimum: tuple[float, float] = (.032, .032)
 
     @classmethod
     def from_document(cls, doc, table):
-        steering, throttle, level, hold = validate_measurements(doc, normalized=table.normalized)
+        steering, throttle, level, hold, minimum = validate_measurements(doc, normalized=table.normalized)
         if table.normalized:
-            return cls(steering, throttle, table, level, hold)
+            return cls(steering, throttle, table, level, hold, minimum)
         raw, esc = throttle
         neutral_index = 0 if table.direction > 0 else -1
         if esc[neutral_index] != 1500:
             raise ValueError('前進校正の中立 1500 µs と FF 表の CH2 増減方向が一致しません')
         if any((count - raw[neutral_index]) * table.direction <= 0 for count in table.raw):
             raise ValueError('FF 表にプロポの中立または後退側の CH2 値があります')
-        return cls(steering, throttle, table, level, hold)
+        return cls(steering, throttle, table, level, hold, minimum)
 
     def commands(self, steering_rad, speed_status, *, max_speed_mps, straight_us=None, forward_min_us=1000):
         """同じ FF 表で生成された前進出力のみ許可。実測点間で線形補間する。"""
@@ -122,7 +142,9 @@ class AutoCalibration:
             _number(servo, 1000, 2000, '直進補正後の操舵 PWM')
         if not self.table.normalized:
             output = forward_command(self.throttle, output, forward_min_us)
-        return (servo - 1500.) / 500., output
+        start, sustain = self.minimum
+        threshold = sustain if getattr(speed_status, 'estimated_speed_mps', 0.) > .05 else start
+        return (servo - 1500.) / 500., output if output >= threshold else 0.
 
 
 class _CalibrationLoader(yaml.SafeLoader):

@@ -98,6 +98,27 @@ class AnalysisTest(unittest.TestCase):
         _, summary = analyze(dict(pico=controls), dict(samples=motion), wheelbase_m=.25)
         assert summary['actuator_candidates']['status'] == 'missing_pwm'
 
+    def test_minimum_pwm_requires_repeated_motion_not_rpm_alone(self):
+        controls, reports, motion = [], [], []
+        for repeat in range(2):
+            for esc, speed in [(1500, 0.), (1485, 0.), (1484, .08), (1485, 0.),
+                               (1483, .09), (1484, .08)]:
+                for _ in range(30):
+                    stamp = 10. + len(controls) * .05
+                    controls.append(pico(stamp, rpm_edges=len(controls)))
+                    motion.append(vo(stamp, vx=speed))
+                    reports.extend(dict(stamp=stamp + dt, valid=True, session='cdc0', serial='pico_serial',
+                                        servo_us=1518, esc_us=esc) for dt in (-.01, .01))
+            _, summary = analyze(dict(pico=controls, pwm=reports), dict(samples=motion))
+            result = summary['actuator_candidates']['minimum_throttle']
+            expected = 1484 if repeat else None
+            assert result['start_us'] == result['sustain_us'] == expected
+            stopped = next(p for p in result['points'] if p['esc_us'] == 1485 and p['kind'] == 'start')
+            assert stopped['rpm_edges'] > 0 and stopped['moving'] == 0 and stopped['stopped'] == repeat + 1
+        motion[65]['yaw_rate_rps'] = .5
+        _, summary = analyze(dict(pico=controls, pwm=reports), dict(samples=motion))
+        assert summary['actuator_candidates']['minimum_throttle']['start_us'] is None
+
     def test_observed_raw_input_does_not_assume_center_or_forward_sign(self):
         rows, summary = analyze(inputs([1.0], steering_raw=40, throttle_raw=25), trajectory([1.0], vx=2, ax=.8, yaw=.4))
         row = rows[0]

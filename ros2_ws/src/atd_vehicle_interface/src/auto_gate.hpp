@@ -401,10 +401,10 @@ private:
     explicit SpeedInput(const Input & msg)
     : valid(msg.valid), has_speeds(msg.has_speeds), normalized(msg.normalized),
       calibration_run_id(msg.run), proposal_sha256(msg.proposal),
-      target_speed_mps(msg.target), feedforward(msg.ff), calculated(msg.output) {}
+      target_speed_mps(msg.target), feedforward(msg.ff), calculated(msg.output), estimated(msg.estimated) {}
     bool valid, has_speeds, normalized;
     const std::string & calibration_run_id, & proposal_sha256;
-    double target_speed_mps, feedforward, calculated;
+    double target_speed_mps, feedforward, calculated, estimated;
   };
   struct Observation {Input input; int64_t ttl, expires;};
   struct Velocity {int64_t stamp, receipt; double value;};

@@ -7,6 +7,7 @@
 #include <cmath>
 #include <condition_variable>
 #include <filesystem>
+#include <fstream>
 #include <future>
 #include <mutex>
 #include <optional>
@@ -162,6 +163,10 @@ public:
     options_.min_free_bytes = static_cast<uint64_t>(free);
     core_ = Core(static_cast<int64_t>(event_timeout * 1e9));
     root_lock_ = std::make_unique<RootLock>(options_.root);
+    std::ifstream boot_file("/proc/sys/kernel/random/boot_id");
+    std::string boot_id;
+    boot_file >> boot_id;
+    january_id_ = january_group(boot_id, instance_);
     context_ = get_node_base_interface()->get_context();
     camera_parameters_ = create_client<rcl_interfaces::srv::GetParameters>("/camera/camera/get_parameters");
     status_pub_ = create_publisher<std_msgs::msg::String>("/recording/status", rclcpp::QoS(1).reliable());
@@ -296,7 +301,11 @@ private:
         }
         const auto basename = sensor_name(options_.profile, publishing, camera_modes(publishing));
         if (!cancelled()) {
-          path = next_bag_path(options_.root, std::chrono::system_clock::now(), basename).string();
+          const auto bag = next_bag_path(options_.root, std::chrono::system_clock::now(), basename, january_id_);
+          if (bag.parent_path().parent_path().filename().string().starts_with("01-01_")) {
+            RCLCPP_WARN(get_logger(), "記録日が1月1日です。時計を確認してください。保存先 %s", bag.c_str());
+          }
+          path = bag.string();
           std::lock_guard lock(mutex_);
           active_path_ = path;
         }
@@ -401,7 +410,7 @@ private:
     std_msgs::msg::String message; message.data = output.c_str(); status_pub_->publish(message);
   }
   Options options_;
-  std::string instance_, active_path_, message_{"待機中"};
+  std::string instance_, january_id_, active_path_, message_{"待機中"};
   std::unique_ptr<RootLock> root_lock_;
   rclcpp::Context::SharedPtr context_;
   Core core_;

@@ -129,6 +129,13 @@ class EntryTests(unittest.TestCase):
             result = self.invoke('bringup.sh', '--dry-run', profile, 'camera_emitter:=alternating')
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertIn('camera_emitter:=alternating', self.args())
+        for mode in ('true', 'false'):
+            value = f'camera_emitter:={mode}'
+            result = self.invoke('bringup.sh', '--dry-run', 'manual', value)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(self.args().count(value), 1)
+        for profile in ('d455', 'localization', 'autonomous'):
+            self.assertNotEqual(self.invoke('bringup.sh', '--dry-run', profile, 'camera_emitter:=true').returncode, 0)
         for args in [('ftg_emitter:=1',), ('camera_emitter:=alternating',), ('depth_module.emitter_on_off:=true',), ('ftg_emitter:=true', 'ftg_emitter:=false'), ('emitter_enabled:=true',)]:
             self.assertNotEqual(self.invoke('bringup.sh', '--dry-run', 'ftg', *args).returncode, 0)
 

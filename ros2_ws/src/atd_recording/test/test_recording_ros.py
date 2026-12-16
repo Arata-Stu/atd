@@ -1,6 +1,7 @@
 """Installed-node integration test. Only test-specific topics and a temporary bag are used."""
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+import re
 import signal
 import subprocess
 from time import monotonic
@@ -104,6 +105,9 @@ def test_joy_start_propo_stop_writes_readable_mcap(tmp_path):
         started = datetime.fromtimestamp(recording_started_at, jst)
         day, minute, name = bag.relative_to(root).parts
         assert name == 'inputs'
+        if day.startswith('01-01'):
+            assert re.fullmatch(r'01-01_(boot-[0-9a-f]{12}|session-[0-9a-f_]+)', day)
+            day = '01-01'
         assert (day, minute) in {(candidate.strftime('%m-%d'), candidate.strftime('%H-%M'))
                                  for candidate in (started, started - timedelta(minutes=1))}
         reader = rosbag2_py.SequentialReader()

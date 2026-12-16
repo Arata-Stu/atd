@@ -134,15 +134,33 @@ void file_validation()
   CHECK(atd_recording::sensor_name("inputs", {}, modes) == "inputs");
   CHECK(atd_recording::sensor_name("mapping", {"/camera/camera/infra2/image_rect_raw"},
     {{"depth_module.infra_profile", "../unsafe"}}) == "mapping_ir2");
-  const auto first = atd_recording::next_bag_path(root, t, name);
+  using atd_recording::january_group;
+  using atd_recording::next_bag_path;
+  const auto boot = january_group("12345678-1234-1234-1234-abcdef012345", "abc_1");
+  CHECK(boot == "boot-abcdef012345");
+  CHECK(boot == january_group("12345678-1234-1234-1234-abcdef012345", "abc_2"));
+  const auto epoch = system_clock::time_point{};
+  const auto jan = next_bag_path(root, epoch, name, boot);
+  CHECK(jan == root / "01-01_boot-abcdef012345" / "09-00" / name);
+  fs::create_directory(jan);
+  CHECK(next_bag_path(root, epoch + seconds(30), name, boot) == jan.parent_path() / (name + "_02"));
+  CHECK(next_bag_path(root, epoch, name, "boot-000000000001") ==
+    root / "01-01_boot-000000000001" / "09-00" / name);
+  CHECK(next_bag_path(root, epoch - hours(9), name, january_group("", "abc_2")) ==
+    root / "01-01_session-abc_2" / "00-00" / name);
+  CHECK(next_bag_path(root, epoch - hours(9) - seconds(1), name, boot) ==
+    root / "12-31" / "23-59" / name);
+  CHECK(next_bag_path(root, epoch + hours(15), name, boot) == root / "01-02" / "00-00" / name);
+  CHECK(!fs::exists(root / "01-01"));
+  const auto first = next_bag_path(root, t, name, boot);
   CHECK(first == root / "12-04" / "09-21" / name);
   CHECK(fs::is_directory(first.parent_path()) && !fs::exists(first));
   fs::create_directory(first);
-  const auto second = atd_recording::next_bag_path(root, t, name);
+  const auto second = next_bag_path(root, t, name, boot);
   CHECK(second == first.parent_path() / (name + "_02"));
   fs::create_symlink(root / "uncreated", second);
-  CHECK(atd_recording::next_bag_path(root, t, name) == first.parent_path() / (name + "_03"));
-  CHECK(atd_recording::next_bag_path(root, t + hours(15), "inputs") ==
+  CHECK(next_bag_path(root, t, name, boot) == first.parent_path() / (name + "_03"));
+  CHECK(next_bag_path(root, t + hours(15), "inputs", boot) ==
     root / "12-05" / "00-21" / "inputs");
 
   const std::string magic("\x89MCAP0\r\n", 8);

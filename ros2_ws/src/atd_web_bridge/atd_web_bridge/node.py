@@ -31,6 +31,7 @@ from .planning import live_plan, observation as planning_observation
 from .control import live_control, observation as control_observation
 from .speed_control import SpeedWindow
 from .rpm_calibration import RpmCalibration
+from .gyro_calibration import GyroMonitor
 from .realsense import ingress_sample, remaining_s as ingress_remaining_s
 from .jetson_overview import JetsonLoadWindow, recent_joy, recent_recording
 from . import ftg_tuning
@@ -45,7 +46,7 @@ from .core import Cache, ProfileStore, TeleopProfileStore, PropoProfileStore, Ve
 
 OBSERVATION_PATHS = frozenset((
     '/live/status', '/input/status', '/teleop/status', '/propo/status', '/vehicle/status',
-    '/vehicle/auto-calibration-input', '/recording/status', '/camera/calibration',
+    '/vehicle/auto-calibration-input', '/recording/status', '/camera/calibration', '/camera/gyro',
 ))
 
 
@@ -144,6 +145,7 @@ class BridgeNode(ObservationNode):
             'vehicle_profile_path': '/data/results/runs/vehicle/layout.yaml',
             'auto_calibration_path': '/data/results/runs/vehicle/auto_drive.yaml',
             'feedforward_path': '/data/results/runs/vehicle/throttle_feedforward.json',
+            'camera_gyro_topic': '/camera/camera/gyro/sample', 'camera_imu_topic': '/camera/camera/imu',
             'camera_calibration_topic': '/camera/calibration/preview',
             'recording_status_topic': '/recording/status',
             'realsense_diagnostics_topic': '/diagnostics',
@@ -199,6 +201,8 @@ class BridgeNode(ObservationNode):
         self.propo_profiles = PropoProfileStore(self.settings['rc_profile_path'])
         self.vehicle_profiles = VehicleProfileStore(self.settings['vehicle_profile_path'])
         self.rpm_calibration = RpmCalibration()
+        self.gyro_monitor = GyroMonitor(self)
+        self.create_timer(.25, self.gyro_monitor.update)
         self.subscribe(SpeedControlStatus, 'speed_control_topic', self.speed_window.receive)
         self.subscribe(String, 'auto_drive_topic', self.receive_auto_drive, 10)
         self.pico_settings_client = self.create_client(PicoSettings, '/vehicle/pico/settings')
@@ -570,6 +574,7 @@ class BridgeNode(ObservationNode):
         gid = publisher_gid(info)
         if gid and gid == self.realsense_gid():
             now_ns = self.get_clock().now().nanoseconds
+            self.gyro_monitor.diagnostics(message, gid, now_ns)
             previous = self.cache.get('realsense')
             if previous:
                 previous['stale'] = ingress_remaining_s(previous, now_ns, self.cache.fresh_s) == 0.
@@ -913,6 +918,8 @@ class BridgeNode(ObservationNode):
                 if 'floor_correction' in body:
                     return self.vehicle_profiles.save_floor_correction(body, self.cache.vehicle_status())
                 return self.vehicle_profiles.write(body.get('profile'), body.get('revision'), self.cache.vehicle_status())
+            if path == '/camera/gyro' and method == 'GET':
+                return self.gyro_monitor.snapshot()
             if path == '/camera/calibration' and method == 'GET':
                 frame = self.cache.get('calibration_frame')
                 return dict(frame=frame if frame and not frame['stale'] else None,

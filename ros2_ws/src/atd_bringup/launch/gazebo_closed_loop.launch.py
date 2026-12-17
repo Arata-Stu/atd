@@ -87,7 +87,7 @@ def setup(context):
 
     common = dict(map_id=key, results_root=root, use_sim_time='true', simulation_freshness='true',
                   allow_sparse_tf='true')
-    localization = dict(common, engine_dir=arg('engine_dir'), visualize_landmarks=arg('rviz'),
+    localization = dict(common, tracking='visual', engine_dir=arg('engine_dir'), visualize_landmarks=arg('rviz'),
                         map_correction_source=arg('map_correction_source'), vgl_frequency=arg('vgl_frequency'))
     localization['gazebo_model_speed'] = 'false' if arg('imu_frequency') == 'off' else 'true'
     if arg('tracking') == 'vio':

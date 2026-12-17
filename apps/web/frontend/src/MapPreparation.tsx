@@ -37,17 +37,21 @@ interface PreparationProps {
   denseDepthSource: DenseDepthSource; onDenseDepthSource: (source: DenseDepthSource) => void;
   integrationDistance: number | null; integrationDistanceText: string; availableDistances: number[];
   onIntegrationDistance: (value: string) => void;
-  onBuild: () => void; onVgl: () => void; onCapture: () => void; onEdit: () => void; onRefresh: () => void;
+  onBuild: () => void; onVgl: () => void; onCapture: () => void; onLandmarks: () => void; onEdit: () => void; onRefresh: () => void;
 }
 export function PreparationPanel({ doc, options, loading, error, pointcloudReady, dirty, busy, stageJob, offlineJob,
   occupancy, onOccupancy, densePointCloud, onDensePointCloud, integrationDistance, integrationDistanceText,
-  denseDepthSource, onDenseDepthSource, availableDistances, onIntegrationDistance, onBuild, onVgl, onCapture, onEdit, onRefresh }: PreparationProps) {
+  denseDepthSource, onDenseDepthSource, availableDistances, onIntegrationDistance, onBuild, onVgl, onCapture, onLandmarks, onEdit, onRefresh }: PreparationProps) {
   const workLocked = busy || !!offlineJob;
   const vglReady = options?.vgl_ready === true;
   const checked = !!options && !loading && !error;
   const vglState = !doc ? 'blocked' : error ? 'failed' : !checked ? 'unknown' : vglReady ? 'complete' : 'ready';
   const vglStatus = !doc ? '地図の作成後' : error ? '確認エラー' : !checked ? '確認中' : vglReady ? '準備済み' : '未準備';
-  const canCheckCapture = checked && vglReady;
+  const direct = checked && !!options.landmarks?.ready;
+  const gyro = doc?.source?.mapping_options?.gyro;
+  const extracted = doc?.source?.pointcloud_method === 'map_extractor';
+  const issue = doc?.source?.landmark_issue;
+  const directIssue = options?.landmarks?.issue || (typeof issue === 'string' ? issue : undefined);
   const hasEdits = !!doc && (doc.left.length > 0 || doc.right.length > 0 || doc.custom.length > 0);
   const hdmapState = !pointcloudReady ? 'blocked' : hasEdits && !dirty ? 'complete' : 'ready';
   const pcd = densePointCloud?.cloud;
@@ -59,21 +63,24 @@ export function PreparationPanel({ doc, options, loading, error, pointcloudReady
     <ol className="preparation-steps">
       <PreparationStep index="01" name="cuVSLAM地図" state={doc ? 'complete' : 'ready'}
         status={doc ? '作成済み' : '未作成'} job={stageJob?.action === 'map_build' ? stageJob : undefined}
+        detail={gyro ? `6DoF ＋ Gyro Z · ${gyro.calibration_id ? '保存校正' : '冒頭1秒'} · ${gyro.bias_rad_s.toFixed(7)} rad/s · ${gyro.gyro_intervals.toLocaleString()} / ${(gyro.image_pairs - 1).toLocaleString()} 区間に適用` : undefined}
         action={doc ? '別の地図を作成' : 'rosbag から地図を作成'} onAction={onBuild} disabled={workLocked}/>
-      <PreparationStep index="02" name="VGL地図" state={vglState} status={vglStatus}
+      <PreparationStep index="02" name="編集用点群"
+        state={pointcloudReady ? 'complete' : !doc ? 'blocked' : !checked ? 'unknown' : direct || vglReady ? 'ready' : 'blocked'}
+        status={pointcloudReady ? extracted ? '直接抽出済み' : '取得済み' : !doc ? '地図の作成後' : !checked ? '確認中' : '未取得'}
+        job={stageJob?.action === 'landmarks' || stageJob?.action === 'capture' ? stageJob : undefined}
+        action={pointcloudReady || !direct ? undefined : '特徴点を直接抽出'} onAction={onLandmarks} disabled={workLocked}
+        detail={!doc || pointcloudReady ? undefined : directIssue || (direct ? '保存地図を使います。bag の再生は不要です。' : undefined)}
+        controls={doc && !pointcloudReady && checked && vglReady &&
+          <button type="button" className="button quiet full" disabled={workLocked} onClick={onCapture}>VGL で再生して取得</button>}/>
+      <PreparationStep index="03" name="HDMap編集" state={hdmapState}
+        status={!pointcloudReady ? '点群の取得後' : dirty ? '未保存' : hasEdits ? '編集点を保存済み' : '編集可能'}
+        action={hasEdits ? '編集を続ける' : '編集を始める'} onAction={onEdit} disabled={busy || !pointcloudReady}/>
+      <PreparationStep index="04" name="VGL地図" state={vglState} status={vglStatus}
         job={stageJob?.action === 'vgl' ? stageJob : undefined}
         action={vglState === 'failed' ? '準備状態を再確認' : vglState === 'complete' ? undefined : 'VGL地図を作成'}
         onAction={error ? onRefresh : onVgl} disabled={workLocked || (!error && (!doc || !checked))}
-        detail={error || undefined}/>
-      <PreparationStep index="03" name="表示用点群" state={pointcloudReady ? 'complete' : canCheckCapture ? 'ready' : 'blocked'}
-        status={pointcloudReady ? '取得済み' : canCheckCapture ? '未取得' : 'VGLの準備後'}
-        job={stageJob?.action === 'capture' ? stageJob : undefined}
-        action={pointcloudReady ? undefined : '保存地図から点群を取得'} onAction={onCapture}
-        disabled={workLocked || !canCheckCapture}
-        detail={!pointcloudReady && canCheckCapture ? options?.issues[0] : undefined}/>
-      <PreparationStep index="04" name="HDMap編集" state={hdmapState}
-        status={!pointcloudReady ? '点群の取得後' : dirty ? '未保存' : hasEdits ? '編集点を保存済み' : '編集可能'}
-        action={hasEdits ? '編集を続ける' : '編集を始める'} onAction={onEdit} disabled={busy || !pointcloudReady}/>
+        detail={error || (vglReady ? '別走行での確認には自己位置検証を使います。' : '自己位置検証や再生取得に使います。直接抽出には不要です。')}/>
       <PreparationStep index="05" name="Occupancy Grid（任意）"
         state={occupancy?.overlay ? 'complete' : occupancy?.ready ? 'ready' : doc && !occupancy ? 'unknown' : 'blocked'}
         status={occupancy?.overlay ? '作成済み' : !doc ? '地図の作成後' : !occupancy ? '確認中' : occupancy.ready ? '未作成' : '準備が必要'}

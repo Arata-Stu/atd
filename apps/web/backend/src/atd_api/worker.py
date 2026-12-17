@@ -41,6 +41,9 @@ def execute(store, task, action, payload):
     if action == 'manual_drive_replay':
         from .manual_drive_replay import execute as read_manual_drive
         return read_manual_drive(store, task, payload)
+    if action == 'gyro_extract':
+        from .gyro_calibration import extract
+        return extract(store, task, payload)
     if action == 'camera_extract':
         from .camera_calibration import extract
         return extract(store, task, payload)
@@ -59,6 +62,9 @@ def execute(store, task, action, payload):
     if action == 'vgl':
         from .offline import vgl_build
         return vgl_build(store, task, payload)
+    if action == 'landmarks':
+        from .landmarks import execute as extract
+        return extract(store, task, payload)
     if action == 'capture':
         from .capture import capture
         return capture(store, task, payload)

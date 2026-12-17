@@ -3,6 +3,8 @@
 
 # 開発・対話・転送・診断
 build-essential
+curl
+patch
 cmake
 ninja-build
 pkg-config

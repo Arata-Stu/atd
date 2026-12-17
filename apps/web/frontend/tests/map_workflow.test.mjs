@@ -75,3 +75,15 @@ test('Visualization pointcloud reports its scope and only a valid out-of-toleran
   assert.equal(captureCloudNotes({ cloud_within_tail_tolerance: true, cloud_tail_age_s: 2.346 }).tail, null);
   for (const value of [undefined, null, [], {}, { cloud_within_tail_tolerance: false, cloud_tail_age_s: '2.34' }, { cloud_within_tail_tolerance: false, cloud_tail_age_s: Infinity }, { cloud_within_tail_tolerance: false, cloud_tail_age_s: -1 }]) assert.equal(captureCloudNotes(value).tail, null);
 });
+
+test('direct landmarks work independently of VGL and never imply replay verification', () => {
+  const job = { action: 'landmarks', status: 'running', resources: ['map:course', 'offline-mapping'] };
+  assert.equal(preparationJobs([job], 'course').stageJob, job);
+  assert.equal(preparationJobs([job], 'other').stageJob, undefined);
+  const provenance = { method: 'map_extractor', localized_in_existing_map: false };
+  assert.match(captureCloudNotes(provenance).scope, /再ローカライズは行っていません/);
+  assert.equal(captureCloudNotes(provenance).tail, null);
+  const doc = { ...blank, source: { kind: 'nvidia_offline', pointcloud_status: 'ready', pointcloud_method: 'map_extractor' } };
+  assert.equal(editingIssue(doc, { ...cloud, provenance }), '');
+  assert.notEqual(editingIssue(doc, null), '');
+});

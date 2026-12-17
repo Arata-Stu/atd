@@ -7,7 +7,7 @@ import type { ControlConfig } from './control_view';
 import type { SpeedSettings } from './ReplaySpeed';
 import { MapCanvas } from './MapCanvas';
 import { ReferenceLineLegend } from './SpeedLegend';
-import { GAP_LABELS, OUTCOMES, resultMapIssue, seconds, validationOverlay } from './localization_validation';
+import { correctionLabel, GAP_LABELS, OUTCOMES, resultMapIssue, seconds, trackingLabel, validationOverlay } from './localization_validation';
 import type { Observation, ValidationResult } from './localization_validation';
 import { trackingLabels } from './localization_view';
 
@@ -61,6 +61,10 @@ function LineResult({result, jobs, onLog, showEkf, setShowEkf, showCorrected, se
   return <section className="content-card validation-review" aria-label="自己位置検証の結果">
     <div className="card-heading"><div><h3>{result.map_id} の検証結果</h3><span>{result.bag}</span></div>
       <strong className={'validation-outcome outcome-' + result.outcome}>{OUTCOMES[result.outcome] || result.outcome}</strong></div>
+    <p className="small-note">{trackingLabel(result)} · 地図補正 {correctionLabel(result)}
+      {result.gyro_z?.bias_rad_s != null && <> · バイアス {result.gyro_z.bias_rad_s.toFixed(7)} rad/s</>}
+      {result.gyro_z?.applied_intervals != null && <> · Gyro Z を {result.gyro_z.applied_intervals.toLocaleString()} 区間に適用</>}
+    </p>
     {result.error && <div className="inline-note" role="alert">{result.error}</div>}
     <dl className="validation-metrics">
       <div><dt>追跡時間率</dt><dd>{result.tracking_time_fraction === null ? '—' : (result.tracking_time_fraction * 100).toFixed(1) + '%'}</dd></div>

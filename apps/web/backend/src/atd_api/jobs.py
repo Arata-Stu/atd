@@ -18,9 +18,9 @@ from .job_errors import error_excerpt
 ACTIVE = {'starting', 'running', 'queued'}
 FINISHED = {'succeeded', 'completed', 'failed', 'cancelled', 'canceled', 'interrupted'}
 LOG_PAGE_BYTES = 256 * 1024
-ACTIONS = {'generate', 'map_build', 'map_duplicate', 'vgl', 'capture', 'pull', 'push', 'calibration', 'localization_validation',
+ACTIONS = {'generate', 'map_build', 'map_duplicate', 'vgl', 'capture', 'landmarks', 'pull', 'push', 'calibration', 'localization_validation',
            'planning_replay', 'speed_replay', 'manual_drive_replay', 'manual_drive_vo', 'simulation_benchmark',
-           'camera_extract', 'stereo_bag_diagnostics', 'jetson_bag_diagnostics', 'occupancy', 'dense_pointcloud'}
+           'camera_extract', 'gyro_extract', 'stereo_bag_diagnostics', 'jetson_bag_diagnostics', 'occupancy', 'dense_pointcloud'}
 
 
 ROS_SETUP = ('set -e; source /opt/ros/lyrical/setup.bash; '

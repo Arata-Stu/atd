@@ -80,6 +80,8 @@ Notebook で[シミュレーター](http://127.0.0.1:8766/#simulation)を開き�
 
 ## 自己位置検証
 
+「姿勢推定」の初期選択は地図作成と同じ **6DoF ＋ Gyro Z**。検証用 bag の冒頭 1 秒が静止していたことを確認するか、校正した車体 Z 軸のバイアスを rad/s で指定する。結果には実際の補正値と適用区間数が表示される。「6DoF 画像のみ」で従来の方式も比較できる。[各機器のビルドと校正](../../docs/planar_vo.md#保存地図での自己位置推定)
+
 「再生設定」で `map → odom` の地図補正元を選ぶ。既定の cuVSLAM は初期位置候補を cuVGL から受け取り、保存地図で追跡する。cuVGL を選ぶと cuVSLAM は局所 VO を担当し、cuVGL が照合した地図姿勢で補正する。照合頻度の既定は 1 Hz。0 Hz では初回成功後、次の手動トリガーまで照合を待つ。
 
 「地図補正を止めた間の EKF のずれを測る」を選び、ステレオ観測開始からの時刻と比較時間を指定できる。区間の開始時に地図姿勢で位置・ヨー角をそろえ、その後の RPM＋IMU EKF の推定を同時刻の地図姿勢と比較する。結果画面に終端と区間最大の差を表示する。[RViz での比較手順](../../ros2_ws/src/atd_localization/README.md#ekf-の地図補正を一時停止した場合のずれを測る)
@@ -124,11 +126,15 @@ Notebook の [自己位置検証](http://127.0.0.1:8766/#localization) を開き
 
 Notebook ホストで `atd gazebo bag --course odaiba --speed 3 --laps 2` を実行して作成した2周分の bag も、実車の記録と同じ「rosbag から地図を作成」から選べる。[Gazebo の記録手順と所要容量](../../docs/gazebo_circuits.md)
 
-1. **cuVSLAM 地図を作成**: `/data/record/rosbags/` の bag、地図 ID、左右画像・CameraInfo の topic、base / optical frame を指定する。NVIDIA の `isaac_mapping_ros/create_map_offline.py` を独立 worker で呼び、`maps/<id>/nvidia/` に公式の `cuvslam_map/`・`map_frames/` 等の構成を維持して保存する。
-2. **VGL 地図を準備する**。「VGL地図を作成」で Notebook に export 済みのモデルを選ぶ。入力解像度と export ID を確認して「VGL地図の準備を開始」を押すと、この PC の GPU 用 engine を検証・再利用し、該当する engine がなければ生成する。公式 `create_cuvgl_map.py` で地図の `cuvgl_map/` を作成する。地図を選ぶ前でも「VGLモデル一覧」で export 済みのモデルを確認できる。[モデルの準備手順](../../docs/vgl_models.md)
-3. **保存地図から点群を取得**。「保存地図から点群を取得」で、元 bag と VGL 準備時の Notebook 用モデルを自動選択する。必要なら詳細で選び直す。Notebook 内の画像転送には `atd replay` と同じ Fast DDS の共有メモリ対応設定を使う。取得に失敗したら「ジョブとログ」で対象のジョブを選び、「エラーをコピー」を押す。bag に記録された左右画像の最大間隔、cuVSLAM が処理したフレームの最大間隔の警告、自己位置合わせの成否を同じ抜粋で確認できる。
-4. **HDMap を編集**: 取得後の点群を背景に、左右境界と Custom 点列を Canvas で編集・保存し、走行ラインを生成する。点群と一緒に走行軌跡が保存されていれば、Canvas 下部の「Odom 軌跡」で、点群取得時の cuVSLAM 軌跡（`map` 座標）を表示・非表示にできる。軌跡は点群取得時の最終自己位置推定成功区間に限られる場合がある。処理成功後は選択中の地図と背景・ラインを自動更新する。未保存編集や別地図への選択変更を、ジョブ完了で破棄しない。
-5. **Occupancy Grid（任意）**: 右側の「05 Occupancy Grid（任意）」から、保存したステレオ画像と姿勢を使って FoundationStereo 深度推定と Nvblox のグリッド生成を実行する。地面合わせ前の `map` 座標のラスタを使用し、同じ処理で得た地面合わせ前のメッシュも `occupancy/` に保存する。生成後は Canvas 下部の「点群」「Occupancy Grid」を個別に切り替えられる。グリッドは既定で非表示で、手順 04 の編集開始・ライン生成の条件に含まれない。
+1. **cuVSLAM 地図を作成**。「rosbag から地図を作成」で `/data/record/rosbags/` の bag と新しい地図 ID を指定する。初期設定は **6DoF ＋ Gyro Z** と「編集用の特徴点も抽出する（再生は1回）」。地図と保存画像は `maps/<id>/nvidia/` に置く。特徴点の抽出だけ失敗した場合は、地図を残して抽出をやり直せる。
+
+   - **6DoF ＋ Gyro Z** では、Notebook の Docker イメージに同梱された推定器と抽出器を使う。旧環境から移行する場合はホストで一度 `atd dev --build` を実行する。D455 の標準左右 IR・CameraInfo、静的 TF、角速度を使う。車体の静止を確認できる記録は「記録の冒頭1秒は車体が静止していました」を選ぶ。走行中から始まる場合は [カメラ校正 → ジャイロ](../../docs/camera_calibration.md#ジャイロ校正) で保存した Live または rosbag の候補を選ぶ。別記録の候補には同一個体を示すシリアル番号が必要。取り付け角とセンサー座標系も照合する。静止確認を省略した推定や無補正への自動切り替えは行わない。
+   - **6DoF 画像のみ** では、従来の `isaac_mapping_ros/create_map_offline.py` を実行する。画像・CameraInfo の topic と base / optical frame を指定できる。ジャイロのない bag ではこちらを選ぶ。
+   - どちらも平面拘束付きの SLAM を使う。Gyro Z では補正値と全画像区間のうち何区間に適用できたかを地図の準備欄で確認できる。[軌跡と補正の詳細](../../docs/planar_vo.md#web-の地図作成)
+2. **編集用点群**。未取得の地図では「特徴点を直接抽出」を選ぶ。Notebook のイメージに同梱された `map_extractor` を使う。抽出時には保存済みの `nvidia/cuvslam_map/data.mdb` の作業コピーと `nvidia/poses/keyframe_pose_optimized.tum` を使用する。全キーフレームの位置・姿勢で軸を照合し、map 座標の特徴点と最終軌跡を保存する。元の bag、VGL、Depth は抽出には不要。取得済みの点群は置き換えない。
+3. **HDMap を編集**。点群を背景に左右境界と Custom 点列を編集し、走行ラインを生成する。Canvas 下部の「点群」の横で高さ別の青〜橙・Viridis・Plasma、2色のグラデーション、単色を選べる。色の範囲は地図の Z 座標の −1〜3 m。配色はブラウザに保存する。直接抽出で「SLAM 最終軌跡」、再生取得で「Odom 軌跡」の表示を切り替えられる。未保存の編集を保持したまま配色を変更できる。
+4. **VGL 地図を準備する**。自己位置検証や従来の再生取得で使う。「VGL地図を作成」で Notebook に export 済みのモデルを選ぶ。入力解像度と export ID を確認して「VGL地図の準備を開始」を押すと、この PC の GPU 用 engine を検証・再利用し、該当する engine がなければ生成する。公式 `create_cuvgl_map.py` で地図の `cuvgl_map/` を作成する。地図を選ぶ前でも「VGLモデル一覧」で export 済みのモデルを確認できる。[モデルの準備手順](../../docs/vgl_models.md)
+5. **Occupancy Grid（任意）**: 右側の「05 Occupancy Grid（任意）」から、保存したステレオ画像と姿勢を使って FoundationStereo 深度推定と Nvblox のグリッド生成を実行する。地面合わせ前の `map` 座標のラスタを使用し、同じ処理で得た地面合わせ前のメッシュも `occupancy/` に保存する。生成後は Canvas 下部の「点群」「Occupancy Grid」を個別に切り替えられる。グリッドは既定で非表示で、手順 03 の編集開始・ライン生成の条件に含まれない。
 6. **NDT 用 3D 点群（任意）**。「05 Occupancy Grid」の下にある **Nvblox 統合距離 [m]** を指定して、「06 NDT 用 3D 点群」で作成する。既定は **4 m**。同じ設定は新規 Occupancy Grid にも使う。設定値と入力姿勢が一致する保存済みメッシュは再利用し、一致を確認できない場合は FoundationStereo と Nvblox で再構築する。
 
    「NDT 地図の深度ソース」から、保存した左右画像を使う FoundationStereo（既定）または元 bag の記録済み RealSense D455 Depth を選ぶ。D455 版では `/camera/camera/depth/image_rect_raw`、対応する `/camera/camera/depth/camera_info`、光学フレーム間の `/tf_static` が必要。Depth を保存キーフレームに最大 10 ms の差で対応付け、静的 TF で左カメラの姿勢を Depth カメラの姿勢に変換して統合する。対応件数と最大時刻差はジョブログおよび D455 版のメタデータに記録する。
@@ -147,9 +153,11 @@ ros2 run isaac_ros_foundationstereo_models_install install_foundationstereo_mode
 
 地図を開いたときと「全体を表示」を押したときは、編集済みの境界・ラインに倍率を合わせる。未編集の地図では保存した走行軌跡と点群の集中範囲を使い、遠方の孤立点を倍率の計算から除く。未編集の地図で点群を非表示にしてグリッドを表示している場合は、「全体を表示」でグリッド全体に倍率を合わせる。元の点群は保持され、ホイールで縮小すると周囲も確認できる。
 
-点群取得では元の保存地図を作業用に複製し、元 bag の画像を再生する。[atd_mapping](../../ros2_ws/src/atd_mapping/README.md) が VGL の姿勢 hint と保存地図への localize 成功を確認し、その成功区間の非空点群・軌跡と TF を採取する。点群が既に `map` frame なら再変換せず、それ以外では確認した TF を一度だけ適用する。TF 不足や自己位置未確定を原点・identity 変換で補わない。点群は全地図の landmark 網羅性を保証せず、採用時刻・入力末尾との差等は provenance に残す。
+直接抽出した地図の `hdmap/captures/<id>/manifest.json` は `atd.landmarks.v1` を使う。`localized_in_existing_map=false` とし、再ローカライズを確認した記録とは区別する。自己位置推定を評価するときは、VGL 地図を準備して自己位置検証で別走行の bag を指定する。直接抽出では VGL が参照する保存地図と最適化済み軌跡の hash を検査する。自己位置検証と実車の保存地図走行も Gyro Z が既定。地図作成時のバイアス値は自動転用しない。
 
-成功した snapshot と manifest を `hdmap/captures/<capture_id>/` に保存し、revision と `source.pointcloud_status=ready` を更新してから編集可能にする。公式地図の生成成功と、表示用点群の取得成功は別の状態である。NVIDIA 地図は点群取得前の編集・ライン生成を禁止する。空の HDMap は手動編集を開始でき、任意の背景として `map` 座標・メートル単位の JSON 点群を読み込める。
+従来の再生取得を使う場合は、直接抽出を選ばず地図を作成し、VGL 地図を準備して「VGL で再生して取得」を選ぶ。元の保存地図を作業用に複製し、元 bag の画像を再生する。[atd_mapping](../../ros2_ws/src/atd_mapping/README.md) が VGL の姿勢 hint と保存地図への localize 成功を確認し、その成功区間の非空点群・軌跡と TF を採取する。点群が既に `map` frame なら再変換せず、それ以外では確認した TF を一度だけ適用する。TF 不足や自己位置未確定を原点・identity 変換で補わない。点群は全地図の landmark 網羅性を保証せず、採用時刻・入力末尾との差等は provenance に残す。
+
+再生取得で成功した snapshot と manifest を `hdmap/captures/<capture_id>/` に保存し、revision と `source.pointcloud_status=ready` を更新してから編集可能にする。公式地図の生成成功と、表示用点群の取得成功は別の状態である。NVIDIA 地図は点群取得前の編集・ライン生成を禁止する。空の HDMap は手動編集を開始でき、任意の背景として `map` 座標・メートル単位の JSON 点群を読み込める。
 
 cuVSLAM のオフライン地図生成では平面拘束を有効にし、`mapping.json` の `source.mapping_options.ground_constraint` に記録する。点群取得・保存地図での自己位置推定では、平面拘束を有効にして作成した地図を使う。作成時の平面拘束が無効または未記録の地図をこれらの処理で使うには、元の bag から新しい ID で地図を作成する。cuVSLAM 地図の内容 hash や、VGL 地図・保存画像・モデルの対応情報が不足する場合も、開始前の検査で再生成を案内する。
 
@@ -194,6 +202,8 @@ bag 受信を中止したり通信が切れたりした場合は、同じ bag �
 ## カメラ校正
 
 「カメラ校正」(`#camera`) で D455 の Live 撮影支援と転送済み bag の再解析を行う。[画像の準備・校正・比較](../../docs/camera_calibration.md)。観測と録画は独立しており、画面の一時停止で Jetson の記録は停止しない。
+
+「ジャイロ」は Live と rosbag で車体座標の角速度を 1 秒単位で選別し、静止確認後に候補を保存する。[設定と使い方](../../docs/camera_calibration.md#ジャイロ校正)。API は `/api/camera-calibration/gyro/`、Jetson の観測は `GET /camera/gyro` を使用する。
 
 ## Live / Input
 

@@ -3,9 +3,9 @@ image_key_order:
   - isaac_ros.realsense455.atd
 context_overrides:
   isaac_ros: ..
-  # .cache/docker/<revision>/ で生成する 2 層の COPY 元は通常の docker/。
+  # 生成 Dockerfile の隣に、ATD 用の入力だけをまとめた専用 context を置く。
   realsense455: ../../../docker
-  atd: ../../../docker
+  atd: atd-context
 cache_to_registry_names: []
 cache_from_registry_names:
   - nvcr.io/nvidia/isaac/ros

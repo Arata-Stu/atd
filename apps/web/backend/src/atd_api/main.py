@@ -20,6 +20,7 @@ from .offline import DEFAULT_INPUTS, build_payload, vgl_exports, vgl_payload
 from .store import Store, atomic_json, confined, read_json
 from . import transfers
 from . import capture as capture_service
+from . import landmarks
 from . import calibration
 from . import planning_replay
 from . import occupancy
@@ -109,7 +110,14 @@ class AdoptCalibration(Strict):
     fields: list[str] = Field(min_length=1, max_length=4)
 
 
+class GyroMapping(Strict):
+    stationary_start: bool = False
+    calibration_id: str | None = Field(default=None, min_length=1, max_length=96)
+
+
 class Build(Strict):
+    gyro_z: GyroMapping | None = None
+    extract_landmarks: bool = False
     id: str
     bag: str
     left_image: str = DEFAULT_INPUTS['left_image']
@@ -242,7 +250,13 @@ def create_app(record_root=None, result_root=None, static_dir=None):
     @app.post('/api/maps/build')
     def build(body: Build):
         payload = build_payload(store, body.model_dump())
-        return jobs.start('map_build', payload, ['map:' + body.id, 'ros-domain:93', 'offline-mapping'], '公式 cuVSLAM 地図作成: ' + body.id)
+        if body.extract_landmarks:
+            payload['extract_landmarks'] = True
+        resources = ['map:' + body.id, 'ros-domain:93', 'offline-mapping']
+        if body.gyro_z is not None:
+            resources.append('record:' + body.bag)
+        title = '6DoF＋Gyro Z 地図作成' if body.gyro_z else '公式 cuVSLAM 地図作成'
+        return jobs.start('map_build', payload, resources, title + ': ' + body.id)
 
     @app.get('/api/maps/{key}')
     def load_map(key: str):
@@ -298,7 +312,14 @@ def create_app(record_root=None, result_root=None, static_dir=None):
 
     @app.get('/api/maps/{key}/capture')
     def capture_options(key: str, bag: str | None = None, model_dir: str | None = None):
-        return capture_service.preflight(store, key, bag, model_dir)
+        result = capture_service.preflight(store, key, bag, model_dir)
+        result['landmarks'] = landmarks.status(store.folder(key), store.load_map(key))
+        return result
+
+    @app.post('/api/maps/{key}/landmarks')
+    def map_landmarks(key: str, body: MapRevision):
+        payload = landmarks.payload(store, key, body.revision)
+        return jobs.start('landmarks', payload, ['map:' + key, 'offline-mapping'], '保存地図の特徴点を抽出: ' + key)
 
     @app.post('/api/maps/{key}/capture')
     def capture_map(key: str, body: Capture):
@@ -313,7 +334,7 @@ def create_app(record_root=None, result_root=None, static_dir=None):
         source = document.get('source', {})
         if not capture_service.ready_document(document):
             return dict(points=[], frame='map', source_count=0, truncated=False, status='pending',
-                        trajectory=[], message='保存地図は作成済みです。VGL の準備後に点群を取得してください')
+                        trajectory=[], message='保存地図は作成済みです。特徴点を抽出して編集を始めてください')
         relative = source.get('capture_relative')
         cloud_relative = relative + '/cloud.json' if relative else 'hdmap/cloud.json'
         path = confined(folder, cloud_relative, exists=False)
@@ -478,6 +499,8 @@ def create_app(record_root=None, result_root=None, static_dir=None):
     app.include_router(manual_drive_replay_router, prefix='/api')
     from .camera_calibration import router as camera_router
     app.include_router(camera_router, prefix='/api')
+    from .gyro_calibration import router as gyro_router
+    app.include_router(gyro_router, prefix='/api')
     from .stereo_bag_diagnostics import router as stereo_diagnostics_router
     app.include_router(stereo_diagnostics_router, prefix='/api')
     from .jetson_bag_diagnostics import router as jetson_diagnostics_router

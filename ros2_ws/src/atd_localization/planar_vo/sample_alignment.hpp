@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <optional>
@@ -8,35 +9,42 @@
 
 namespace atd_vo
 {
-struct YawRate
+struct GyroRate
 {
   int64_t stamp_ns;
-  double rad_s;
+  std::array<double, 3> rad_s;  // base_link の x, y, z
 };
 
 // 昇順で重複のない標本を使う。区間の端は線形補間し、欠損を外挿しない。
-inline std::optional<double> integrate_yaw(
-  const std::vector<YawRate> & rates, int64_t start, int64_t end, double max_gap_s)
+// 同じ標本区間を全軸に使い、平面用は z 成分だけを積分する。
+inline std::optional<std::array<double, 3>> integrate_gyro(
+  const std::vector<GyroRate> & rates, int64_t start, int64_t end, double max_gap_s, bool xyz)
 {
   if (rates.empty() || start >= end || rates.front().stamp_ns > start || rates.back().stamp_ns < end) {
     return std::nullopt;
   }
   auto right = std::upper_bound(rates.begin(), rates.end(), start,
-    [](int64_t t, const YawRate & rate) {return t < rate.stamp_ns;});
-  double angle = 0.;
+    [](int64_t t, const GyroRate & rate) {return t < rate.stamp_ns;});
+  std::array<double, 3> angle{};
   while (start < end) {
     const auto & left = *(right - 1);
     const auto gap = right->stamp_ns - left.stamp_ns;
     if (gap <= 0 || gap > max_gap_s * 1e9) {return std::nullopt;}
     const auto stop = std::min(end, right->stamp_ns);
-    const auto rate_at = [&](int64_t t) {
-      return left.rad_s + (right->rad_s - left.rad_s) * (double(t - left.stamp_ns) / gap);
-    };
-    angle += (rate_at(start) + rate_at(stop)) * .5e-9 * (stop - start);
+    for (int i = xyz ? 0 : 2; i < 3; ++i) {
+      const auto rate_at = [&](int64_t t) {
+        const auto delta = right->rad_s[i] - left.rad_s[i];
+        return left.rad_s[i] + delta * (double(t - left.stamp_ns) / gap);
+      };
+      angle[i] += (rate_at(start) + rate_at(stop)) * .5e-9 * (stop - start);
+    }
     start = stop;
     ++right;
   }
-  return std::isfinite(angle) ? std::optional<double>(angle) : std::nullopt;
+  for (const auto a : angle) {
+    if (!std::isfinite(a)) {return std::nullopt;}
+  }
+  return angle;
 }
 
 enum class Match { pair, wait, skip_early };

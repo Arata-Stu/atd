@@ -1,12 +1,14 @@
 # atd_localization
 
-D455 の左右 rectified IR と CameraInfo、実測した車体・カメラ間の静的 TF を使い、後輪軸中央の `base_link` を保存地図上で追跡する。既定では cuVGL が初期姿勢候補を出し、cuVSLAM が保存地図への位置合わせとステレオ VO を担当する。ライブ・bag 再生ともに `localization.launch.py` を使用する。
+D455 の左右 rectified IR と CameraInfo、実測した車体・カメラ間の静的 TF を使い、後輪軸中央の `base_link` を保存地図上で追跡する。既定では cuVGL が初期姿勢候補を出し、cuVSLAM が保存地図への位置合わせと 6DoF ステレオ VO ＋ Gyro Z を担当する。ライブ・bag 再生ともに `localization.launch.py` を使用する。
 
 cuVSLAM のオドメトリと SLAM は平面拘束を有効にする。使用する保存地図にも作成時の平面拘束が有効と記録されている必要がある。無効または未記録の地図は、元の bag から新しい ID で作成する。[地図作成の手順](../../../apps/web/README.md#map)
 
 ## Jetson で手動走行を観測する
 
 Notebook で作った cuVSLAM・VGL 地図と HDMap・Raceline を Jetson に転送し、同じモデル export から Jetson 用 engine を準備する。[起動・転送手順](../../../docs/bringup.md)・[VGL engine の準備](../../../docs/vgl_models.md)
+
+Gyro Z 版は ATD の Docker イメージに同梱する。旧環境からの移行時は Jetson ホストで一度 `atd dev --build` を実行する。ジャイロの受信開始から 1 秒間は静止するか、校正済みの車体 Z 軸のバイアス [rad/s] を `--gyro-bias-rad-s` に指定する。比較用の `--tracking visual` は apt 版を使う。Notebook の `atd replay --validate-map` にも同じオプションを使える。[機器別の準備・入出力・補正](../../../docs/planar_vo.md#保存地図での自己位置推定)
 
 Jetson ホストの ATD checkout で実行する。起動時に地図を選択でき、`map_id:=course_a` で直接指定もできる。
 

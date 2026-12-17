@@ -23,7 +23,7 @@ import time
 
 p = argparse.ArgumentParser()
 for option in ('run-id','map','bag','rate','domain','results-root','record-root','engine-dir','map-correction-source','vgl-frequency',
-               'ekf-dropout','ekf-dropout-start'):
+               'ekf-dropout','ekf-dropout-start','tracking','gyro-bias-rad-s'):
     p.add_argument('--' + option)
 args = p.parse_args()
 assert os.environ['ATD_REPLAY_DDS'] == 'shm'
@@ -47,6 +47,14 @@ report = dict(schema='atd.localization.validation.v1', map_id=args.map, bag=args
     metadata_sha256=bag_hash, source_bag=source['bag'], source_metadata_sha256=source['metadata_sha256'],
     frame='map', body_frame='base_link', ros_domain_id=int(args.domain), replay_rate=float(args.rate),
     outcome=os.environ.get('ATD_TEST_OUTCOME', 'partial_tracking'))
+assert args.tracking in ('gyro_z', 'visual')
+if args.tracking == 'gyro_z':
+    report.update(tracking='gyro_z', gyro_z=dict(bias_rad_s=float(args.gyro_bias_rad_s or '-0.004'), applied_intervals=413))
+else:
+    assert args.gyro_bias_rad_s is None
+    # 旧形式の画像のみレポートには tracking がない場合もある。
+    if args.map_correction_source == 'vgl':
+        report.update(tracking='vo')
 if args.map_correction_source == 'vgl':
     report.update(map_correction_source='vgl', vgl_frequency_hz=float(args.vgl_frequency or '1'))
 if args.ekf_dropout is not None:
@@ -102,6 +110,7 @@ def test_options_and_preflight(api):
     assert not manual['ready'] and manual['issue']
     assert {r['id']:r['eligible'] for r in options['bags']} == {'day1/lap':False,'copy/lap':False,'day2/lap':True}
     for override in [{'map_id':'manual'}, {'revision':2}, {'bag':'../outside'}, {'bag':'copy/lap'},
+                     {'tracking':'visual', 'gyro_bias_rad_s':0.0},
                      {'engine_dir':'models/vgl/unrelated'}, {'vgl_frequency':1.0}]:
         body = dict(map_id='circuit', revision=1, bag='day2/lap') | override
         assert api.post('/api/localization/runs', json=body).status_code == 400
@@ -121,6 +130,10 @@ def test_preflight_requires_saved_planar_map(api):
 
 @pytest.mark.parametrize('outcome,mode,frequency', [
     ('tracked_to_end', {}, None),
+    ('tracked_to_end', {'tracking': 'visual'}, None),
+    ('tracked_to_end', {'tracking': 'visual', 'map_correction_source': 'vgl'}, 1.0),
+    ('tracked_to_end', {'tracking': 'gyro_z', 'gyro_bias_rad_s': -1e-5}, None),
+    ('tracked_to_end', {'gyro_bias_rad_s': 0.0}, None),
     ('tracked_to_end', {'ekf_dropout': 3.0}, None),
     ('tracked_to_end', {'ekf_dropout': 0.0}, None), ('partial_tracking', {'map_correction_source': 'vgl'}, 1.0),
     ('no_tracking', {'map_correction_source': 'vgl', 'vgl_frequency': 0.0}, 0.0),
@@ -138,6 +151,11 @@ def test_job_result_belongs_to_this_run(api, monkeypatch, outcome, mode, frequen
     history = api.get('/api/localization/runs').json()['items']
     assert history[0]['map_correction_source'] == mode.get('map_correction_source', 'cuvslam')
     assert history[0]['vgl_frequency_hz'] == frequency
+    if mode.get('tracking') == 'visual':
+        assert history[0]['tracking'] == 'vo' and history[0]['gyro_z'] is None
+    else:
+        assert history[0]['tracking'] == 'gyro_z'
+        assert history[0]['gyro_z'] == dict(bias_rad_s=mode.get('gyro_bias_rad_s', -0.004), applied_intervals=413)
 
 
 def test_cancel_waits_for_cleanup_and_releases_resources(api, monkeypatch):

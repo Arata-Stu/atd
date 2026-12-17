@@ -88,7 +88,7 @@ def description(manual=False, localization=False, camera=True, autonomous=False,
         controller = LookaheadConfig()
         defaults.update(map_id='', results_root='/data/results', engine_dir='', line='raceline',
                         map_correction_source='cuvslam', vgl_frequency='1.0', rpm_pulses_per_meter='',
-                        rpm_gyro_topic='/camera/camera/gyro/sample')
+                        rpm_gyro_topic='/camera/camera/gyro/sample', tracking='gyro_z', gyro_bias_rad_s='')
         defaults.update({key: str(getattr(controller, key)) for key in tuning})
         pid = PIDConfig()
         speed_arguments = {'feedforward_path': DEFAULT_FEEDFORWARD_PATH,
@@ -111,6 +111,7 @@ def description(manual=False, localization=False, camera=True, autonomous=False,
                        'ftg_depth_filter', 'ftg_vertical_scan', 'ftg_eye_level', 'ftg_floor_imu')
     actions = [DeclareLaunchArgument(key, default_value=value,
                                      choices=(['true'] if key in ftg_streams else
+                                              ['gyro_z', 'visual'] if key == 'tracking' else
                                               ['false', 'true', 'alternating'] if key == 'ftg_emitter' or
                                               (manual_camera and key == 'camera_emitter') else
                                               ['false', 'alternating'] if key == 'camera_emitter' else
@@ -128,6 +129,18 @@ def description(manual=False, localization=False, camera=True, autonomous=False,
                        **{key: arguments[key] for key in CAMERA_ARGUMENTS}}
         if localization:
             sensor_target = camera_args['target_container'] = '/atd_localization_container'
+
+            def setup_tracking_camera(context):
+                if arguments['tracking'].perform(context) == 'visual':
+                    return []
+                # 保存された D455 設定は変えず、今回の走行だけ gyro/sample を配信する。
+                if (arguments['enable_gyro'].perform(context) not in ('', 'true')
+                        or arguments['unite_imu_method'].perform(context) not in ('', '0')):
+                    raise ValueError('gyro_z には enable_gyro:=true と unite_imu_method:=0 が必要です')
+                return [SetLaunchConfiguration('enable_gyro', 'true'),
+                        SetLaunchConfiguration('unite_imu_method', '0')]
+
+            actions.append(OpaqueFunction(function=setup_tracking_camera))
         if ftg:
             sensor_target = camera_args['target_container'] = '/atd_ftg_container'
             camera_args.update({key: 'true' for key in ftg_streams})
@@ -197,6 +210,7 @@ def description(manual=False, localization=False, camera=True, autonomous=False,
     if localization:
         actions.append(include('atd_localization', 'localization.launch.py',
                                {key: arguments[key] for key in ('map_id', 'results_root', 'engine_dir', 'map_correction_source', 'vgl_frequency',
+                                                               'tracking', 'gyro_bias_rad_s',
                                                                'rpm_pulses_per_meter', 'rpm_calibration_path', 'rpm_gyro_topic')}))
         actions.append(Node(package='atd_localization', executable='vgl_operator_trigger', output='screen'))
 

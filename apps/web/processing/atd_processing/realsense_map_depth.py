@@ -83,16 +83,20 @@ def _tf_matrix(transform):
     norm = np.linalg.norm(values)
     if not np.isfinite(values).all() or abs(norm - 1.) > .01:
         raise ValueError('記録された静的 TF の回転が不正です')
-    x, y, z, w = values / norm
-    matrix = np.array([
-        [1 - 2*(y*y + z*z), 2*(x*y - z*w), 2*(x*z + y*w), t.x],
-        [2*(x*y + z*w), 1 - 2*(x*x + z*z), 2*(y*z - x*w), t.y],
-        [2*(x*z - y*w), 2*(y*z + x*w), 1 - 2*(x*x + y*y), t.z],
-        [0., 0., 0., 1.],
-    ])
+    matrix = rigid_matrix(t.x, t.y, t.z, *(values / norm))
     if not np.isfinite(matrix).all():
         raise ValueError('記録された静的 TF の並進が不正です')
     return matrix
+
+
+def rigid_matrix(tx, ty, tz, x, y, z, w):
+    """TUM 形式の位置と正規化済みの四元数 xyzw から同次変換行列を作る。"""
+    return np.array([
+        [1 - 2*(y*y + z*z), 2*(x*y - z*w), 2*(x*z + y*w), tx],
+        [2*(x*y + z*w), 1 - 2*(x*x + z*z), 2*(y*z - x*w), ty],
+        [2*(x*z - y*w), 2*(y*z + x*w), 1 - 2*(x*x + y*y), tz],
+        [0., 0., 0., 1.],
+    ])
 
 
 def _camera_info(info):
@@ -173,8 +177,8 @@ def stage_depth(frames, images, camera_infos, depth_to_left, rectified, depths, 
                 max_timestamp_offset_ms=max(delta for delta, _ in best.values()) / 1e6)
 
 
-def run(bag, frames_path, output, left_frame, storage):
-    import cv2
+def depth_inputs(bag, left_frame, storage):
+    """Depth 画像列、時刻別の内部パラメータ、指定フレームへの静的変換を返す。"""
     from rclpy.serialization import deserialize_message
     from sensor_msgs.msg import CameraInfo, Image
     from tf2_msgs.msg import TFMessage
@@ -191,7 +195,6 @@ def run(bag, frames_path, output, left_frame, storage):
             name, raw, _ = reader.read_next()
             yield name, deserialize_message(raw, topics[name])
 
-    frames = read_keyframes(frames_path)
     buffer = BufferCore()
     transforms, camera_infos = {}, {}
     for topic, message in messages({TF_TOPIC: TFMessage, INFO_TOPIC: CameraInfo}):
@@ -227,10 +230,17 @@ def run(bag, frames_path, output, left_frame, storage):
                 cache[depth_frame] = _tf_matrix(transform.transform)
         return cache[depth_frame]
 
+    return (image for _, image in messages({DEPTH_TOPIC: Image})), camera_infos, depth_to_left
+
+
+def run(bag, frames_path, output, left_frame, storage):
+    import cv2
+    frames = read_keyframes(frames_path)
+    images, camera_infos, depth_to_left = depth_inputs(bag, left_frame, storage)
     rectified, depths = (output / 'map_frames' / name for name in ('rectified', 'depth'))
     rectified.mkdir(parents=True)
     depths.mkdir()
-    report = stage_depth(frames, (image for _, image in messages({DEPTH_TOPIC: Image})),
+    report = stage_depth(frames, images,
                          camera_infos, depth_to_left, rectified, depths,
                          imwrite=cv2.imwrite, rodrigues=cv2.Rodrigues)
     (output / 'realsense_depth.json').write_text(json.dumps(report), encoding='utf-8')

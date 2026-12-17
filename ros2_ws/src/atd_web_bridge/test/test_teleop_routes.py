@@ -106,6 +106,7 @@ class TeleopRouteTests(unittest.TestCase):
     def prepare_live(self):
         node = self.node
         node.ftg_events = self.bridge.FtgEvents()
+        node.gyro_monitor = self.bridge.GyroMonitor(node)
         node.auto_drive = self.bridge.AutoDriveWindow()
         node.jetson_load = self.bridge.JetsonLoadWindow(node.cache.fresh_s)
         node.speed_window = self.bridge.SpeedWindow(node.cache)
@@ -426,7 +427,7 @@ class ManualMonitorTests(unittest.TestCase):
         self.bridge = bridge
 
     def query(self, now=100.01):
-        with patch('atd_web_bridge.node.time.time', return_value=now):
+        with patch.object(self.bridge.time, 'time', return_value=now):
             return self.node.dispatch('/input/status', 'GET', {})['drive_monitor']
 
     def publish(self):
@@ -540,7 +541,7 @@ class ManualMonitorTests(unittest.TestCase):
 
         def query():
             self.node.pico_status(types.SimpleNamespace(data=json.dumps(status)), self.info)
-            with patch('atd_web_bridge.node.time.time', return_value=100.01):
+            with patch.object(self.bridge.time, 'time', return_value=100.01):
                 return self.node.dispatch('/vehicle/auto-calibration-input', 'GET', {})['sample']
 
         self.assertEqual(query(), dict(ch2_raw=1003, esc_us=1500, servo_us=1400, serial='abc', skew_ms=30))

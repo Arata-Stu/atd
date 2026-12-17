@@ -147,7 +147,7 @@ CLI 設定テンプレートは `docker/isaac_ros/`、Docker の生成物は `<A
 | Web frontend のソース・依存、Web・Raceline の Python 依存 | Notebook Docker 内で `atd-web prepare` を実行し、Web サーバーを再起動する。 |
 | VGL export・学習の Python 依存 | 同じコンテナで該当する Python 環境を同期する。 |
 | 起動 hook、DDS の XML・配置処理、USB serial の初期化、起動時の ROS 用 Python 同期・lock | 利用中の処理を終了してコンテナを停止し、ホストで `./scripts/dev.sh` を実行する。同じイメージで初期化が走る。 |
-| Dockerfile、apt 依存・導入スクリプト、SDK、uv・Node・pnpm 本体、イメージの固定入口 | コンテナを停止し、ホストで `./scripts/dev.sh --build` を実行する。旧イメージからこの構成に移るときも、各ホストで一度必要。 |
+| Dockerfile、apt 依存・導入スクリプト、SDK、Gyro Z 版 cuVSLAM のパッチ・C++・ビルド定義、uv・Node・pnpm 本体、イメージの固定入口 | コンテナを停止し、ホストで `./scripts/dev.sh --build` を実行する。旧イメージからこの構成に移るときも、各ホストで一度必要。 |
 | 自作 ROS package のソース | コンテナ内で `./scripts/build.sh --packages-up-to <package>` を実行し、workspace にビルドする。 |
 
 自作 ROS package が新しい apt パッケージを使う場合は、その名前を `docker/dependencies.apt` に追加し、対象ホストで `./scripts/dev.sh --build` を実行する。その後、コンテナ内で自作 package をビルドする。

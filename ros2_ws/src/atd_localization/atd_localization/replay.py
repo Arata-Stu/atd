@@ -51,12 +51,27 @@ def choose(label, choices, *, preserve_order=False):
     return choices[int(answer) - 1]
 
 
+def check_slam_correction(requested, diagnostic):
+    # Older images ignore the parameter and always use the relative matrix comparison.
+    actual = diagnostic.get('slam_correction', 'legacy')
+    if requested is not None and requested != actual:
+        raise ValueError(f'SLAM 補正の指定 {requested} と Gyro Z の実行設定 {actual} が異なります。'
+                         'atd dev --build でイメージを更新してください')
+
+
 def launch_command(results, map_id, engine, bag, rate, player_name, *, map_correction_source='cuvslam',
-                   vgl_frequency=None, trace_publications=False, rviz=False):
+                   vgl_frequency=None, trace_publications=False, rviz=False, tracking='gyro_z', gyro_bias_rad_s=None,
+                   slam_correction=None):
     args = ['ros2', 'launch', 'atd_localization', 'localization.launch.py',
             'map_id:=' + map_id, 'results_root:=' + str(results), 'use_sim_time:=true',
             'replay_bag:=' + str(bag), 'replay_rate:=' + str(rate), 'replay_player_name:=' + player_name,
-            'map_correction_source:=' + map_correction_source]
+            'map_correction_source:=' + map_correction_source, 'tracking:=' + tracking]
+    if tracking == 'gyro_z' and map_correction_source == 'cuvslam':
+        args.append('slam_correction:=' + (slam_correction or 'legacy'))
+    elif slam_correction is not None:
+        raise ValueError('slam_correction は gyro_z と cuvslam の組み合わせでのみ指定できます')
+    if gyro_bias_rad_s is not None:
+        args.append('gyro_bias_rad_s:=' + str(gyro_bias_rad_s))
     if vgl_frequency is not None:
         args.append('vgl_frequency:=' + str(vgl_frequency))
     if engine:
@@ -68,7 +83,7 @@ def launch_command(results, map_id, engine, bag, rate, player_name, *, map_corre
     return args
 
 
-def validation_connections(node, player_name, workflow, *, map_correction_source='cuvslam', rviz=False):
+def validation_connections(node, player_name, workflow, *, map_correction_source='cuvslam', rviz=False, imu_topic=''):
     """停止中の bag と実際に追跡・再定位を行う購読先の型・QoS を確認する。"""
     cameras = ['/visual_slam', '/visual_global_localization']
     clocks = [*cameras, '/atd_localization_monitor']
@@ -77,6 +92,8 @@ def validation_connections(node, player_name, workflow, *, map_correction_source
     # These component names and remapped CameraInfo inputs are shared with localization.launch.py.
     links += [(workflow[side + '_info'], 'sensor_msgs/msg/CameraInfo', SENSOR_INPUT, clocks)
               for side in ('left', 'right')]
+    if imu_topic:
+        links.append((imu_topic, 'sensor_msgs/msg/Imu', SENSOR_INPUT, ['/visual_slam']))
     hint_consumers = ['/atd_localization_monitor']
     if map_correction_source == 'cuvslam':
         hint_consumers.append('/visual_slam')
@@ -171,7 +188,19 @@ def run_ros(args, meta, bag, topics, duration, report, output, *, trace=None, rv
         if trace is not None:
             trace.subscribe(node, SENSOR_INPUT, vgl_corrections=args.map_correction_source == 'vgl')
         localize_service = None
-        if args.map_correction_source == 'cuvslam':
+        gyro = {}
+        if args.tracking == 'gyro_z':
+            from diagnostic_msgs.msg import DiagnosticArray
+            from rclpy.qos import qos_profile_sensor_data
+            def diagnostics(msg):
+                for entry in msg.status:
+                    if entry.hardware_id == 'visual_slam' and entry.name == 'ATD Gyro Z':
+                        data = {item.key: item.value for item in entry.values}
+                        check_slam_correction(args.slam_correction, data)
+                        gyro.update(topic=args.imu_topic, bias_rad_s=float(data['gyro_bias_rad_s']),
+                                    applied_intervals=int(data['gyro_intervals']), image_pairs=int(data['gyro_pairs']))
+            node.create_subscription(DiagnosticArray, '/diagnostics', diagnostics, qos_profile_sensor_data)
+        elif args.map_correction_source == 'cuvslam':
             from isaac_ros_visual_slam_interfaces.srv import LocalizeInMap
             localize_service = node.create_client(LocalizeInMap, '/visual_slam/localize_in_map')
         sensor = TypedBagInput(node, source=SENSOR_INPUT)
@@ -192,7 +221,8 @@ def run_ros(args, meta, bag, topics, duration, report, output, *, trace=None, rv
         command = launch_command(args.results_root, args.map_id, args.engine_dir, bag, args.rate, paused_player,
                                  map_correction_source=args.map_correction_source,
                                  vgl_frequency=args.vgl_frequency, trace_publications=trace is not None,
-                                 rviz=rviz is not None)
+                                 rviz=rviz is not None, tracking=args.tracking,
+                                 gyro_bias_rad_s=args.gyro_bias_rad_s, slam_correction=args.slam_correction)
         launch = subprocess.Popen(command, start_new_session=True)
         stack.callback(stop, launch)
         deadline = time.monotonic() + args.ready_timeout
@@ -215,7 +245,8 @@ def run_ros(args, meta, bag, topics, duration, report, output, *, trace=None, rv
 
         def missing():
             issues = validation_connections(node, '/' + paused_player, meta['workflow'],
-                                            map_correction_source=args.map_correction_source, rviz=rviz is not None)
+                                            map_correction_source=args.map_correction_source, rviz=rviz is not None,
+                                            imu_topic=args.imu_topic)
             if trace is not None:
                 issues.extend(trace_connections(node))
             if view is not None and not view.ready():
@@ -272,6 +303,12 @@ def run_ros(args, meta, bag, topics, duration, report, output, *, trace=None, rv
               f'右 {initial_connections["right_intra_readers"]}', flush=True)
         evidence = dict(sensor_input_transport='ros2_intra_process', bag_input=dict(
             before_replay=initial_connections, after_replay=counts))
+        if args.imu_topic:
+            from .bag_source import check_gyro_publications
+            check_gyro_publications(bag, args.imu_topic, initial_connections, counts)
+            if not gyro.get('applied_intervals'):
+                raise ValueError('Gyro Z の適用を確認できません。静止区間と入力を確認してください')
+            evidence['gyro_z'] = gyro
         if trace is None:
             evidence['processed_frames_observed'] = len(cu_frames)
             print(f'cuVSLAM の処理完了通知 {len(cu_frames)} 時刻', flush=True)
@@ -289,8 +326,12 @@ def main(argv=None):
     parser.add_argument('--results-root', type=Path, default=Path('/data/results'))
     parser.add_argument('--record-root', type=Path, default=Path('/data/record/rosbags'))
     parser.add_argument('--engine-dir', help='複数の候補がある場合の Notebook engine build')
+    parser.add_argument('--tracking', choices=('gyro_z', 'visual'), default='gyro_z')
+    parser.add_argument('--gyro-bias-rad-s', type=float, help='車体 Z バイアス。省略時は先頭 1 秒の静止が必要')
     parser.add_argument('--map-correction-source', choices=('cuvslam', 'vgl'), default='cuvslam',
                         help='map → odom の補正元（既定 cuvslam）')
+    parser.add_argument('--slam-correction', choices=('legacy', 'A', 'B', 'C', 'D'),
+                        help='Gyro Z と cuVSLAM 併用時の SLAM 補正方式（既定 legacy）')
     parser.add_argument('--vgl-frequency', type=float, help='vgl 方式の照合頻度 [Hz]（既定1、0は初回成功後に手動）')
     parser.add_argument('--run-id', help='Web ジョブが指定する新規 run ID（日時付きまたは従来の32桁）')
     parser.add_argument('--rate', type=float, default=1., help='bag 再生倍率（0.05〜4）')
@@ -305,6 +346,12 @@ def main(argv=None):
     parser.add_argument('--diagnose-frame-gaps', action='store_true',
                         help='型付き画像の発行通知・cuVSLAM 処理完了・地図照合の時刻を記録する')
     args = parser.parse_args(argv)
+    if args.tracking == 'gyro_z' and args.map_correction_source == 'cuvslam':
+        args.slam_correction = args.slam_correction or 'legacy'
+    elif args.slam_correction is not None:
+        parser.error('--slam-correction は --tracking gyro_z と --map-correction-source cuvslam の組み合わせでのみ指定できます')
+    if args.gyro_bias_rad_s is not None and (args.tracking != 'gyro_z' or not math.isfinite(args.gyro_bias_rad_s)):
+        parser.error('--gyro-bias-rad-s は gyro_z のときに有限値を指定してください')
     if args.ekf_dropout is not None:
         if args.ekf_dropout != 0 and not .001 <= args.ekf_dropout <= 86400:
             parser.error('--ekf-dropout は 0（bag 末尾まで）または 0.001〜86400 秒で指定してください')
@@ -366,9 +413,11 @@ def validate(args, children):
                       map_id=args.map_id, map_sha256=meta['map_sha256'],
                       hdmap_sha256=meta['hdmap_sha256'], source_bag=meta['source_bag'],
                       source_metadata_sha256=meta['source_metadata_sha256'], bag=args.bag, metadata_sha256=digest,
-                      frame='map', body_frame='base_link', tracking='vo', replay_rate=args.rate,
+                      frame='map', body_frame='base_link', tracking='gyro_z' if args.tracking == 'gyro_z' else 'vo', replay_rate=args.rate,
                       ros_domain_id=args.domain, rviz_enabled=args.rviz)
         result['dds_profile'] = replay_dds_profile()
+        if args.slam_correction is not None:
+            result['slam_correction'] = args.slam_correction
         if args.map_correction_source == 'vgl':
             result['vgl_frequency_hz'] = args.vgl_frequency
         save_validation_hdmap(args.results_root, meta, output)
@@ -379,6 +428,11 @@ def validate(args, children):
             topics, duration, stereo = inspect_inputs(bag, meta, recorded_stamps=recorded_stamps)
         else:
             topics, duration, stereo = inspect_inputs(bag, meta)
+        args.imu_topic = ''
+        if args.tracking == 'gyro_z':
+            from .bag_source import gyro_topic
+            args.imu_topic = gyro_topic(bag)
+            topics = [*topics, args.imu_topic]
         result.update(inputs=topics, input_shape=meta['input_shape'], stereo=stereo)
         report = TrackingReport(stereo, max(.5, .3 * args.rate))
         lock_dir = args.results_root / 'runs/localization'

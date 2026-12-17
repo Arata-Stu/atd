@@ -125,13 +125,13 @@
 
 1. RC カーを手動走行させ、Jetson で bag を記録する。
 2. 記録した bag をノート PC へ転送する。
-3. ノート PC の同じ Web UI で cuVSLAM / VGL 地図を準備し、保存地図と元 bag から表示用点群を取得する。
+3. ノート PC の Web UI で cuVSLAM 地図を作成し、保存地図から編集用の特徴点を取得する。自己位置推定には VGL 地図も準備する。
 4. 取得した点群を背景に HDMap を編集し、走行ラインを生成する。
 5. 作成した地図を Jetson へ転送する。
 
-地図作成は NVIDIA の公式 offline 処理を利用し、cuVSLAM / VGL で使う地図を準備する。保存地図への localize と点群 snapshot の取得、HDMap の作成・編集、centerline / raceline / 必要に応じた custom line の生成まで共通 Web アプリで扱う。駐車機能は対象に含めない。
+Notebook の Web 地図作成・保存地図による自己位置検証と Jetson の保存地図による自己位置推定には、車体 Z 軸の角速度のバイアスを補正して使う 6DoF ＋ Gyro Z を採用する。画像のみの NVIDIA 公式 offline 処理も選択できる。どちらも平面拘束付きの cuVSLAM 地図を作成し、編集用の特徴点は保存地図から直接抽出できる。保存地図への localize と点群 snapshot の取得、HDMap の作成・編集、centerline / raceline / 必要に応じた custom line の生成まで共通 Web アプリで扱う。駐車機能は対象に含めない。
 
-Notebook での cuVSLAM 地図作成、保存地図からの点群取得、Gazebo の周回地図作成、RViz での bag 再生には、姿勢グラフの保持数の上限を設けない（`slam_max_map_size=0`）。再生では同じ bag を上限指定でも評価できる。Jetson の走行とその構成を再現する自己位置検証の設定は 300 姿勢。
+Notebook での cuVSLAM 地図作成、保存地図からの点群取得、Gazebo の周回地図作成、RViz での bag 再生には、姿勢グラフの保持数の上限を設けない（`slam_max_map_size=0`）。再生では同じ bag を上限指定でも評価できる。Jetson の走行とその構成を再現する自己位置検証では、Gyro Z 版が保存グラフも上限に含めるため、保存キーフレーム数に 300 を加える。画像のみの従来版は 300 姿勢。Gyro Z 版は Notebook と Jetson の各 Docker イメージの作成時に組み込み、コンテナ起動時の手動ビルドを不要にする。バイアスは走行ごとに補正する。[実行手順](planar_vo.md#保存地図での自己位置推定)
 bag の Jetson → ノート PC は SSH 経由の `rsync` で受信し、中断後の再試行で受信済みデータを再利用する。作成地図のノート PC → Jetson は SCP で送信する。転送画面には USB・Hotspot の接続先を用意し、よく使う Wi-Fi の IP も登録できるようにする。重いデータの転送には USB を基本とし、USB 用 IP 以外で bag 受信・地図送信を開始するときは接続先を示して実行を確認する。
 
 VGL モデルの準備・配備は、次の分担とする。
@@ -195,11 +195,11 @@ Notebook の VGL export は `vgl-export`、Web API は `web`、Raceline の最�
 | 車両配置・寸法 | 上面図・側面図と寸法線で寸法と入力欄を対応付け、mm／度で実測値を編集。Jetsonへ保存し、static TF node再起動で反映 |
 | 入力監視・設定 | Jetson の Joy 入力監視、物理配置の調整、操舵・スロットル・操作要求への役割設定を共通アプリへ統合。Pico USBのraw・PWM相当µs・基板状態を監視し、6／10／16ch表示と空き CH の Jetson 側役割設定を扱う |
 | 手動走行の表示 | 操作権スイッチの位置と実際の運転元を区別し、DualSense の操舵・スロットル [−1, 1] と Pico が CDC0 で報告するサーボ・ESC の出力パルス幅 [µs] を並べて表示する。基板未受信・出力抑止・HOST 待機を識別できること |
-| D455 カメラ校正 | 手動 bringup で左右 IR と左右 IR＋RGB の記録を選び、Notebook の Live と rosbag で撮影範囲の確認・選別・再計算を行う。初回値、利用者が未変更と確認した出荷時基準、記録時の値と候補を保持して比較する。車両の取付姿勢や走行設定への適用は別途扱う。[手順](camera_calibration.md) |
+| D455 カメラ校正 | 手動 bringup で左右 IR と左右 IR＋RGB の記録を選び、Notebook の Live と rosbag で撮影範囲の確認・選別・再計算を行う。初回値、利用者が未変更と確認した出荷時基準、記録時の値と候補を保持して比較する。同じ画面で Live と rosbag の静止ジャイロ計測、車体各軸のバイアスの確認・候補保存を行う。車両の取付姿勢や走行設定への適用は別途扱う。[手順](camera_calibration.md) |
 | 手動走行の振り返り | 標準の rosbag 記録に同じ信号を保存する。走行後に Notebook の UI で bag を選び、記録開始からの共通時間軸とカーソルで切替・入力・出力を比較する。未収録・期限切れの系列は欠測として示す。[操作手順](recording.md#手動走行を-notebook-で振り返る) |
 | スロットルに対する車体応答 | 同じ走行の符号付き VSLAM 前後速度、車体座標に投影した IMU 比力、プロポまたは DualSense のスロットル、ESC の報告 PWM を Notebook で照合する。速度から停止付近・後退への切替時刻を確認し、追跡喪失は欠測として扱う。[記録条件と見方](recording.md#減速停止付近後退を確認する) |
 
-地図画面は cuVSLAM 地図作成、VGL 地図準備、保存地図からの点群取得、HDMap 編集を一つの流れとして提供する。元 bag と VGL 準備時の Notebook 用モデルを原則として自動選択し、前工程や資産対応に不備があれば理由と必要な操作を示す。NVIDIA 地図は点群取得前に編集・生成を開始せず、空の手動 HDMap は点群なしで編集できる。成功したジョブの表示は自動更新し、未保存編集は破棄しない。
+地図画面は cuVSLAM 地図作成、保存地図からの特徴点抽出、HDMap 編集および VGL 地図準備を提供する。従来の再生取得では元 bag と VGL 準備時の Notebook 用モデルを原則として自動選択し、前工程や資産対応に不備があれば理由と必要な操作を示す。NVIDIA 地図は点群取得前に編集・生成を開始せず、空の手動 HDMap は点群なしで編集できる。成功したジョブの表示は自動更新し、未保存編集は破棄しない。
 
 Notebook の Web UI では、終了したジョブ履歴を個別・複数選択、開始日時の範囲、全件で削除できる。地図全体と HDMap 編集内容はそれぞれ削除・複製できる。保存した解析結果は実行単位で整理し、元の bag と独立して管理する。[操作方法](../apps/web/README.md#履歴地図解析結果の整理)
 
@@ -303,6 +303,7 @@ bringup 実行中の可視化は今回の要件に含むが、アプリからの
 - React + TypeScript / Vite の frontend、FastAPI の backend、Web 非依存の geometry / ライン生成を `apps/web/` に実装した。framework と UI の Notebook 専用配置は採用済み。
 - Map / Transfer / Live / Input を統合する。地図・転送処理は独立 worker で実行し、結果先の `runs/web/` に設定・ジョブ状態・ログを保持する。
 - 地図作成は公式 `create_map_offline.py`、VGL 地図は公式 builder / `create_cuvgl_map.py` を呼ぶ。自作 `atd_mapping` が保存地図の作業コピーと元 bag を使い、VGL hint・localize 成功後の非空点群・軌跡・TF を採取する。完了時だけ snapshot を公開して編集可能にする。apt 導入、モデル資産、GPU engine、地図成果物、点群取得成功を別に扱う。
+- Notebook の [3DoF・6DoF VO 評価](planar_vo.md) は独立のオフライン実験とする。D455 の左右 IR を使い、平面拘束ありの 3DoF と元の 6DoF で、画像のみ・車体 Z 軸のジャイロ併用を比較する。6DoF では 3 軸のジャイロ拘束と、cuVSLAM 標準の地面拘束の適用前後も比較できる。RPM・車輪速・加速度による拘束を使わず、既存の地図作成や車載用の cuVSLAM は置き換えない。
 - 地図作成・地図を生成する rosbag 解析は、SLAM の平面拘束 `cfg_planar=true` を指定して保存地図へ記録する。車両校正は `cfg_enable_slam=false` で連続 VO を生成し、後輪車軸中心の軌跡に平面拘束を適用して使う。Gazebo・bag の追跡や点群取得・保存地図での自己位置推定は、cuVSLAM のオドメトリと SLAM の平面拘束を有効にする。点群取得・自己位置推定に使うオフライン地図の平面拘束が無効または未記録の場合や、map identity・VGL との対応 hash がない旧資産には再生成を案内する。
 - Notebook で地図・自己位置検証・車両校正・速度比較を利用する場合は、Docker 内で初回に `atd-build --packages-up-to atd_control atd_vehicle_calibration` を実行する。`atd-web check` で公式・自作 package の導入状態を診断する。
 - Centerline の region と、独立した `raceline` 環境による mincurv / mincurv_iqp を実装した。旧 paired / local への fallback は設けない。単体テスト、小規模閉路で実 QP / IQP solver を使うテスト、frontend の型検査・build はローカルで確認した。

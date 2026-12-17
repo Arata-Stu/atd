@@ -18,6 +18,8 @@ if(BUILD_TESTING)
     APPEND_ENV PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}:${CMAKE_CURRENT_SOURCE_DIR}/../atd_vehicle_calibration)
   ament_add_pytest_test(jetson_bag_diagnostics test/test_jetson_bag_diagnostics.py
     APPEND_ENV PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}:${CMAKE_CURRENT_SOURCE_DIR}/../atd_vehicle_calibration)
+  ament_add_pytest_test(gyro_calibration test/test_gyro_calibration.py
+    APPEND_ENV PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}:${CMAKE_CURRENT_SOURCE_DIR}/../atd_vehicle_calibration)
   ament_add_pytest_test(realsense_monitor test/test_realsense.py
     APPEND_ENV PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR})
   ament_add_pytest_test(ftg_preview test/test_ftg_preview.py

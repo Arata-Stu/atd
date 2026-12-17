@@ -203,3 +203,49 @@ def test_map_identity_capture_and_frame_fail_closed(deployment):
     write(folder/'hdmap/captures/test/manifest.json', dict(schema='atd.capture.v1', map_id='other'))
     with pytest.raises(ValueError, match='点群'):
         map_metadata(root, 'course')
+
+
+@pytest.mark.parametrize('changed', [None, 'map', 'trajectory', 'method', 'schema', 'origin', 'id'])
+def test_direct_features_require_same_database_and_trajectory(deployment, changed):
+    root, folder, _ = deployment
+    path = folder / 'hdmap/map.json'
+    doc = json.loads(path.read_bytes())
+    doc['source'].update(pointcloud_status='ready', pointcloud_method='map_extractor',
+                         capture_relative='hdmap/captures/direct')
+    write(path, doc)
+    slam = folder / 'nvidia/cuvslam_map'
+    (slam / 'landmarks.mdb').rename(slam / 'data.mdb')
+    vgl = folder / 'vgl.json'
+    write(vgl, dict(json.loads(vgl.read_bytes()), cuvslam_sha256=inventory(slam)))
+    tum = write(folder / 'nvidia/poses/keyframe_pose_optimized.tum', 'optimized')
+    capture = dict(schema='atd.landmarks.v1', map_id='course', method='map_extractor', keyframes=773,
+                   localized_in_existing_map=False, source_mdb_sha256=digest(slam / 'data.mdb'),
+                   trajectory_sha256=digest(tum))
+    if changed == 'trajectory':
+        write(tum, 'other')
+    elif changed == 'map':
+        capture['source_mdb_sha256'] = 'c' * 64
+    elif changed == 'method':
+        capture['method'] = 'other'
+    elif changed == 'schema':
+        capture['schema'] = 'atd.capture.v1'
+    elif changed == 'origin':
+        capture['localized_in_existing_map'] = True
+    elif changed == 'id':
+        capture['map_id'] = 'another'
+    write(folder / 'hdmap/captures/direct/manifest.json', capture)
+    if changed is None:
+        runtime = prepare(deployment)
+        assert runtime['map_id'] == 'course'
+        assert runtime['gyro_map_limit'] == 1073
+    else:
+        with pytest.raises(ValueError, match='特徴点'):
+            map_metadata(root, 'course')
+
+
+def test_legacy_map_node_limit_includes_saved_frames(deployment):
+    _, folder, _ = deployment
+    frames = write(folder / 'nvidia/map_frames/rectified/frames_meta.json', dict(keyframes_metadata=[{}, {}]))
+    vgl = folder / 'vgl.json'
+    write(vgl, dict(json.loads(vgl.read_bytes()), frames_meta_sha256=digest(frames)))
+    assert prepare(deployment)['gyro_map_limit'] == 302

@@ -423,7 +423,7 @@ if [[ -n "$task_build_tmpdir" ]]; then
     export TMPDIR="$task_build_tmpdir"
 fi
 
-task_image_revision="$(atd_image_revision "$task_project_dir")" || exit 1
+task_image_revision="$(atd_image_revision "$task_project_dir" "$ATD_GENERATED_DOCKER_DIR/atd-context")" || exit 1
 python3 - "$task_project_dir" "$ATD_GENERATED_DOCKER_DIR" "$task_image_revision" "$DOCKER_ARGS_FILE" "$task_source_layout" "$task_realsense_cuda" <<'PY'
 import os
 from pathlib import Path

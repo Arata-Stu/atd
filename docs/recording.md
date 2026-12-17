@@ -44,7 +44,7 @@ Jetson ホストのプロジェクト直下で実行する。
 
 `calibration` はプロポで手動走行して車両モデルを校正するための記録設定。左右の IR 画像と CameraInfo、静的 TF、分離した加速度・ジャイロ、Pico のテレメトリを必須にする。画像の記録は左右 IR に絞る。D455 の起動設定は別に選択できる。[車両校正用の走行と解析手順](vehicle_calibration.md)
 
-D455 の[カメラ校正](camera_calibration.md)では「記録プロファイル」で `stereo_calib`（左右 IR）または `stereo_rgb_calib`（左右 IR と RGB）を選ぶ。選択した画像・CameraInfo と静的 TF が必須。従来の `calibration` は車両用。
+D455 の[カメラ校正](camera_calibration.md)では「記録プロファイル」で `stereo_calib`（左右 IR）または `stereo_rgb_calib`（左右 IR と RGB）を選ぶ。選択した画像・CameraInfo と静的 TF が必須。従来の `calibration` は車両用。[ジャイロ校正](camera_calibration.md#ジャイロ校正) も行う場合は gyro を有効にし、走行の前後に数秒間停止して記録する。両カメラ校正プロファイルはジャイロと温度を含む `/diagnostics` を配信時に記録する。
 
 ### Pico テレメトリの配信キューを比較する
 

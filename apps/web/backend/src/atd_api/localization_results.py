@@ -33,7 +33,14 @@ def _report(folder):
 
 
 def _entry(run_id, report):
+    gyro = report.get('gyro_z')
+    details = None
+    if report.get('tracking') == 'gyro_z' and isinstance(gyro, dict):
+        bias, count = gyro.get('bias_rad_s'), gyro.get('applied_intervals')
+        details = dict(bias_rad_s=bias if type(bias) in (int, float) and math.isfinite(bias) else None,
+                       applied_intervals=count if type(count) is int and count >= 0 else None)
     return dict(id=run_id, map_id=report['map_id'], bag=report['bag'], outcome=report['outcome'],
+                tracking=report.get('tracking', 'vo'), gyro_z=details,
                 map_correction_source=report.get('map_correction_source', report.get('backend', 'cuvslam')),
                 vgl_frequency_hz=report.get('vgl_frequency_hz'))
 

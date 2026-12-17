@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Cloud, EditTarget, LineKind, MapDocument, OccupancyOverlay, Point } from './types';
 import { Icon } from './ui';
 import { cloudFitCorners } from './map_cloud_fit';
+import { cloudLayers, type CloudColors } from './map_cloud_colors';
 import { savedSpeeds, speedScale, speedStrokes } from './raceline_speed';
 import type { ControlOverlay } from './control_view';
 import type { TrajectoryOverlay } from './localization_validation';
@@ -12,6 +13,7 @@ const COLORS = { left: '#40aa96', right: '#d78d51', custom: '#9c7be2', centerlin
 export const MAPPING_TRAJECTORY_COLOR = '#a74219';
 interface Props {
   doc: MapDocument | null; cloud?: Cloud | null; target?: EditTarget; mode?: 'select' | 'add' | 'pan';
+  cloudColors?: CloudColors;
   visible?: Record<string, boolean>; onChange?: (target: EditTarget, points: Point[]) => void;
   speedLine?: LineKind; referenceLine?: LineKind | null; forwardPath?: Point[]; planPose?: {x: number; y: number} | null;
   controlTarget?: ControlOverlay;
@@ -24,7 +26,7 @@ interface Props {
   overlay?: TrajectoryOverlay; selectedGap?: {index: number} | null; onSelectGap?: (index: number | null) => void;
   pose?: { x?: number; y?: number; yaw?: number } | null; fitKey?: number; autoFit?: boolean; trail?: Point[];
 }
-export function MapCanvas({ doc, cloud, target = 'left', mode = 'select', visible = {}, onChange, pose, fitKey = 0, autoFit = false, trail = [], overlay, ekfSegments, correctedEkfSegments, selectedGap, onSelectGap, speedLine = 'raceline', referenceLine, forwardPath, planPose, controlTarget, groundTruth, trials, mappingTrajectory, occupancyGrid }: Props) {
+export function MapCanvas({ doc, cloud, cloudColors, target = 'left', mode = 'select', visible = {}, onChange, pose, fitKey = 0, autoFit = false, trail = [], overlay, ekfSegments, correctedEkfSegments, selectedGap, onSelectGap, speedLine = 'raceline', referenceLine, forwardPath, planPose, controlTarget, groundTruth, trials, mappingTrajectory, occupancyGrid }: Props) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const manualView = useRef(false);
   const [size, setSize] = useState({ width: 0, height: 0 });
@@ -35,6 +37,8 @@ export function MapCanvas({ doc, cloud, target = 'left', mode = 'select', visibl
   const [selected, setSelected] = useState(-1);
   const [draft, setDraft] = useState<Point[] | null>(null);
   const [pointerWorld, setPointerWorld] = useState<Point | null>(null);
+  const layers = useMemo(() => cloudLayers(cloud, cloudColors), [cloud, cloudColors]);
+  const dark = !!cloudColors && cloudColors.profile !== 'solid' && visible.cloud !== false && layers.length > 0 && !occupancyGrid;
   const race = doc?.lines[speedLine];
   const showRace = referenceLine === speedLine || (referenceLine === undefined && visible[speedLine] !== false);
   const raceStrokes = useMemo(() => {
@@ -113,7 +117,7 @@ export function MapCanvas({ doc, cloud, target = 'left', mode = 'select', visibl
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     node.width = size.width * dpr; node.height = size.height * dpr;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.fillStyle = '#f1f4f3'; ctx.fillRect(0, 0, size.width, size.height);
+    ctx.fillStyle = dark ? '#0b141e' : '#f1f4f3'; ctx.fillRect(0, 0, size.width, size.height);
     if (!(view.scale > 0) || !Number.isFinite(view.scale)) return;
     if (occupancyGrid) {
       const {origin: [x, y, yaw], width, height, resolution, image} = occupancyGrid;
@@ -131,27 +135,36 @@ export function MapCanvas({ doc, cloud, target = 'left', mode = 'select', visibl
       Math.max(10, 10 ** Math.ceil(Math.log10(12 / view.scale)));
     const lo = world(0, size.height);
     ctx.lineWidth = 1;
+    const gridColor = dark ? '#1c3040' : '#e0e7e3', axisColor = dark ? '#344f62' : '#c6d2ce';
     for (let i = 0; i < Math.ceil(size.width / (step * view.scale)); ++i) {
       const x = (Math.ceil(lo[0] / step) + i) * step;
-      const px = project([x, 0])[0]; ctx.strokeStyle = Math.abs(x) < step / 100 ? '#c6d2ce' : '#e0e7e3';
+      const px = project([x, 0])[0]; ctx.strokeStyle = Math.abs(x) < step / 100 ? axisColor : gridColor;
       ctx.beginPath(); ctx.moveTo(px, 0); ctx.lineTo(px, size.height); ctx.stroke();
     }
     for (let i = 0; i < Math.ceil(size.height / (step * view.scale)); ++i) {
       const y = (Math.ceil(lo[1] / step) + i) * step;
-      const py = project([0, y])[1]; ctx.strokeStyle = Math.abs(y) < step / 100 ? '#c6d2ce' : '#e0e7e3';
+      const py = project([0, y])[1]; ctx.strokeStyle = Math.abs(y) < step / 100 ? axisColor : gridColor;
       ctx.beginPath(); ctx.moveTo(0, py); ctx.lineTo(size.width, py); ctx.stroke();
     }
-    if (cloud && visible.cloud !== false) {
-      ctx.fillStyle = '#718d7e66';
-      const stride = Math.max(1, Math.ceil(cloud.points.length / 60000));
-      for (let i = 0; i < cloud.points.length; i += stride) { const [x, y] = project(cloud.points[i]); ctx.fillRect(x, y, 1.5, 1.5); }
+    if (visible.cloud !== false) {
+      const dot = dark ? Math.min(3, Math.max(1.55, Math.sqrt(view.scale) * .48)) : 1.5;
+      for (const layer of layers) {
+        ctx.fillStyle = layer.color;
+        for (const point of layer.points) {
+          const [x, y] = project(point);
+          if (x >= -dot && x < size.width && y >= -dot && y < size.height) ctx.fillRect(x, y, dot, dot);
+        }
+      }
     }
     const path = (points: Point[], color: string | CanvasGradient, width: number, dashed = false, close = false) => {
       if (!points.length) return;
       ctx.beginPath(); points.forEach((p, i) => { const [x, y] = project(p); i ? ctx.lineTo(x, y) : ctx.moveTo(x, y); });
-      if (close && points.length > 2) ctx.closePath(); ctx.strokeStyle = color; ctx.lineWidth = width; ctx.setLineDash(dashed ? [5, 5] : []); ctx.stroke(); ctx.setLineDash([]);
+      if (close && points.length > 2) ctx.closePath();
+      ctx.setLineDash(dashed ? [5, 5] : []);
+      if (dark) { ctx.strokeStyle = '#0b141ed9'; ctx.lineWidth = width + 2; ctx.stroke(); }
+      ctx.strokeStyle = color; ctx.lineWidth = width; ctx.stroke(); ctx.setLineDash([]);
     };
-    if (mappingTrajectory) path(mappingTrajectory, MAPPING_TRAJECTORY_COLOR, 2.5, true);
+    if (mappingTrajectory) path(mappingTrajectory, dark ? '#ffbf86' : MAPPING_TRAJECTORY_COLOR, 2.5, true);
     if (doc) {
       for (const side of ['left', 'right'] as const) path(target === side && draft ? draft : doc[side], COLORS[side], 2, false, doc.closed);
       if (referenceLine) {
@@ -263,9 +276,9 @@ export function MapCanvas({ doc, cloud, target = 'left', mode = 'select', visibl
       ctx.beginPath(); ctx.arc(x, y, 2, 0, Math.PI * 2); ctx.fillStyle = '#5234aa'; ctx.fill();
     }
     const scaleWidth = Math.max(1, Math.floor(90 / view.scale / step)) * step * view.scale;
-    ctx.strokeStyle = '#65796d'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(24, size.height - 31); ctx.lineTo(24 + scaleWidth, size.height - 31); ctx.stroke();
-    ctx.fillStyle = '#65796d'; ctx.font = '11px ui-monospace, monospace'; ctx.fillText(`${(scaleWidth / view.scale).toFixed(step < 1 ? 1 : 0)} m`, 24, size.height - 40);
-  }, [doc, cloud, view, size, target, mode, selected, draft, visible, pose, project, onChange, trail, overlay, ekfSegments, correctedEkfSegments, selectedGap, speedLine, referenceLine, raceStrokes, forwardPath, planPose, controlTarget, groundTruth, trials, mappingTrajectory, occupancyGrid]);
+    ctx.strokeStyle = dark ? '#adc6d5' : '#65796d'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(24, size.height - 31); ctx.lineTo(24 + scaleWidth, size.height - 31); ctx.stroke();
+    ctx.fillStyle = dark ? '#adc6d5' : '#65796d'; ctx.font = '11px ui-monospace, monospace'; ctx.fillText(`${(scaleWidth / view.scale).toFixed(step < 1 ? 1 : 0)} m`, 24, size.height - 40);
+  }, [doc, layers, dark, view, size, target, mode, selected, draft, visible, pose, project, onChange, trail, overlay, ekfSegments, correctedEkfSegments, selectedGap, speedLine, referenceLine, raceStrokes, forwardPath, planPose, controlTarget, groundTruth, trials, mappingTrajectory, occupancyGrid]);
   const pointAt = (e: React.PointerEvent | React.WheelEvent): Point => { const rect = canvas.current!.getBoundingClientRect(); return [e.clientX - rect.left, e.clientY - rect.top]; };
   function zoomBy(factor: number) {
     manualView.current = true;
@@ -273,7 +286,7 @@ export function MapCanvas({ doc, cloud, target = 'left', mode = 'select', visibl
     if (followScale !== null && groundTruth) setFollowScale(scale);
     else setView({...view, scale});
   }
-  return <div className="map-surface">
+  return <div className={dark ? 'map-surface cloud-dark' : 'map-surface'}>
     <canvas ref={canvas} tabIndex={0} aria-label={onChange ? '地図編集キャンバス。点をクリックして選択、Deleteで削除。右ドラッグで移動、ホイールで拡大縮小。' : '地図閲覧キャンバス。右ドラッグで移動、ホイールで拡大縮小。'} style={{ cursor: mode === 'pan' ? 'grab' : mode === 'add' ? 'crosshair' : 'default' }}
       onContextMenu={e => e.preventDefault()}
       onWheel={e => {

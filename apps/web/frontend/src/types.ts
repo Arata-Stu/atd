@@ -12,7 +12,10 @@ export interface RacelineCalibration {
   run_id: string; bag: string; proposal_sha256: string; limits: Partial<Record<RacelineLimitKey, number>>; applied_at: number;
 }
 export interface Line { points: Point[]; speeds?: number[]; method?: string; settings?: Partial<GenerationSettings>; raceline_calibration?: RacelineCalibration; [key: string]: unknown }
-export interface MapSource { kind?: string; bag?: string; pointcloud_status?: string; [key: string]: unknown }
+export interface MapSource {
+  mapping_options?: { estimator?: string; gyro?: { bias_rad_s: number; gyro_intervals: number;
+    image_pairs: number; calibration_id: string | null; bag_start_asic_c: number | null } };
+  kind?: string; bag?: string; pointcloud_status?: string; [key: string]: unknown }
 export interface MapDocument {
   id: string; title: string; revision: number; frame: string; closed: boolean;
   left: Point[]; right: Point[]; custom: Point[]; lines: Record<string, Line>;
@@ -34,6 +37,7 @@ export interface DensePointCloudStatus {
   available_distances_m?: number[];
 }
 export interface CaptureOptions {
+  landmarks?: { ready: boolean; issue?: string };
   ready: boolean; issues: string[]; source_bag: string; bag: string; model_dir: string;
   revision: number; pointcloud_status: string; vgl_ready: boolean; source_kind: string;
   capabilities: { ros: boolean; collector: boolean }; input_shape?: number[];

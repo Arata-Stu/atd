@@ -1,0 +1,314 @@
+--- a/libs/cuvslam/cuvslam2_internal.h
++++ b/libs/cuvslam/cuvslam2_internal.h
+@@ -85,6 +85,14 @@
+   /// Levenberg-Marquardt damping factor. Default: 1e-3
+   float vo_pnp_lambda = 1e-3f;
+ 
++  // ATD stereo VO. Caller owns the per-call flag, initialized to false.
++  bool vo_planar = false;
++  bool vo_gyro_xyz = false;
++  double vo_delta_roll = 0., vo_delta_pitch = 0.;
++  double vo_delta_yaw = 0.;
++  double vo_yaw_precision = 0.;
++  bool* vo_planar_solved = nullptr;
++
+   /// Huber robustifier scale for reprojection residuals. Default: 2e-2
+   float vo_pnp_huber = 2e-2f;
+ 
+--- a/libs/cuvslam/cuvslam2.cpp
++++ b/libs/cuvslam/cuvslam2.cpp
+@@ -147,6 +147,13 @@
+   result.kf.max_timedelta_between_kfs_s = internals.kf_max_timedelta_between_kfs_s;
+   result.kf.override_frame_selection = internals.kf_override_frame_selection;
+   result.vo_pnp.lambda = internals.vo_pnp_lambda;
++  result.vo_pnp.planar = internals.vo_planar;
++  result.vo_pnp.gyro_xyz = internals.vo_gyro_xyz;
++  result.vo_pnp.delta_roll = internals.vo_delta_roll;
++  result.vo_pnp.delta_pitch = internals.vo_delta_pitch;
++  result.vo_pnp.delta_yaw = internals.vo_delta_yaw;
++  result.vo_pnp.yaw_precision = internals.vo_yaw_precision;
++  result.vo_pnp.planar_solved = internals.vo_planar_solved;
+   result.vo_pnp.huber = internals.vo_pnp_huber;
+   result.vo_pnp.max_iteration = REQUIRE_NON_NEGATIVE(internals.vo_pnp_max_iteration);
+   result.vo_pnp.recalculate_cov = internals.vo_pnp_recalculate_cov;
+@@ -862,6 +869,7 @@
+   odom::TrackPerFrameSettings per_frame_setting =
+       BuildTrackFrameSettings(internals ? *internals : cuvslam::internal::Internals{});
+   per_frame_setting.sba = impl->svo_settings.sba_settings;
++  per_frame_setting.sba.planar = per_frame_setting.vo_pnp.planar;
+   per_frame_setting.sm = impl->svo_settings.sm_settings;
+ 
+   CheckImages(images, impl->use_gpu, impl->frame_sync_threshold_ns, impl->cameras_models);
+--- a/libs/pnp/multicam_pnp.h
++++ b/libs/pnp/multicam_pnp.h
+@@ -19,6 +19,7 @@
+ 
+ #include <cstdint>
+ #include <functional>
++#include <memory>
+ #include <vector>
+ 
+ #include "camera/observation.h"
+@@ -29,6 +30,9 @@
+ #include "profiler/profiler.h"
+ #include "profiler/profiler_enable.h"
+ 
++namespace atd_vo { class GyroPrior; }
++namespace atd_vo::pnp { class CudaNormal; }
++
+ namespace cuvslam::pnp {
+ 
+ struct PNPSettings {
+@@ -37,6 +41,13 @@
+   static PNPSettings LCSettings();
+   static PNPSettings SLAMRansacSettings();
+   static PNPSettings InertialSettings();
++
++  bool planar = false;
++  bool gyro_xyz = false;
++  double delta_roll = 0., delta_pitch = 0.;
++  double delta_yaw = 0.;
++  double yaw_precision = 0.;
++  bool* planar_solved = nullptr;
+ 
+   bool recalculate_cov = true;
+   float lambda = 1e-3;
+@@ -69,13 +80,18 @@
+              const std::unordered_map<TrackId, Vector3T>& landmarks, const PNPSettings& settings) const;
+ 
+ private:
+-  float evaluate_cost(const Isometry3T& rig_from_world, const PNPSettings& settings) const;
++  float evaluate_cost(const Isometry3T& rig_from_world, const PNPSettings& settings,
++                      const atd_vo::GyroPrior& prior) const;
+ 
+-  void build_hessian(const Isometry3T& rig_from_world, Matrix6T& H, Vector6T& rhs, const PNPSettings& settings) const;
++  void build_hessian(const Isometry3T& rig_from_world, Matrix6T& H, Vector6T& rhs,
++                     const PNPSettings& settings, const atd_vo::GyroPrior& prior) const;
+ 
+   void build_camera_from_world(const Isometry3T& rig_from_world) const;
+ 
+   using ObservationRef = std::reference_wrapper<const camera::Observation>;
++
++  bool solve_planar(Isometry3T& pose, Matrix6T& info, const PNPSettings& settings) const;
++  mutable std::shared_ptr<atd_vo::pnp::CudaNormal> planar_gpu_;
+ 
+   camera::Rig rig_;
+ 
+--- a/libs/pnp/multicam_pnp.cpp
++++ b/libs/pnp/multicam_pnp.cpp
+@@ -23,6 +23,7 @@
+ #include "math/robust_cost_function.h"
+ #include "math/twist.h"
+ #include "pnp/visualizer.h"
++#include "gyro_prior.hpp"
+ 
+ namespace cuvslam::pnp {
+ 
+@@ -85,7 +86,8 @@
+   }
+ }
+ 
+-float PNPSolver::evaluate_cost(const Isometry3T& rig_from_world, const PNPSettings& settings) const {
++float PNPSolver::evaluate_cost(const Isometry3T& rig_from_world, const PNPSettings& settings,
++                              const atd_vo::GyroPrior& prior) const {
+   float cost = 0;
+ 
+   build_camera_from_world(rig_from_world);
+@@ -115,11 +117,12 @@
+   if (count <= 0) {
+     count = 1;
+   }
++  if (prior.active()) cost += prior.cost(rig_from_world.linear());
+   return cost / count;
+ }
+ 
+ void PNPSolver::build_hessian(const Isometry3T& rig_from_world, Matrix6T& H, Vector6T& rhs,
+-                              const PNPSettings& settings) const {
++                              const PNPSettings& settings, const atd_vo::GyroPrior& prior) const {
+   H.setZero();
+   rhs.setZero();
+ 
+@@ -152,6 +155,7 @@
+   if (count <= 0) {
+     count = 1;
+   }
++  if (prior.active()) prior.add(rig_from_world.linear(), H, rhs);
+   H = H / count;
+   rhs = rhs / count;
+ }
+@@ -214,6 +218,10 @@
+     }
+   }
+ 
++  if (settings.planar) {
++    return solve_planar(rig_from_world, static_info_exp, settings);
++  }
++
+   // log observations
+   RERUN(logObservations, observations_, rig_, "world/camera_0/images/observations_pnp", Color(255, 0, 0));
+ 
+@@ -225,8 +233,12 @@
+   Matrix6T H;
+   Vector6T rhs;
+ 
+-  auto initial_cost = evaluate_cost(rig_from_world, settings);
+-  if (initial_cost < 5e-3f) {
++  // SolverSfMMulti starts at the previous rig_from_world. Freeze this anchor during LM.
++  const atd_vo::GyroPrior prior(rig_from_world.linear(),
++      {settings.delta_roll, settings.delta_pitch, settings.delta_yaw}, settings.yaw_precision, settings.gyro_xyz);
++  if (prior.active() && (observations_.empty() || observations_.size() < min_observations)) return false;
++  auto initial_cost = evaluate_cost(rig_from_world, settings, prior);
++  if (initial_cost < 5e-3f && !prior.active()) {
+     // Nothing to minimize. We have a "pendulum" effect on still frames otherwise.
+     static_info_exp.setIdentity();
+     // log landmark_for_observation_ with final result in rerun visualizer
+@@ -237,7 +249,7 @@
+   }
+   auto current_cost = initial_cost;
+ 
+-  build_hessian(rig_from_world, H, rhs, settings);
++  build_hessian(rig_from_world, H, rhs, settings, prior);
+ 
+   Vector6T scaling = H.diagonal();
+ 
+@@ -255,7 +267,7 @@
+     guess = rig_from_world * guess;
+     guess.linear() = common::CalculateRotationFromSVD(guess.matrix());
+ 
+-    float cost = evaluate_cost(guess, settings);
++    float cost = evaluate_cost(guess, settings, prior);
+ 
+     //     TraceMessageIf(settings.verbose, "curr_cost = {%f}, cost = {%f}", current_cost, cost);
+ 
+@@ -280,7 +292,7 @@
+ 
+       current_cost = cost;
+ 
+-      build_hessian(rig_from_world, H, rhs, settings);
++      build_hessian(rig_from_world, H, rhs, settings, prior);
+       scaling = H.diagonal();
+     } else {
+       lambda *= 2.f;
+--- a/libs/pipelines/track_online_multi.cpp
++++ b/libs/pipelines/track_online_multi.cpp
+@@ -91,7 +91,8 @@
+ 
+   bool result = true;
+   if (map_.empty()) {
+-    static_info_exp.setZero();
++    // No visual information on the initial frame. Keep the covariance solve nonsingular.
++    static_info_exp.setIdentity();
+     recent_landmarks_.clear();
+   } else {
+     map_.get_recent_landmarks(recent_landmarks_);
+@@ -100,6 +101,7 @@
+ 
+     Isometry3T pose = rig_from_w;  // try to optimize copy, use result if success only
+     if (pnp_.solve(pose, static_info_exp, obs_vector_, recent_landmarks_, solver_settings.vo_pnp)) {
++      if (solver_settings.vo_pnp.planar_solved) *solver_settings.vo_pnp.planar_solved = true;
+       world_from_rig = pose.inverse();
+       rig_from_w = pose;
+       prev_rig_from_world_ = rig_from_w;
+--- a/libs/cuvslam/cuvslam2.h
++++ b/libs/cuvslam/cuvslam2.h
+@@ -816,6 +816,12 @@
+     uint32_t vocabulary_max_keyframes = 100;
+   };
+ 
++  /// Absolute change of the optimized keyframe pose required for propagation to the tracking thread.
++  struct CorrectionThreshold {
++    float translation_m;
++    float rotation_rad;
++  };
++
+   /**
+    * @brief SLAM configuration parameters
+    */
+@@ -834,6 +840,8 @@
+     bool enable_reading_internals = false;
+     /// Planar constraints. SLAM poses will be modified so that the camera moves on a horizontal plane.
+     bool planar_constraints = false;
++    /// Propagate when either threshold is reached. Unset preserves the relative matrix comparison.
++    std::optional<CorrectionThreshold> correction_threshold;
+     /// Special SLAM mode for visual map building in case ground truth is present.
+     /// Not realtime, no loop closure, no map global optimization, SBA must be in main thread.
+     bool gt_align_mode = false;
+--- a/libs/cuvslam/cuvslam2.cpp
++++ b/libs/cuvslam/cuvslam2.cpp
+@@ -1215,6 +1215,7 @@
+     options.spatial_index_options.cell_size = config.map_cell_size;
+     options.max_landmarks_distance = config.max_landmarks_distance;
+     options.planar_constraints = config.planar_constraints;
++    options.correction_threshold = config.correction_threshold;
+     options.throttling_time_ms = config.throttling_time_ms;
+     options.retention_time_ms = config.retention_time_ms;
+     options.delay_warning_queue_size = config.delay_warning_queue_size;
+--- a/libs/slam/async_slam/async_slam.h
++++ b/libs/slam/async_slam/async_slam.h
+@@ -56,6 +56,7 @@
+   float max_landmarks_distance = std::numeric_limits<float>::max();
+   LoopClosureSolverType loop_closure_solver_type = LoopClosureSolverType::kTwoStepsEasy;
+   bool planar_constraints = false;
++  std::optional<cuvslam::Slam::CorrectionThreshold> correction_threshold;
+   vpr::VprOptions vpr_options;  // visual place recognition
+ };
+ 
+--- a/libs/slam/async_slam/async_slam_worker.cpp
++++ b/libs/slam/async_slam/async_slam_worker.cpp
+@@ -212,7 +212,7 @@
+     int64_t last_keyframe_ts;
+     Isometry3T last_keyframe_pose;
+     if (slam_->GetLastKeyframePoseAndTimestamp(last_keyframe_pose, last_keyframe_ts)) {
+-      if (!tail_.UpdatePoseBySLAM(last_keyframe_ts, last_keyframe_pose)) {
++      if (!tail_.UpdatePoseBySLAM(last_keyframe_ts, last_keyframe_pose, options_.correction_threshold)) {
+         TraceWarning(
+             "Failed to update SLAM tail after pose graph optimization: keyframe timestamp is outside retention.");
+       }
+--- a/libs/slam/async_slam/tail.h
++++ b/libs/slam/async_slam/tail.h
+@@ -25,6 +25,7 @@
+ #include <utility>
+ 
+ #include "common/isometry.h"
++#include "cuvslam/cuvslam2.h"
+ 
+ #include "slam/slam/slam.h"
+ 
+@@ -48,7 +49,9 @@
+   // timestamp_ns can't be in past
+   [[nodiscard]] bool UpdateTimeByOdometry(int64_t timestamp_ns, const Isometry3T& pose);
+   // called from slam thread when LC or LoadMap. timestamp_ns can be in past
+-  [[nodiscard]] bool UpdatePoseBySLAM(int64_t timestamp_ns, const Isometry3T& pose);
++  [[nodiscard]] bool UpdatePoseBySLAM(
++      int64_t timestamp_ns, const Isometry3T& pose,
++      std::optional<cuvslam::Slam::CorrectionThreshold> threshold = std::nullopt);
+ 
+ private:
+   [[nodiscard]] int64_t OldestAllowedTimestamp() const;
+--- a/libs/slam/async_slam/tail.cpp
++++ b/libs/slam/async_slam/tail.cpp
+@@ -55,7 +55,8 @@
+ }
+ 
+ // called from slam thread
+-bool Tail::UpdatePoseBySLAM(int64_t timestamp_ns, const Isometry3T& pose) {
++bool Tail::UpdatePoseBySLAM(int64_t timestamp_ns, const Isometry3T& pose,
++                            std::optional<cuvslam::Slam::CorrectionThreshold> threshold) {
+   std::lock_guard locker(tail_guard_);
+ 
+   if (!TimestampIsRetained(timestamp_ns)) {
+@@ -77,7 +78,13 @@
+   }
+   const Isometry3T& old_pose = it->second;
+ 
+-  if (old_pose.isApprox(pose, 0.01f)) {  // neither pose should have scale
++  // Compare changes at the same keyframe, independently of the map origin.
++  const bool skip = threshold
++      ? (old_pose.translation() - pose.translation()).norm() < threshold->translation_m &&
++            Eigen::Quaternionf(old_pose.linear()).angularDistance(Eigen::Quaternionf(pose.linear())) <
++                threshold->rotation_rad
++      : old_pose.isApprox(pose, 0.01f);
++  if (skip) {
+     return true;
+   }
+ 

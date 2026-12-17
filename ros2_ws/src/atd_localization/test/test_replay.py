@@ -121,9 +121,18 @@ def test_coverage_only_counts_distinct_fresh_samples_in_same_episode():
     (['--ekf-dropout', '.5', '--ekf-dropout-start', '0'], 'cuvslam', None),
     (['--ekf-dropout', '0', '--rviz'], 'cuvslam', None),
     (['--map-correction-source', 'vgl', '--rviz'], 'vgl', 1.),
+    (['--tracking', 'gyro_z'], 'cuvslam', None),
+    (['--tracking', 'gyro_z', '--slam-correction', 'C'], 'cuvslam', None),
+    (['--tracking', 'gyro_z', '--map-correction-source', 'vgl'], 'vgl', 1.),
 ])
 def test_cli_runs_common_launch_and_persists_outcome(tmp_path, monkeypatch, status, code,
                                                     mode_args, source, frequency):
+    gyro = 'gyro_z' in mode_args
+    correction = None
+    if gyro:
+        monkeypatch.setattr('atd_localization.bag_source.gyro_topic', lambda _: '/camera/camera/gyro/sample')
+        if source == 'cuvslam':
+            correction = 'C' if '--slam-correction' in mode_args else 'legacy'
     project = Path(__file__).resolve().parents[4]
     monkeypatch.setenv('ATD_PROJECT_DIR', str(project))
     monkeypatch.delenv('ATD_REPLAY_DDS', raising=False)
@@ -153,7 +162,9 @@ def test_cli_runs_common_launch_and_persists_outcome(tmp_path, monkeypatch, stat
         assert resolved == meta and replay_bag == records / 'b/run'
         launch = replay.launch_command(args.results_root, args.map_id, args.engine_dir, replay_bag, args.rate, 'player',
                                        map_correction_source=args.map_correction_source, vgl_frequency=args.vgl_frequency,
-                                       rviz=rviz is not None)
+                                       rviz=rviz is not None, tracking=args.tracking, slam_correction=args.slam_correction)
+        assert [a for a in launch if a.startswith('slam_correction:=')] == (
+            ['slam_correction:=' + correction] if correction else [])
         assert ('visualize_landmarks:=true' in launch) == (args.rviz and source == 'cuvslam')
         assert launch[1:4] == ['launch','atd_localization','localization.launch.py'] and 'use_sim_time:=true' in launch
         assert {'replay_bag:=' + str(replay_bag), 'replay_rate:=1.0', 'replay_player_name:=player',
@@ -176,6 +187,8 @@ def test_cli_runs_common_launch_and_persists_outcome(tmp_path, monkeypatch, stat
     viewer.wait.side_effect = check_saved_before_closing
     args = ['--map', 'course', '--bag', 'b/run', '--run-id', run_id,
             '--results-root', str(results), '--record-root', str(records), *mode_args]
+    if not gyro:
+        args.extend(['--tracking', 'visual'])
     assert replay.main(args) == code
     if '--rviz' in args:
         start.assert_called_once_with(95)
@@ -198,7 +211,9 @@ def test_cli_runs_common_launch_and_persists_outcome(tmp_path, monkeypatch, stat
         assert result['bag_input']['before_replay']['left_intra_readers'] == 2
     assert result['map_correction_source'] == source
     assert result.get('vgl_frequency_hz') == frequency
-    assert result['tracking'] == 'vo'
+    assert result['tracking'] == ('gyro_z' if gyro else 'vo')
+    assert result.get('slam_correction') == correction
+    assert ('slam_correction' in result) == bool(correction)
     profile = project / 'docker/gazebo_monza/fastdds.xml'
     assert result['dds_profile']['path'] == str(profile)
     assert result['dds_profile']['sha256'] == hashlib.sha256(profile.read_bytes()).hexdigest()
@@ -387,3 +402,32 @@ def test_saved_map_ekf_fits_position_and_heading_using_multiple_map_fixes():
     assert 3.25 < points[0][1] < 3.75
     assert 7.5 < points[-1][1] < 8.
     assert all(0 < b[1] - a[1] < .2 for a, b in zip(points, points[1:]))
+
+
+def test_saved_map_replay_uses_gyro_z_by_default_and_accepts_explicit_zero():
+    args = ('/results', 'course', '', '/bags/test', 1., 'player')
+    default = replay.launch_command(*args)
+    assert 'tracking:=gyro_z' in default
+    assert 'slam_correction:=legacy' in default
+    assert not any(a.startswith('gyro_bias_rad_s:=') for a in default)
+    assert 'gyro_bias_rad_s:=0.0' in replay.launch_command(*args, gyro_bias_rad_s=0.)
+    assert 'tracking:=visual' in replay.launch_command(*args, tracking='visual')
+
+
+@pytest.mark.parametrize('mode', ['legacy', 'A', 'B', 'C', 'D'])
+def test_slam_correction_only_for_gyro_z_with_cuvslam(mode, monkeypatch):
+    monkeypatch.setattr(replay, 'validate', lambda args, _: args.slam_correction)
+    assert replay.main(['--slam-correction', mode]) == mode
+    for other in (['--tracking', 'visual'], ['--map-correction-source', 'vgl']):
+        with pytest.raises(SystemExit) as exc:
+            replay.main([*other, '--slam-correction', mode])
+        assert exc.value.code == 2
+
+
+def test_slam_correction_checks_running_component():
+    replay.check_slam_correction(None, {})
+    replay.check_slam_correction('legacy', {})
+    replay.check_slam_correction('B', {'slam_correction': 'B'})
+    for diagnostic in ({}, {'slam_correction': 'D'}):
+        with pytest.raises(ValueError, match='atd dev --build'):
+            replay.check_slam_correction('B', diagnostic)

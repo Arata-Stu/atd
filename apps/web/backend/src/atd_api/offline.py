@@ -1,4 +1,4 @@
-"""ROS/GPU 処理は固定された公式 CLI に委譲し、完成物を検査する。"""
+"""NVIDIA 公式処理または ATD の Gyro Z で生成した地図を検査し、完成後に公開する。"""
 from __future__ import annotations
 
 import hashlib
@@ -31,6 +31,11 @@ def require_planar_map(source):
         raise ValueError('平面拘束が有効と記録された地図が必要です。元の rosbag から新しい地図 ID で再生成してください')
 
 
+def _ros_available():
+    # The worker sources ROS even when the Web server started outside a ROS shell.
+    return bool(shutil.which('ros2') or os.access('/opt/ros/lyrical/bin/ros2', os.X_OK))
+
+
 def build_payload(store, body):
     key = identifier(body['id'])
     if (store.maps_root / key).exists():
@@ -42,9 +47,14 @@ def build_payload(store, body):
     for name, value in inputs.items():
         if not (TOPIC if name in ('left_image', 'right_image', 'left_info', 'right_info') else FRAME).fullmatch(value):
             raise ValueError('topic または frame が不正です: ' + name)
-    if not (shutil.which('ros2') or os.access('/opt/ros/lyrical/bin/ros2', os.X_OK)):
+    if not _ros_available():
         raise ValueError('ROS 2 がありません。Notebook の ROS/CUDA コンテナ内で実行してください')
-    return dict(id=key, bag=body['bag'], **inputs)
+    payload = dict(id=key, bag=body['bag'], **inputs)
+    if body.get('gyro_z') is not None:
+        from . import gyro_mapping
+        gyro_mapping.check(store, body['gyro_z'], inputs, DEFAULT_INPUTS)
+        payload['gyro_z'] = body['gyro_z']
+    return payload
 
 
 def blank(key, title=None):
@@ -59,7 +69,9 @@ def stereo_topics(inputs):
 
 
 def map_build(store, task, payload, *, validate_source=None):
+    direct = payload.get('extract_landmarks') is True
     payload = build_payload(store, payload)
+    choice = payload.pop('gyro_z', None)
     key = payload['id']
     store.maps_root.mkdir(parents=True, exist_ok=True)
     stage = Path(tempfile.mkdtemp(prefix='.build-', dir=store.maps_root))
@@ -69,19 +81,24 @@ def map_build(store, task, payload, *, validate_source=None):
         atomic_json(config, stereo_topics(payload))
         nvidia = stage / 'nvidia'
         nvidia.mkdir()
-        command = ['ros2', 'run', 'isaac_mapping_ros', 'create_map_offline.py', f'--sensor_data_bag={bag}',
-            f'--base_output_folder={nvidia}', f'--camera_topic_config={config}', f"--base_link_name={payload['base_frame']}",
-            '--use_raw_image=False', '--use_cusfm=False', '--use_cuvslam_opencv_compat=True',
-            '--override', 'cuvslam.cfg_planar=true',
-            '--override', f'cuvslam.cfg_slam_max_map_size={OFFLINE_SLAM_MAX_MAP_SIZE}',
-            '--steps_to_run', 'edex', 'compute_poses']
-        with measure_stage(task, 'NVIDIA の地図生成',
-                           completed='NVIDIA の edex・compute_poses 完了（{seconds:.1f} 秒）。成果物を検査しています'):
-            task.run(command, env=dict(os.environ, ROS_AUTOMATIC_DISCOVERY_RANGE='SYSTEM_DEFAULT', ROS_DOMAIN_ID='93'))
+        gyro = None
+        if choice is not None:
+            from . import gyro_mapping
+            command, gyro = gyro_mapping.create(store, task, payload, nvidia, choice)
+        else:
+            command = ['ros2', 'run', 'isaac_mapping_ros', 'create_map_offline.py', f'--sensor_data_bag={bag}',
+                f'--base_output_folder={nvidia}', f'--camera_topic_config={config}', f"--base_link_name={payload['base_frame']}",
+                '--use_raw_image=False', '--use_cusfm=False', '--use_cuvslam_opencv_compat=True',
+                '--override', 'cuvslam.cfg_planar=true',
+                '--override', f'cuvslam.cfg_slam_max_map_size={OFFLINE_SLAM_MAX_MAP_SIZE}',
+                '--steps_to_run', 'edex', 'compute_poses']
+            with measure_stage(task, 'NVIDIA の地図生成',
+                               completed='NVIDIA の edex・compute_poses 完了（{seconds:.1f} 秒）。成果物を検査しています'):
+                task.run(command, env=dict(os.environ, ROS_AUTOMATIC_DISCOVERY_RANGE='SYSTEM_DEFAULT', ROS_DOMAIN_ID='93'))
         with measure_stage(task, '地図生成の成果物検査', completed='ATD の成果物検査完了（{seconds:.1f} 秒）'):
             candidates = sorted({p.resolve() for p in nvidia.rglob('cuvslam_map') if p.is_dir()})
             if len(candidates) != 1 or not candidates[0].is_relative_to(nvidia):
-                raise ValueError('公式出力内の cuvslam_map 実体を一意に確認できません')
+                raise ValueError('出力内の cuvslam_map 実体を一意に確認できません')
             if not any(p.stat().st_size for p in candidates[0].glob('*.mdb')):
                 raise ValueError('非空の cuVSLAM .mdb 地図がありません')
             # NVIDIA の run 内部の名称を維持し、ATD が保持する map_dir を nvidia/ に揃える。
@@ -98,6 +115,8 @@ def map_build(store, task, payload, *, validate_source=None):
             document['source'] = dict(kind='nvidia_offline', bag=payload['bag'], frame='map', pointcloud_status='pending',
                                      metadata_sha256=hashlib.sha256((bag / 'metadata.yaml').read_bytes()).hexdigest(), inputs=payload,
                                      mapping_options=dict(ground_constraint=True, slam_max_map_size=OFFLINE_SLAM_MAX_MAP_SIZE))
+            if gyro:
+                document['source']['mapping_options'].update(estimator='gyro_z', dof=6, gyro=gyro)
             # 標準 workflow の連続 VO は、指定した rig 基準の姿勢を ROS 軸で保存する。
             poses = files.get(pose_path)
             if poses and poses['size'] > 0:
@@ -105,6 +124,16 @@ def map_build(store, task, payload, *, validate_source=None):
                     path=ODOM_POSES.as_posix(), sha256=poses['sha256'], frame=payload['base_frame'])
             if validate_source:
                 validate_source(document['source'])
+            if direct:
+                from .landmarks import prepare
+                try:
+                    prepare(stage, document, task)
+                except (OSError, ValueError) as error:
+                    # 再生が完了した地図は残し、抽出だけを後から再試行できるようにする。
+                    task.log(f'特徴点を抽出できませんでした。地図を保存します。{error}')
+                    document['source']['landmark_issue'] = str(error)
+                else:
+                    task.log(f"保存地図の特徴点 {document['source']['point_count']:,} 点を取得しました")
             atomic_json(stage / 'hdmap/map.json', document)
             atomic_json(stage / 'mapping.json', dict(command=command, source=document['source'], completed=time.time()))
             target = confined(store.maps_root, key, exists=False)
@@ -112,7 +141,7 @@ def map_build(store, task, payload, *, validate_source=None):
                 raise ValueError('同名の地図が作成されています')
         task.check()
         os.rename(stage, target)
-        return dict(map=key, cuvslam_ready=True, pointcloud_ready=False)
+        return dict(map=key, cuvslam_ready=True, pointcloud_ready=document['source']['pointcloud_status'] == 'ready')
     except BaseException:
         # 失敗時もログは runs/web/jobs に残る。未公開の公式診断データも保持する。
         if stage.exists():
@@ -147,10 +176,10 @@ def vgl_payload(store, key, body):
     models = confined(store.result_root, body['model_dir'])
     frames = folder / 'nvidia/map_frames/rectified'
     if not (frames / 'frames_meta.json').is_file():
-        raise ValueError('公式保存画像 map_frames/rectified/frames_meta.json がありません')
+        raise ValueError('保存画像 map_frames/rectified/frames_meta.json がありません')
     from atd_processing.vgl_transaction import check_preparable
     check_preparable(folder)
-    if not shutil.which('ros2'):
+    if not _ros_available():
         raise ValueError('ROS 2 / GPU のある Notebook 環境で実行してください')
     _vgl_bundle().validate_bundle(models)
     return dict(id=key, model_dir=body['model_dir'])

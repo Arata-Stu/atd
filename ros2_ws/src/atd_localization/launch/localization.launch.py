@@ -1,6 +1,7 @@
 """Shared ATD stereo localization for a live camera or isolated bag clock."""
 import atexit
 import math
+import os
 from pathlib import Path
 import tempfile
 
@@ -32,7 +33,26 @@ def setup(context):
     gazebo_imu_frequency = value('gazebo_imu_frequency')
     if gazebo_imu_frequency and not sim_time:
         raise ValueError('Gazebo の統合 IMU にはシミュレーション時刻が必要です')
+    gyro = value('tracking') == 'gyro_z'
     source = value('map_correction_source')
+    correction = value('slam_correction')
+    if correction and (not gyro or source != 'cuvslam'):
+        raise ValueError('slam_correction は gyro_z と cuvslam の組み合わせでのみ指定できます')
+    bias = value('gyro_bias_rad_s')
+    if bias and (not gyro or not math.isfinite(float(bias))):
+        raise ValueError('gyro_bias_rad_s は gyro_z のときに有限値を指定してください')
+    if gazebo_imu_frequency and gyro:
+        raise ValueError('Gazebo の VIO と Gyro Z は同時に指定できません')
+    env = {}
+    imu = '/camera/camera/imu' if gazebo_imu_frequency else ''
+    if gyro:
+        from atd_localization.bag_source import gyro_topic
+        imu = gyro_topic(bag) if bag else '/camera/camera/gyro/sample'
+        legacy = Path(os.environ.get('ATD_PROJECT_DIR', '/workspaces/atd')) / '.cache/planar_vo/build'
+        prefix = Path(os.environ.get('ATD_PLANAR_VO_DIR', legacy)) / 'gyro_z'
+        if not (prefix / 'lib/libatd_gyro_z.so').is_file():
+            raise ValueError('Gyro Z 版 cuVSLAM が見つかりません。ホストで atd dev --build を実行してイメージを更新してください')
+        env['AMENT_PREFIX_PATH'] = str(prefix) + os.pathsep + os.environ.get('AMENT_PREFIX_PATH', '')
     frequency = float(value('vgl_frequency'))
     work = tempfile.TemporaryDirectory(prefix='atd-localization-')
     try:
@@ -52,12 +72,22 @@ def setup(context):
         tracking['parameters']['cuvslam'].update(tracking_mode=1, imu_frame='camera_gyro_optical_frame',
                                                 calibration_frequency=float(gazebo_imu_frequency))
         tracking['remaps']['cuvslam'].append(('visual_slam/imu', '/camera/camera/imu'))
+    if gyro:
+        params = tracking['parameters']['cuvslam']
+        params.update(estimate_start_bias=not bias, slam_max_map_size=assets['gyro_map_limit'])
+        if source == 'cuvslam':
+            params['slam_correction'] = correction or 'legacy'
+        if bias:
+            params['gyro_bias_rad_s'] = float(bias)
+        tracking['remaps']['cuvslam'].append(('visual_slam/imu', imu))
     nodes = []
     for kind, package, plugin, name in (
         ('cuvslam', 'isaac_ros_cuvslam', 'nvidia::isaac_ros::visual_slam::VisualSlamNode', 'visual_slam'),
         ('vgl', 'isaac_ros_visual_global_localization',
          'nvidia::isaac_ros::visual_global_localization::VisualGlobalLocalizationNode', 'visual_global_localization'),
     ):
+        if kind == 'cuvslam' and gyro:
+            package, plugin = 'atd_gyro_z', 'atd_vo::GyroNode'
         nodes.append(ComposableNode(package=package, plugin=plugin, name=name,
                                     parameters=[tracking['parameters'][kind]], remappings=tracking['remaps'][kind],
                                     extra_arguments=[{'use_intra_process_comms': True}]))
@@ -87,7 +117,7 @@ def setup(context):
                                     extra_arguments=[{'use_intra_process_comms': True}]))
     if bag:
         nodes.append(stereo_bag_input(bag, value('replay_rate'), value('replay_player_name'), workflow,
-                                     imu_topic='/camera/camera/imu' if gazebo_imu_frequency else '',
+                                     imu_topic=imu,
                                      trace_publications=value('trace_publications') == 'true'))
     # ROS launch parses scalar strings as YAML by default (IDs such as "001" must keep their type).
     monitor = {key: ParameterValue(assets[key], value_type=str) for key in ('map_id', 'map_sha256', 'hdmap_sha256')}
@@ -97,7 +127,7 @@ def setup(context):
                    simulation_freshness=ParameterValue(LaunchConfiguration('simulation_freshness'), value_type=bool),
                    allow_sparse_tf=ParameterValue(LaunchConfiguration('allow_sparse_tf'), value_type=bool),
                    use_sim_time=sim_time, image_height=assets['input_shape'][2], image_width=assets['input_shape'][3])
-    tracking_label = f'VIO (IMU {gazebo_imu_frequency} Hz)' if gazebo_imu_frequency else 'VO'
+    tracking_label = f'VIO (IMU {gazebo_imu_frequency} Hz)' if gazebo_imu_frequency else ('6DoF + Gyro Z' if gyro else 'VO')
     print(f"ATD localization map={assets['map_id']} engine={assets['model_dir']} "
           f"stereo={assets['input_shape'][2:]} tracking={tracking_label} map→odom={source}",
           flush=True)
@@ -105,7 +135,7 @@ def setup(context):
         Node(package='atd_localization', executable='localization_monitor', name='atd_localization_monitor',
              output='screen', parameters=[monitor], on_exit=[Shutdown(reason='自己位置推定の監視が終了しました')]),
         ComposableNodeContainer(name='atd_localization_container', namespace='', package='rclcpp_components',
-            executable='component_container_mt', output='screen', composable_node_descriptions=nodes,
+            executable='component_container_mt', output='screen', additional_env=env, composable_node_descriptions=nodes,
             on_exit=[Shutdown(reason='自己位置推定 component container が終了しました')]),
     ]
 
@@ -115,6 +145,9 @@ def generate_launch_description():
         DeclareLaunchArgument('map_id'), DeclareLaunchArgument('results_root', default_value='/data/results'),
         DeclareLaunchArgument('engine_dir', default_value=''), DeclareLaunchArgument('use_sim_time', default_value='false'),
         DeclareLaunchArgument('map_correction_source', default_value='cuvslam', choices=['cuvslam', 'vgl']),
+        DeclareLaunchArgument('tracking', default_value='gyro_z', choices=['gyro_z', 'visual']),
+        DeclareLaunchArgument('slam_correction', default_value='', choices=['', 'legacy', 'A', 'B', 'C', 'D']),
+        DeclareLaunchArgument('gyro_bias_rad_s', default_value=''),
         DeclareLaunchArgument('vgl_frequency', default_value='1.0'),
         DeclareLaunchArgument('rpm_pulses_per_meter', default_value=''),
         DeclareLaunchArgument('rpm_calibration_path', default_value=''),

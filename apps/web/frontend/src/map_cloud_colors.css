@@ -1,0 +1,33 @@
+.cloud-colors {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  color: #40594c;
+}
+.cloud-colors select {
+  width: auto;
+  height: 28px;
+  padding: 2px 4px;
+  font-size: 11px;
+}
+.cloud-colors input[type=color] {
+  width: 26px;
+  height: 26px;
+  padding: 1px 3px;
+  cursor: pointer;
+}
+.cloud-height-key {
+  display: grid;
+  gap: 3px;
+  min-width: 128px;
+}
+.cloud-height-bar { height: 6px; border-radius: 3px; }
+.cloud-height-ticks {
+  display: flex;
+  justify-content: space-between;
+  font-size: 10px;
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+}
+.map-surface.cloud-dark .map-coordinates { color: #adc6d5; }

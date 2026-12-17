@@ -185,6 +185,9 @@
 .validation-page .field>span, .validation-page .small-note { color: #50685c; }
 .validation-page .small-note, .validation-page .inline-note { overflow-wrap: anywhere; }
 .validation-form .small-note { margin: 8px 0 0; }
+.validation-tracker { display: grid; grid-template-columns: minmax(176px, 15rem) minmax(12rem, 30rem); gap: 16px; padding-top: 12px; }
+.validation-tracker .validation-ekf-toggle { margin-top: 6px; }
+.validation-review > .small-note { margin: 14px 20px 0; }
 .validation-options { margin-top: 14px; }
 .validation-page summary { cursor: pointer; color: #3d6453; font-size: 12px; }
 .validation-option-grid { display: grid; grid-template-columns: 9rem minmax(10rem, 1fr); gap: 16px; padding-top: 12px; }
@@ -231,7 +234,7 @@
 .validation-event-table td, .validation-event-table th { text-align:left; padding:5px; border-bottom:1px solid var(--line); }
 @media(max-width:1100px) { .validation-review-grid { grid-template-columns:minmax(0,1.5fr) minmax(220px,1fr); } }
 @media(max-width:900px) { .validation-review-grid { grid-template-columns:minmax(0,1fr); } .validation-gap-panel { border:0; border-top:1px solid var(--line); } }
-@media(max-width:760px) { .validation-fields, .validation-option-grid { grid-template-columns:minmax(0,1fr); } .validation-fields .button { justify-self:start; } .validation-metrics { grid-template-columns:repeat(2,minmax(0,1fr)); } .validation-job { align-items:flex-start; flex-direction:column; } }
+@media(max-width:760px) { .validation-fields, .validation-tracker, .validation-option-grid { grid-template-columns:minmax(0,1fr); } .validation-fields .button { justify-self:start; } .validation-metrics { grid-template-columns:repeat(2,minmax(0,1fr)); } .validation-job { align-items:flex-start; flex-direction:column; } }
 
 .transfer-settings { border: 0; margin: 0; padding: 0; min-width: 0; }
 .transfer-presets { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 18px; }

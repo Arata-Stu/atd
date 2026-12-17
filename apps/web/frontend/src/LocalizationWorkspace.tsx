@@ -4,14 +4,16 @@ import { BulkResultDelete } from './BulkResultDelete';
 import { DeleteAnalysisButton } from './DeleteAnalysisButton';
 import { ACTIVE, STATUS } from './job_status';
 import { LocalizationResult } from './LocalizationResult';
-import { correctionLabel, OUTCOMES } from './localization_validation';
-import type { ValidationOptions, ValidationResult, ValidationRun } from './localization_validation';
+import { correctionLabel, OUTCOMES, trackingLabel, trackingRequest } from './localization_validation';
+import type { TrackingMode, ValidationOptions, ValidationResult, ValidationRun } from './localization_validation';
 import type { Job } from './types';
 import { Field, Icon } from './ui';
 
 export function LocalizationWorkspace({jobs, onLog}: {jobs: Job[]; onLog: (id: string) => void}) {
   const [mapId, setMapId] = useState(''), [bag, setBag] = useState(''), [engine, setEngine] = useState(''), [rate, setRate] = useState('1');
   const [correction, setCorrection] = useState('cuvslam'), [frequency, setFrequency] = useState('1');
+  const [tracking, setTracking] = useState<TrackingMode>('gyro_z');
+  const [bias, setBias] = useState(''), [stationary, setStationary] = useState(false);
   const [testEkf, setTestEkf] = useState(false);
   const [ekfStart, setEkfStart] = useState('5'), [ekfDuration, setEkfDuration] = useState('3');
   const [options, setOptions] = useState<{map: string; data: ValidationOptions} | null>(null);
@@ -37,7 +39,8 @@ export function LocalizationWorkspace({jobs, onLog}: {jobs: Job[]; onLog: (id: s
   const current = result?.id === choice ? result : null;
   const speed = Number(rate);
   const vglHz = Number(frequency);
-  const canStart = data?.available && map?.ready && selectedBag?.eligible && Number.isFinite(speed) && speed >= .05 && speed <= 4 &&
+  const tracker = trackingRequest(tracking, bias, stationary);
+  const canStart = !!tracker && data?.available && map?.ready && selectedBag?.eligible && Number.isFinite(speed) && speed >= .05 && speed <= 4 &&
     (correction !== 'vgl' || (frequency.trim() !== '' && Number.isFinite(vglHz) && vglHz >= 0)) &&
     (!testEkf || (ekfStart.trim() !== '' && Number(ekfStart) >= 0 && Number(ekfStart) <= 86400 &&
       ekfDuration.trim() !== '' && (Number(ekfDuration) === 0 ||
@@ -83,16 +86,20 @@ export function LocalizationWorkspace({jobs, onLog}: {jobs: Job[]; onLog: (id: s
     return () => { live = false; };
   }, [choice, reload]);
 
+  function resetCalibration() {
+    setBias(''); setStationary(false); setActionError('');
+  }
+
   function selectMap(id: string) {
     followJob.current = '';
-    setMapId(id); setBag(''); setEngine(''); setRunId(''); setRuns(null); setResult(null); setActionError('');
+    setMapId(id); setBag(''); setEngine(''); setRunId(''); setRuns(null); setResult(null); resetCalibration();
   }
 
   async function start() {
-    if (!canStart || !map) return;
+    if (!canStart || !map || !tracker) return;
     setActionError(''); setPending(true);
     try {
-      const job = await api<Job>('localization/runs', {map_id: map.id, bag, revision: map.revision, rate: speed,
+      const job = await api<Job>('localization/runs', {map_id: map.id, bag, revision: map.revision, rate: speed, ...tracker,
         map_correction_source: correction, ...(correction === 'vgl' ? {vgl_frequency: vglHz} : {}),
         ...(testEkf ? {ekf_dropout: Number(ekfDuration), ekf_dropout_start: Number(ekfStart)} : {}),
         ...(engine ? {engine_dir: engine} : {})});
@@ -126,12 +133,32 @@ export function LocalizationWorkspace({jobs, onLog}: {jobs: Job[]; onLog: (id: s
             <option value="">{maps.length ? '地図を選択してください' : options ? '保存地図がありません' : '地図を読み込み中…'}</option>
             {maps.map(m => <option value={m.id} key={m.id}>{m.id}{m.title && m.title !== m.id ? ' · ' + m.title : ''}</option>)}
           </select></Field>
-          <Field label="検証用 bag"><select value={bag} onChange={e => { setBag(e.target.value); setActionError(''); }} disabled={!map?.ready || pending} required>
+          <Field label="検証用 bag"><select value={bag} onChange={e => { setBag(e.target.value); resetCalibration(); }} disabled={!map?.ready || pending} required>
             <option value="">{!mapId ? '先に地図を選択してください' : !data ? '読み込み中…' : data.bags.some(b => b.eligible) ? '別の走行 bag を選択してください' : '利用できる別走行 bag がありません'}</option>
             {data?.bags.map(b => <option key={b.id} value={b.id} disabled={!b.eligible}>{b.id}{!b.eligible && b.issue ? ' · ' + b.issue : ''}</option>)}
           </select></Field>
           <button className="button primary" disabled={!canStart}><Icon name="play" size={16}/>{pending ? '受け付け中…' : '検証を開始'}</button>
         </div>
+        {map?.ready && <div className="validation-tracker">
+          <Field label="姿勢推定"><select value={tracking} disabled={pending} onChange={e => {
+            setTracking(e.target.value === 'gyro_z' ? 'gyro_z' : 'visual'); resetCalibration();
+          }}>
+            <option value="gyro_z">6DoF ＋ Gyro Z</option>
+            <option value="visual">6DoF 画像のみ</option>
+          </select></Field>
+          {tracking === 'gyro_z' && <div>
+            <Field label="車体 Z 軸のバイアス [rad/s]" hint="動き始めてからの記録には、静止時に測った値を入力してください。">
+              <input type="text" inputMode="decimal" value={bias} disabled={!selectedBag || pending}
+                placeholder="空欄なら冒頭1秒から推定" aria-invalid={!!bias.trim() && !tracker}
+                onChange={e => { setBias(e.target.value); setStationary(false); }}/>
+            </Field>
+            {!bias.trim() ? <label className="validation-ekf-toggle">
+              <input type="checkbox" required disabled={!selectedBag || pending} checked={stationary}
+                style={{width: 'auto'}} onChange={e => setStationary(e.target.checked)}/>
+              検証用 bag の冒頭1秒は車体が静止していました
+            </label> : !tracker && <p role="alert" className="inline-note">バイアスは数値で入力してください。</p>}
+          </div>}
+        </div>}
         {optionsError && <p className="inline-note" role="alert">{optionsError}</p>}
         {data && !data.available && <p className="inline-note">{data.unavailable_reason || 'Notebook で検証を実行できません。'}</p>}
         {map && <p className="small-note">地図作成 bag · {map.source_bag || '不明'}</p>}
@@ -171,7 +198,7 @@ export function LocalizationWorkspace({jobs, onLog}: {jobs: Job[]; onLog: (id: s
     <div className="validation-history">
       <Field label="検証履歴"><select value={choice} disabled={!runs?.length} onChange={e => { followJob.current = ''; setRunId(e.target.value); }}>
         {!runs?.length && <option value="">{historyError ? '履歴を読み込めません' : runs ? '保存された検証結果がありません' : '履歴を読み込み中…'}</option>}
-        {runs?.map(run => <option key={run.id} value={run.id}>{run.saved_at ? new Date(run.saved_at * 1000).toLocaleString('ja-JP') + ' · ' : ''}{run.map_id} · {run.bag} · {correctionLabel(run)} · {OUTCOMES[run.outcome] || run.outcome} · {run.id}</option>)}
+        {runs?.map(run => <option key={run.id} value={run.id}>{run.saved_at ? new Date(run.saved_at * 1000).toLocaleString('ja-JP') + ' · ' : ''}{run.map_id} · {run.bag} · {trackingLabel(run)} · {correctionLabel(run)} · {OUTCOMES[run.outcome] || run.outcome} · {run.id}</option>)}
       </select></Field>
       {runs?.some(item => item.id === choice) && <DeleteAnalysisButton key={choice} path={'analysis-results/localization/' + encodeURIComponent(choice)}
         detail={`自己位置検証「${runs.find(item => item.id === choice)?.bag}」（${choice}）を削除しますか？\n検証レポート・軌跡・この走行の前方軌道と速度比較が対象です。`}
@@ -180,7 +207,7 @@ export function LocalizationWorkspace({jobs, onLog}: {jobs: Job[]; onLog: (id: s
         entries={runs.map(run => ({
           id: run.id,
           title: [run.saved_at ? new Date(run.saved_at * 1000).toLocaleString('ja-JP') : '',
-            run.map_id, run.bag, correctionLabel(run), OUTCOMES[run.outcome] || run.outcome].filter(Boolean).join(' · '),
+            run.map_id, run.bag, trackingLabel(run), correctionLabel(run), OUTCOMES[run.outcome] || run.outcome].filter(Boolean).join(' · '),
         }))}/>}
     </div>
     {historyError && <p className="inline-note" role="alert">{historyError}</p>}

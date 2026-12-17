@@ -214,7 +214,7 @@ exit 130
         sample.update(id=fixture.name, source={'kind': 'nvidia_offline'})
         (fixture / 'hdmap/map.json').write_text(json.dumps(sample))
         (fixture / 'vgl.json').write_text(json.dumps({'status': 'complete', 'input_shape': [1, 3, 720, 1280]}))
-        for tool in ('python3', 'id'):
+        for tool in ('python3', 'id', 'stat'):
             (self.bin / tool).symlink_to(shutil.which(tool))
         # The real menu invokes our real host launcher in dry-run mode, with no Docker executable on PATH.
         script = shlex.quote(str(PROJECT / 'scripts/gazebo.sh'))
@@ -364,6 +364,30 @@ exit 130
                 self.assert_call(*command, '--experiment')
         self.menu('replay', picks=['vo'], MENU_TEST_HOST='jetson', MENU_TEST_CONTAINER='1')
         self.assertFalse(self.calls.exists())
+
+    def test_planar_vo_is_notebook_only_and_does_not_require_dds(self):
+        self.menu('replay', picks=['planar-vo'])
+        self.assert_call('replay.sh', 'planar-vo')
+        self.menu('replay', picks=['planar-vo'], MENU_TEST_HOST='jetson')
+        self.assertFalse(self.calls.exists())
+        shutil.copy2(PROJECT / 'scripts/replay.sh', self.scripts / 'replay.sh')
+        options = ['--bag', '12-16/one lap', '--dof', '6', '--ground-constraint', '--reference-tum', '/data/my reference.tum']
+        result = self.invoke('replay', 'planar-vo', '--dry-run', *options, ATD_REPLAY_DDS='invalid')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        args = shlex.split(result.stdout.split('command: ', 1)[1])
+        self.assertIn('atd_pc_dev', args)
+        self.assertEqual(args[args.index('/usr/local/bin/atd-shell') + 1:],
+                         ['/workspaces/atd/scripts/replay.sh', 'planar-vo', *options])
+        result = self.invoke('replay', 'planar-vo', '--dry-run', *options, MENU_TEST_CONTAINER='1')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(shlex.split(result.stdout)[1:], ['python3', '-m', 'atd_localization.planar_vo', *options])
+        mapping = ['--run', 'test run', '--keyframes-from', '7f-12-16']
+        result = self.invoke('replay', 'planar-vo', '--dry-run', 'pointcloud', *mapping, MENU_TEST_CONTAINER='1')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(shlex.split(result.stdout)[1:],
+                         ['/usr/bin/python3', '-m', 'atd_processing.planar_vo_map', *mapping])
+        result = self.invoke('replay', 'planar-vo', '--dry-run', MENU_TEST_HOST='jetson')
+        self.assertNotEqual(result.returncode, 0)
 
     def test_ndt_replay_launcher_preserves_arguments_on_notebook_and_jetson(self):
         shutil.copy2(PROJECT / 'scripts/replay.sh', self.scripts / 'replay.sh')

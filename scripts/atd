@@ -98,6 +98,7 @@ usage() {
     atd bringup gazebo
     atd replay
     atd replay ndt BAG PCD --initial-pose X Y YAW
+    atd replay planar-vo --bag 12-16/7f-mapping
 各コマンドの使い方は atd COMMAND --help で確認できます。
 EOF
 }
@@ -252,7 +253,10 @@ run_from_menu() {
                          rgbd 'RGB-D（左右 IR＋Depth・RViz）')
             fi
             options+=(ndt 'NDT 比較（D455 Depth・PCD・RViz）'
-                      ndt-experiment 'NDT 条件比較（照合距離・セル幅・PCD）') ;;
+                      ndt-experiment 'NDT 条件比較（照合距離・セル幅・PCD）')
+            if [[ "$host" = pc ]]; then
+                options+=(planar-vo '3DoF・6DoF VO（左右 IR・ジャイロ拘束の有無を比較）')
+            fi ;;
         display)
             options=(status '現在の設定を表示' cui '次回起動を CUI に設定' gui '次回起動を GUI に設定') ;;
         performance)
@@ -301,7 +305,7 @@ run_from_menu() {
                 rviz-ekf-end) options+=(--rviz --ekf-dropout 0) ;;
             esac
             "$@" "${options[@]}" ;;
-        replay/ndt) "$@" ndt ;;
+        replay/ndt|replay/planar-vo) "$@" "$action" ;;
         replay/ndt-experiment) "$@" ndt --experiment ;;
         replay/*) "$@" --tracking "$action" ;;
         hotspot/2.4|hotspot/5) "$@" on --band "$action" ;;

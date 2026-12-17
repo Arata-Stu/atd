@@ -63,6 +63,12 @@ pose は x/y/z/yaw/frame/stamp/age_s/stale、velocity は linear_mps/angular_rps
 
 プロポ用は `GET /propo/status`、`GET/PUT /propo/profile`、`POST /propo/reload`、`POST /propo/configure`。Notebook API は `/api` を付ける。`status` は `{board, input, ready, rc_valid, input_current, configuring, availability}` を返す。Notebook adapter が付ける最上位 `connected` は bridge への接続、`board.connected` は Pico の USB 接続、`board.streaming` は新鮮な telemetry の受信を表す。未受信は null のままとし、CH を 0 で埋めない。telemetry の元 `stamp` を保持し、receiver の `age_s` に bridge での経過時間を加算する。定期的な状態再配信だけで古い信号を新鮮に扱わず、Pico・役割 node の世代と serial が一致しない入力も利用可能とは表示しない。`rc_valid` は受信時点の RC 有効判定を telemetry の期限内だけ表示する観測値で、イベント出力時の厳密な鮮度判定は RC node が行う。
 
+## D455 ジャイロ校正
+
+カメラ校正の Live で `GET /camera/gyro` を読み続けている間だけ、D455 の `/camera/camera/gyro/sample`（未配信時は `/camera/camera/imu`）と `/tf_static` を購読する。観測要求が 3 秒途切れると購読と履歴を破棄する。角速度は best effort、静的 TF は reliable / transient local。直近最大 10 秒間の元時刻とセンサー座標の角速度 3 軸（rad/s）、車体への回転行列、取得できた場合は `/diagnostics` の ASIC 温度と個体番号を返す。静止判定と候補保存は Notebook 側で行う。
+
+配信元や光学フレームの変更、時刻の逆行、静的 TF の変更をまたいで計測しない。有効な静的 TF や新鮮な角速度がない間は `window` が null になる。手順は [カメラ校正](../../../docs/camera_calibration.md)を参照。
+
 ## 記録状態の観測
 
 Notebook の「記録した走行」画面では、この package の `extract_drive_timeline` が停止済み bag の運転入力と基板報告を読み出す。Web アプリは選択区間を Notebook 内で取得する。Jetson の bridge は走行後の閲覧には不要。[記録と時系列表示](../../../docs/recording.md#手動走行を-notebook-で振り返る)

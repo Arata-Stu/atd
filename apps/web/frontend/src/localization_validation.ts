@@ -9,7 +9,24 @@ export interface ValidationOptions {
 }
 export interface ValidationRun {
   id: string; map_id: string; bag: string; outcome: string; saved_at?: number;
+  tracking?: string;
+  gyro_z?: {bias_rad_s: number | null; applied_intervals: number | null} | null;
   map_correction_source: string; vgl_frequency_hz: number | null;
+}
+
+export type TrackingMode = 'gyro_z' | 'visual';
+
+export function trackingRequest(tracking: TrackingMode, input: string, stationary: boolean) {
+  if (tracking === 'visual') return {tracking};
+  const bias = input.trim();
+  if (!bias) return stationary ? {tracking} : null;
+  if (!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(bias) || !Number.isFinite(Number(bias))) return null;
+  return {tracking, gyro_bias_rad_s: Number(bias)};
+}
+
+export function trackingLabel(run: ValidationRun) {
+  if (run.tracking === 'gyro_z') return '6DoF ＋ Gyro Z';
+  return !run.tracking || run.tracking === 'vo' ? '6DoF 画像のみ' : run.tracking;
 }
 
 export function correctionLabel(run: ValidationRun): string {

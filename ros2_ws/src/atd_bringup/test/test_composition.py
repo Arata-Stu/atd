@@ -243,6 +243,31 @@ class CompositionTests(unittest.TestCase):
             args = launch['generate_launch_description']().entities
             defaults = {e.args[0]: e.default_value for e in args if hasattr(e, 'default_value')}
             self.assertEqual(defaults['gazebo_imu_frequency'], '')
+            self.assertEqual(defaults['tracking'], 'gyro_z')
+            gyro_context = dict(defaults, map_id='odaiba')
+            assets['gyro_map_limit'] = 1073
+            with TemporaryDirectory() as directory, patch.dict(os.environ, ATD_PLANAR_VO_DIR=directory):
+                with self.assertRaisesRegex(ValueError, 'atd dev --build'):
+                    launch['setup'](gyro_context)
+                plugin = Path(directory) / 'gyro_z/lib/libatd_gyro_z.so'
+                plugin.parent.mkdir(parents=True)
+                plugin.touch()
+                _, container = launch['setup'](gyro_context)
+                gyro, vgl = container.composable_node_descriptions
+                self.assertEqual((gyro.package, gyro.plugin), ('atd_gyro_z', 'atd_vo::GyroNode'))
+                self.assertEqual(dict(gyro.remappings)['visual_slam/imu'], '/camera/camera/gyro/sample')
+                self.assertNotIn('visual_slam/imu', dict(vgl.remappings))
+                self.assertTrue(gyro.parameters[0]['estimate_start_bias'])
+                self.assertEqual(gyro.parameters[0]['slam_max_map_size'], 1073)
+                _, calibrated = launch['setup'](dict(gyro_context, gyro_bias_rad_s='-0.003'))
+                params = calibrated.composable_node_descriptions[0].parameters[0]
+                self.assertFalse(params['estimate_start_bias'])
+                self.assertEqual(params['gyro_bias_rad_s'], -0.003)
+                for kwargs in (dict(gyro_bias_rad_s='nan'), dict(gyro_bias_rad_s='0', tracking='visual'),
+                               dict(use_sim_time='true', gazebo_imu_frequency='200')):
+                    with self.assertRaises(ValueError):
+                        launch['setup'](dict(gyro_context, **kwargs))
+            defaults['tracking'] = 'visual'  # Gazebo always passes the stock component explicitly.
             for clock, hz in [('false', ''), ('true', ''), ('true', '200'), ('true', '400')]:
                 with self.subTest(clock=clock, hz=hz):
                     context = dict(defaults, map_id='odaiba', use_sim_time=clock, gazebo_imu_frequency=hz)
@@ -623,6 +648,23 @@ class CompositionTests(unittest.TestCase):
                 self.assertEqual('/share/atd_sensors/launch/d455.launch.py' in included, camera)
                 self.assertEqual('camera_config' in arguments, camera)
 
+    def test_jetson_saved_map_profiles_use_the_separate_gyro_stream(self):
+        from atd_bringup.launching import description
+        with fake_launch():
+            for profile in ('localization', 'autonomous'):
+                with self.subTest(profile=profile):
+                    entities = description(**{profile: True}).entities
+                    defaults = {e.args[0]: e.default_value for e in entities if hasattr(e, 'default_value')}
+                    self.assertEqual(defaults['tracking'], 'gyro_z')
+                    setup, = [e.function for e in entities
+                              if hasattr(e, 'function') and e.function.__name__ == 'setup_tracking_camera']
+                    self.assertEqual([e.args for e in setup(defaults)],
+                                     [('enable_gyro', 'true'), ('unite_imu_method', '0')])
+                    self.assertEqual(setup(dict(defaults, tracking='visual')), [])
+                    for conflict in (dict(enable_gyro='false'), dict(unite_imu_method='2')):
+                        with self.assertRaises(ValueError):
+                            setup(dict(defaults, **conflict))
+
     def test_localization_wires_planner_horizon_and_controller_to_the_vehicle_profile(self):
         from atd_bringup.launching import description
         with fake_launch():
@@ -645,7 +687,7 @@ class CompositionTests(unittest.TestCase):
         self.assertNotIn('ftg_emitter', context)
         self.assertEqual({k: v.name for k, v in included[-3].launch_arguments},
                          {k: k for k in ('map_id', 'results_root', 'engine_dir', 'map_correction_source', 'vgl_frequency',
-                                         'rpm_pulses_per_meter', 'rpm_calibration_path', 'rpm_gyro_topic')})
+                                         'tracking', 'gyro_bias_rad_s', 'rpm_pulses_per_meter', 'rpm_calibration_path', 'rpm_gyro_topic')})
         self.assertEqual({k: v.name for k, v in included[-2].launch_arguments if k != 'horizon_m'},
                          {k: k for k in ('map_id', 'results_root', 'line')})
         self.assertEqual({k: v.name for k, v in included[-1].launch_arguments}, {

@@ -14,7 +14,7 @@ export function preparationJobs(jobs: Job[], mapId: string | null) {
   const appliesToMap = mapId === null
     ? offlineJob?.action === 'map_build'
     : offlineJob?.resources?.includes('map:' + mapId);
-  const isPreparation = offlineJob?.action === 'map_build' || offlineJob?.action === 'vgl' || offlineJob?.action === 'capture'
+  const isPreparation = offlineJob?.action === 'map_build' || offlineJob?.action === 'vgl' || offlineJob?.action === 'capture' || offlineJob?.action === 'landmarks'
     || offlineJob?.action === 'occupancy' || offlineJob?.action === 'dense_pointcloud';
   return { offlineJob, stageJob: appliesToMap && isPreparation ? offlineJob : undefined };
 }
@@ -56,6 +56,9 @@ export function captureCloudNotes(provenance: unknown): { scope: string; tail: s
   const scope = '可視化点群（全地図の網羅性は未確認）';
   if (!provenance || typeof provenance !== 'object' || Array.isArray(provenance)) return { scope, tail: null };
   const data = provenance as Record<string, unknown>;
+  if (data.method === 'map_extractor') {
+    return { scope: '保存地図の特徴点と最適化済み軌跡。抽出時の再ローカライズは行っていません。', tail: null };
+  }
   const age = data.cloud_tail_age_s;
   const tail = data.cloud_within_tail_tolerance === false && typeof age === 'number' && Number.isFinite(age) && age >= 0
     ? `入力末尾より${age.toFixed(2)}秒前の点群` : null;

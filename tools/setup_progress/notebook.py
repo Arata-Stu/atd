@@ -17,7 +17,7 @@ STEPS = {
     'bag': ('Notebook の記録データ', 'Jetson で地図用の記録を停止し、Notebook の「データ転送」で bag を受信します。'),
     'cuvslam': ('cuVSLAM 地図の保存', '「地図」の「rosbag から地図を作成」で地図用の bag を選びます。'),
     'vgl': ('VGL 地図の準備', '同じ地図で VGL モデルを選択し、VGL 地図を準備します。'),
-    'pointcloud': ('保存地図の点群取得', '同じ地図で「保存地図から点群取得」を実行します。'),
+    'pointcloud': ('編集用点群の取得', '「地図とライン」で保存地図から「特徴点を直接抽出」を実行します。'),
     'line': ('速度付き走行ラインの保存', '「地図」で境界や編集点を入力し、Centerline・Raceline・Customline のいずれかを生成して保存します。'),
 }
 MAP_STEPS = ('cuvslam', 'vgl', 'pointcloud', 'line')
@@ -171,6 +171,18 @@ def _pointcloud(folder, source):
         raise ValueError('この地図の点群は未取得です。')
     capture = _path(folder, relative)
     manifest = _document(_path(capture, 'manifest.json'))
+    if source.get('pointcloud_method') == 'map_extractor':
+        if (manifest.get('schema') != 'atd.landmarks.v1' or manifest.get('map_id') != folder.name
+                or manifest.get('method') != 'map_extractor'
+                or manifest.get('localized_in_existing_map') is not False):
+            raise ValueError('特徴点の出典を確認できません。')
+        for name, field in (('cuvslam_map/data.mdb', 'source_mdb_sha256'),
+                            ('poses/keyframe_pose_optimized.tum', 'trajectory_sha256')):
+            with _file(_path(folder, 'nvidia/' + name)).open('rb') as stream:
+                if hashlib.file_digest(stream, 'sha256').hexdigest() != manifest.get(field):
+                    raise ValueError('特徴点の作成元と保存地図・最適化済み軌跡が一致しません。')
+        _file(_path(capture, 'cloud.json'))
+        return f'{folder.name} の保存地図から直接抽出した特徴点を確認しました。'
     vgl = _document(_path(folder, 'vgl.json'))
     if (manifest.get('schema') != 'atd.capture.v1' or manifest.get('map_id') != folder.name
             or manifest.get('bag_metadata_sha256') != source.get('metadata_sha256')
@@ -235,8 +247,11 @@ def _map_steps(folders, records, target):
         steps = []
         for key, inspect, args in (('cuvslam', _cuvslam, (folder, doc)), ('vgl', _vgl, (folder,)),
                                    ('pointcloud', _pointcloud, (folder, source)), ('line', _line, (folder, doc))):
-            if steps and steps[-1]['state'] != 'ready':
-                steps.append(_step(key, steps[-1]['state'], f'{folder.name} の前の準備段階から確認してください。'))
+            previous = steps[-1] if steps else None
+            if key == 'pointcloud' and source.get('pointcloud_method') == 'map_extractor':
+                previous = steps[0]  # 保存地図の直接抽出は VGL の状態に依存しない。
+            if previous and previous['state'] != 'ready':
+                steps.append(_step(key, previous['state'], f'{folder.name} の前の準備段階から確認してください。'))
             else:
                 steps.append(_check(key, inspect, *args))
         score = sum(step['state'] == 'ready' for step in steps)

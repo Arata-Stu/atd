@@ -28,6 +28,8 @@ class ValidationRun(BaseModel):
     revision: int = Field(ge=1)
     rate: float = Field(default=1.0, ge=.05, le=4., allow_inf_nan=False)
     engine_dir: str | None = None
+    tracking: Literal['gyro_z', 'visual'] = 'gyro_z'
+    gyro_bias_rad_s: float | None = Field(default=None, allow_inf_nan=False)
     map_correction_source: Literal['cuvslam', 'vgl'] = 'cuvslam'
     vgl_frequency: float | None = Field(default=None, ge=0., allow_inf_nan=False)
     ekf_dropout: float | None = Field(default=None, ge=0., le=86400, allow_inf_nan=False)
@@ -137,6 +139,8 @@ def options(store, selected):
 
 
 def payload(store, body):
+    if body.gyro_bias_rad_s is not None and body.tracking != 'gyro_z':
+        raise ValueError('ジャイロのバイアスを指定するには Gyro Z を選択してください')
     if body.ekf_dropout is not None and 0 < body.ekf_dropout < .001:
         raise ValueError('EKF の比較時間は 0（bag 末尾まで）または 0.001 秒以上で指定してください')
     if body.ekf_dropout is None and body.ekf_dropout_start is not None:
@@ -154,6 +158,7 @@ def payload(store, body):
     if validator() is None:
         raise ValueError(BUILD_HINT)
     request = dict(map_id=body.map_id, bag=bag, rate=body.rate, engine_dir=body.engine_dir, metadata_sha256=sha,
+                tracking=body.tracking, gyro_bias_rad_s=body.gyro_bias_rad_s,
                 map_correction_source=body.map_correction_source, vgl_frequency=body.vgl_frequency,
                 hdmap_sha256=reference['hdmap_sha256'], map_sha256=reference['map_sha256'])
     if body.ekf_dropout is not None:
@@ -190,14 +195,19 @@ def execute(store, task, request):
     # Exec the installed program directly so cancellation waits for its own ROS launch/player cleanup.
     command = [str(executable), '--run-id', task.key, '--map', key, '--bag', bag, '--rate', str(request['rate']),
                '--domain', str(DOMAIN), '--results-root', str(store.result_root), '--record-root', str(store.record_root)]
+    # 既に受け付けていた旧形式のジョブは画像のみの条件を維持する。
+    tracking = request.get('tracking', 'visual')
+    command.extend(['--tracking', tracking])
+    if request.get('gyro_bias_rad_s') is not None:
+        # 負の指数表記でも argparse がオプションとして解釈しないようにする。
+        command.append(f"--gyro-bias-rad-s={request['gyro_bias_rad_s']}")
     if request['engine_dir'] is not None:
         command.extend(['--engine-dir', request['engine_dir']])
     correction = request.get('map_correction_source', 'cuvslam')
     frequency = request.get('vgl_frequency')
-    if correction == 'vgl':
-        command.extend(['--map-correction-source', correction])
-        if frequency is not None:
-            command.extend(['--vgl-frequency', str(frequency)])
+    command.extend(['--map-correction-source', correction])
+    if correction == 'vgl' and frequency is not None:
+        command.extend(['--vgl-frequency', str(frequency)])
     if request.get('ekf_dropout') is not None:
         command.extend(['--ekf-dropout', str(request['ekf_dropout']),
                         '--ekf-dropout-start', str(request['ekf_dropout_start'])])
@@ -212,7 +222,8 @@ def execute(store, task, request):
     outcomes = ('tracked_to_end',) if code == 0 else ('partial_tracking', 'no_tracking')
     if correction == 'vgl':
         expected['vgl_frequency_hz'] = 1.0 if frequency is None else frequency
-    if (report.get('map_correction_source', report.get('backend', 'cuvslam')) != correction
+    if (report.get('tracking', 'vo') != ('gyro_z' if tracking == 'gyro_z' else 'vo')
+            or report.get('map_correction_source', report.get('backend', 'cuvslam')) != correction
             or any(report.get(k) != value for k, value in expected.items()) or report.get('outcome') not in outcomes):
         raise ValueError('検証結果の出典・終了状態が要求と一致しません。ログを確認してください')
     return dict(run_id=task.key, map_id=key, bag=bag, outcome=report['outcome'])

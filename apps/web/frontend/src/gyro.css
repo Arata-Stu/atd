@@ -1,0 +1,27 @@
+.gyro-work .cam-actions { margin-top:0; min-width:0 }
+.gyro-work .gyro-bags { flex:1; min-width:0; max-width:100% }
+.gyro-work progress, .gyro-work input[type=checkbox] { accent-color:#107459 }
+.gyro-work code { font-size:13px; color:#135943; overflow-wrap:anywhere; user-select:all }
+.gyro-work .gyro-stats th:first-child { width:20% }
+.gyro-work .gyro-stats td { font-size:15px }
+.gyro-work .gyro-stats tbody tr:last-child { color:#0a7158; background:#f3faf7; font-weight:650 }
+.gyro-metrics { display:flex; gap:8px 22px; flex-wrap:wrap; font-size:12px; color:#526c67; font-variant-numeric:tabular-nums }
+.gyro-metrics b { color:#203b37 }
+.gyro-work label.gyro-confirm { flex-wrap:nowrap; cursor:pointer }
+.gyro-windows { overflow:auto; max-height:360px }
+.gyro-work .gyro-windows table { min-width:830px; table-layout:auto }
+.gyro-windows thead th { position:sticky; top:0; background:#edf5f1; white-space:nowrap }
+.gyro-windows td:last-child, .gyro-windows th:last-child { text-align:left; min-width:180px }
+.gyro-windows .gyro-rejected { color:#984710 }
+.gyro-work .cam-trends { grid-template-columns:repeat(auto-fit,minmax(min(205px,100%),1fr)) }
+@media(max-width:600px) {
+  .gyro-work section { padding:12px }
+  .gyro-work .gyro-stats td, .gyro-work .gyro-stats th { font-size:11px; padding:8px 4px }
+}
+.gyro-work .cam-bar select, .gyro-work .cam-actions label select { width:auto }
+.gyro-work p.cam-notice { margin-top:10px }
+@media(max-width:560px) {
+  .main-shell:has(.cam-work) .breadcrumb { display:none }
+  .gyro-work .gyro-stats th:first-child { width:14% }
+  .gyro-work .gyro-stats td, .gyro-work .gyro-stats th { padding:8px 1px }
+}

@@ -149,7 +149,9 @@ Docker build 時に `install-dependencies.sh --install` が共通 apt パッケ�
 DDS の配置や環境の同期に失敗した場合も初期化を中断する。
 依存一覧のイベントカメラ関連名は拒否する。現行 ATD にはこれらの導入処理はなく、参照先 kart の関連 SDK・driver を移植しない。
 
-`dev.sh` が生成する `.cache/docker/<runtime revision>/Dockerfile.atd` には、Dockerfile、apt の依存一覧と導入スクリプト、固定入口2本の内容を hash したコメントを付ける。上流 CLI はこの Dockerfile を使ってイメージを識別する。build context は `context_overrides.atd: ../../../docker` で元の `docker/` を指定する。
+`dev.sh` が生成する `.cache/docker/<runtime revision>/Dockerfile.atd` には、Dockerfile、apt の依存一覧と導入スクリプト、固定入口2本、Gyro Z 版 cuVSLAM のソースとビルド定義の内容を hash したコメントを付ける。上流 CLI はこの Dockerfile を使ってイメージを識別する。`context_overrides.atd: atd-context` で、生成 Dockerfile の隣に用意する専用ディレクトリを指定する。起動時の照合には元の Dockerfile を使う。記録データ、SSH 設定、ビルド済みの開発用バイナリは送らない。
+
+[Gyro Z 版 cuVSLAM](planar_vo.md#初回のイメージ更新) は専用のビルドステージでコンパイルする。実行ファイル、ROS 2 コンポーネントの登録情報、ライセンスとハッシュを `/opt/atd/planar_vo` へコピーする。実行中の GPU の参照、起動 hook や colcon による再ビルドは不要。
 
 `atd-shell`、`atd-build`、`atd-web`、`atd-vgl`、`atd-python` は、固定入口 `atd-dispatch.sh` からマウント中の checkout の実装を呼ぶ。checkout を付けずにイメージを使う場合は、ビルド時点で `/opt/atd` に保存した実装を使う。
 

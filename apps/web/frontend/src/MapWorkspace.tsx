@@ -1,8 +1,10 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { api, bytes } from './api';
+import { api } from './api';
+import { MapBuildModal } from './MapBuildModal';
 import type { Bag, CaptureOptions, Cloud, DenseDepthSource, DensePointCloudStatus, EditTarget, GenerationSettings, Job, LineKind, MapDocument, OccupancyOverlay, OccupancyStatus, RacelineLimitKey } from './types';
 import { MapCanvas, MAPPING_TRAJECTORY_COLOR } from './MapCanvas';
 import { cloudTrajectory } from './map_cloud_fit';
+import { CloudColorControl, useCloudColors } from './CloudColorControl';
 import { ReferenceLineLegend } from './SpeedLegend';
 import { Field, Icon, Modal, Tag } from './workspace_ui';
 import { CaptureModal, PreparationPanel } from './MapPreparation';
@@ -16,7 +18,6 @@ const LineHistory = lazy(() => import('./LineHistory'));
 const MapLibraryDialog = lazy(() => import('./MapLibraryDialog'));
 type Notice = (message: string, error?: boolean) => void;
 interface Props { notify: Notice; onDirty: (value: boolean) => void; onJob: (id: string) => void; jobs: Job[]; onTransfer: (map?: string) => void }
-const BUILD_DEFAULTS = { id: '', bag: '', left_image: '/camera/camera/infra1/image_rect_raw', right_image: '/camera/camera/infra2/image_rect_raw', left_info: '/camera/camera/infra1/camera_info', right_info: '/camera/camera/infra2/camera_info', base_frame: 'base_link', left_frame: 'camera_infra1_optical_frame', right_frame: 'camera_infra2_optical_frame' };
 
 export function MapWorkspace({ notify, onDirty, onJob, jobs, onTransfer }: Props) {
   const [entry] = useState(() => new URLSearchParams(window.location.hash.split('?')[1]));
@@ -26,6 +27,7 @@ export function MapWorkspace({ notify, onDirty, onJob, jobs, onTransfer }: Props
   const [dirty, setDirty] = useState(false), [busy, setBusy] = useState(false), [target, setTarget] = useState<EditTarget>('left');
   const [mode, setMode] = useState<'select' | 'add' | 'pan'>('select'), [fitKey, setFitKey] = useState(0);
   const [visible, setVisible] = useState<Record<string, boolean>>({ centerline: true, raceline: true, custom: true, cloud: true });
+  const [cloudColors, setCloudColors] = useCloudColors();
   const [showOdom, setShowOdom] = useState(false);
   const [showOccupancy, setShowOccupancy] = useState(false);
   const [occupancy, setOccupancy] = useState<{id: string; status: OccupancyStatus} | null>(null);
@@ -51,7 +53,6 @@ export function MapWorkspace({ notify, onDirty, onJob, jobs, onTransfer }: Props
   const [kind, setKind] = useState<LineKind>(() => entry.get('line') === 'raceline' ? 'raceline' : entry.get('line') === 'custom' ? 'custom' : 'centerline');
   const [sample, setSample] = useState(entry.get('sample') === 'odaiba' ? 'odaiba' : '');
   const [newId, setNewId] = useState(sample), [showCreate, setShowCreate] = useState(!!sample), [showBuild, setShowBuild] = useState(false), [showCapture, setShowCapture] = useState(false);
-  const [build, setBuild] = useState(BUILD_DEFAULTS);
   const [gazeboMaps, setGazeboMaps] = useState<GazeboMapEntry[]>([]), [gazeboKey, setGazeboKey] = useState('');
   const [libraryAction, setLibraryAction] = useState<{ operation: 'duplicate' | 'delete'; item: { id: string; revision: number } | GazeboMapEntry } | null>(null);
   const [vglDialog, setVglDialog] = useState<'library' | 'prepare' | null>(null);
@@ -255,6 +256,14 @@ export function MapWorkspace({ notify, onDirty, onJob, jobs, onTransfer }: Props
     setMode(doc[target].length ? 'select' : 'add');
     editTargetButton.current?.focus();
   }
+  function startLandmarks() {
+    if (!doc || !capture?.landmarks?.ready) return;
+    void run(async () => {
+      if (dirty) throw Error('未保存の編集があります。先に保存してください');
+      await queue(`maps/${encodeURIComponent(doc.id)}/landmarks`, { revision: doc.revision }, doc.id);
+      notify('保存地図から特徴点を抽出しています');
+    });
+  }
   function startCapture() {
     if (!doc) return;
     void run(async () => {
@@ -328,7 +337,7 @@ export function MapWorkspace({ notify, onDirty, onJob, jobs, onTransfer }: Props
           <button className="button" disabled={!gazeboSelection || gazeboBusy} onClick={() => gazeboSelection && setLibraryAction({ operation: 'delete', item: gazeboSelection })}>地図を削除</button>
         </div>
       </details>}
-      <div className="sidebar-note"><Icon name="info" size={16}/><p>cuVSLAM・VGL地図を準備し、保存地図から点群を取得してHDMapを編集します。</p></div>
+      <div className="sidebar-note"><Icon name="info" size={16}/><p>cuVSLAM地図の特徴点を背景にHDMapを編集します。自己位置検証にはVGL地図を準備してください。</p></div>
       <div className="storage-label"><Icon name="folder" size={15}/><span>maps / hdmap / lines</span></div>
     </aside>
     <section className="map-editor">
@@ -336,11 +345,21 @@ export function MapWorkspace({ notify, onDirty, onJob, jobs, onTransfer }: Props
       {mapWorking && <div className="map-operation-note"><Icon name="live" size={15}/><span>{activeJob?.message || '処理を開始しています'} · 完了後に地図を更新します</span></div>}
       {deferred === doc?.id && <div className="map-update-note"><p>新しい処理結果があります。未保存の編集を保持しています。</p><button className="text-button" onClick={() => doc && void load(doc.id)}>保存済み結果を確認</button></div>}
       <div className="editor-tools"><div className="segmented">{(['left', 'right', 'custom'] as EditTarget[]).map(value => <button key={value} ref={target === value ? editTargetButton : undefined} disabled={!editable} className={target === value ? 'active ' + value : ''} onClick={() => setTarget(value)}><span className={'line-dot ' + value}/>{{ left: '左境界', right: '右境界', custom: 'Custom' }[value]}</button>)}</div><div className="segmented compact">{(['select', 'add', 'pan'] as const).map(value => <button key={value} disabled={value !== 'pan' && !editable} className={mode === value ? 'active' : ''} onClick={() => setMode(value)}>{{ select: '点を編集', add: '点を追加', pan: '移動' }[value]}</button>)}</div></div>
-      <div className="map-canvas-stage"><MapCanvas doc={doc} cloud={cloud} target={target} mode={editable ? mode : 'pan'} visible={visible} fitKey={fitKey}
+      <div className="map-canvas-stage"><MapCanvas doc={doc} cloud={cloud} cloudColors={cloudColors} target={target} mode={editable ? mode : 'pan'} visible={visible} fitKey={fitKey}
         mappingTrajectory={showOdom && hasTrajectory ? trajectory : undefined}
         occupancyGrid={displayedGrid}
         onChange={editable ? (key, points) => doc && change({ ...doc, [key]: points, lines: key === 'custom' ? Object.fromEntries(Object.entries(doc.lines).filter(([line]) => line !== 'custom')) : {} }) : undefined}/>
-        {nvidia && editIssue && !mapWorking && <div className="capture-stage"><span className="empty-icon"><Icon name="map" size={27}/></span><h3>点群を取得して、編集を始める。</h3><p>cuVSLAM地図は作成済みです。<br/>{capture?.vgl_ready ? '元bagとVGLモデルは自動で選択します。' : 'VGL地図の準備後に、保存地図から点群を取得します。'}</p><button className="button primary" disabled={locked || captureLoading} onClick={() => setShowCapture(true)}><Icon name="arrow" size={16}/>点群取得の準備を確認</button></div>}
+        {nvidia && editIssue && !mapWorking && <div className="capture-stage">
+          <span className="empty-icon"><Icon name="map" size={27}/></span>
+          <h3>編集用点群を取得</h3>
+          <p>{captureLoading ? '保存地図を確認しています…' : captureError || (capture?.landmarks?.ready
+            ? '保存地図から特徴点を読み込みます。bag の再生は不要です。'
+            : capture?.landmarks?.issue || editIssue)}</p>
+          <button className="button primary" disabled={locked || captureLoading || !!offlineJob}
+            onClick={capture?.landmarks?.ready ? startLandmarks : () => setShowCapture(true)}>
+            <Icon name="arrow" size={16}/>{capture?.landmarks?.ready ? '特徴点を直接抽出' : 'VGL での再生取得を確認'}
+          </button>
+        </div>}
       </div>
       <footer className="editor-footer"><div className="legend">
         {['centerline', 'raceline', 'custom'].map(line => <label key={line}>
@@ -349,17 +368,17 @@ export function MapWorkspace({ notify, onDirty, onJob, jobs, onTransfer }: Props
             <i className={line}/>{line === 'centerline' ? 'Center' : line === 'raceline' ? 'Race' : 'Custom'}
           </ReferenceLineLegend>
         </label>)}
-        {!!cloud?.points.length && <label>
-          <input type="checkbox" checked={visible.cloud} onChange={e => setVisible({ ...visible, cloud: e.target.checked })}/>
-          <i style={{ backgroundColor: '#718d7e' }}/>点群
-        </label>}
+        {!!cloud?.points.length && <div className="cloud-colors">
+          <label><input type="checkbox" checked={visible.cloud} onChange={e => setVisible({ ...visible, cloud: e.target.checked })}/>点群</label>
+          {visible.cloud && <CloudColorControl colors={cloudColors} onChange={setCloudColors}/>}
+        </div>}
         {occupancyOverlay && <label title="占有は黒、空きは白、不明は灰色">
           <input type="checkbox" checked={showOccupancy} onChange={e => setShowOccupancy(e.target.checked)}/>
           <i style={{ backgroundColor: '#535753' }}/>Occupancy Grid
         </label>}
         {hasTrajectory && <label title="点群取得時の cuVSLAM 軌跡（map 座標）">
           <input type="checkbox" checked={showOdom} onChange={e => setShowOdom(e.target.checked)}/>
-          <i style={{ backgroundColor: 'transparent', borderTop: `2px dashed ${MAPPING_TRAJECTORY_COLOR}` }}/>Odom 軌跡
+          <i style={{ backgroundColor: 'transparent', borderTop: `2px dashed ${MAPPING_TRAJECTORY_COLOR}` }}/>{doc?.source?.pointcloud_method === 'map_extractor' ? 'SLAM 最終軌跡' : 'Odom 軌跡'}
         </label>}
       </div><span>右ドラッグで移動 · ホイールで拡大</span></footer>
     </section>
@@ -373,7 +392,7 @@ export function MapWorkspace({ notify, onDirty, onJob, jobs, onTransfer }: Props
         integrationDistance={distance} integrationDistanceText={distanceText}
         availableDistances={denseStatusForMap?.status.available_distances_m ?? []}
         onIntegrationDistance={text => { if (mapAssetId) setIntegrationDistance({id: mapAssetId, text}); }}
-        onBuild={() => setShowBuild(true)} onVgl={() => setVglDialog('prepare')} onCapture={() => setShowCapture(true)}
+        onBuild={() => setShowBuild(true)} onVgl={() => setVglDialog('prepare')} onCapture={() => setShowCapture(true)} onLandmarks={startLandmarks}
         onEdit={openEditor} onRefresh={() => setCaptureRefresh(value => value + 1)}/>}
       {doc && <>
         <div className="property-section"><div className="section-top"><h3>HDMap</h3><Tag>rev {doc.revision}</Tag></div><Field label="地図の名前"><input value={doc.title} onChange={e => change({ ...doc, title: e.target.value })} disabled={!editable}/></Field><label className="check-row"><input type="checkbox" checked={doc.closed} onChange={e => change({ ...doc, closed: e.target.checked, lines: {} })} disabled={!editable}/>閉路として編集</label><div className="geometry-stats"><span>左境界<strong>{doc.left.length}</strong></span><span>右境界<strong>{doc.right.length}</strong></span><span>Custom<strong>{doc.custom.length}</strong></span></div>
@@ -405,13 +424,18 @@ export function MapWorkspace({ notify, onDirty, onJob, jobs, onTransfer }: Props
         setShowTrials(false);
         notify(destination+' の作成を開始しました。完了後に「採用地図の転送へ」から送信できます。');
       }}/></Suspense>}
-    {showBuild && <Modal title="rosbag から地図を作成" subtitle="最初にcuVSLAM地図を作成します。完了後、VGLと点群取得へ進めます。" onClose={() => setShowBuild(false)}><form onSubmit={e => { e.preventDefault(); void run(async () => { await queue('maps/build', build, build.id); setBuild(current => ({ ...current, id: '' })); setShowBuild(false); notify('cuVSLAM地図作成を開始しました。完了後に作成した地図を開きます'); }); }}><Field label="記録データ"><select required value={build.bag} onChange={e => setBuild({ ...build, bag: e.target.value })}><option value="">rosbagを選択</option>{bags.map(bag => <option key={bag.id} value={bag.id}>{bag.id} · {bytes(bag.bytes)}</option>)}</select></Field><Field label="新しい地図ID"><input required pattern="[A-Za-z0-9][A-Za-z0-9_\-]*" value={build.id} onChange={e => setBuild({ ...build, id: e.target.value })} placeholder="practice_course"/></Field><details><summary>画像トピック・frameの詳細</summary><div className="field-grid">{Object.entries(build).filter(([key]) => key !== 'id' && key !== 'bag').map(([key, value]) => <Field key={key} label={key}><input value={value} onChange={e => setBuild({ ...build, [key]: e.target.value })}/></Field>)}</div></details>{!bags.length && <p className="inline-note">bagがありません。「データ転送」からJetsonの記録を受信してください。</p>}<div className="modal-actions"><button className="button primary" disabled={busy || !!offlineJob || !bags.length}><Icon name="play" size={16}/>cuVSLAM地図作成を開始</button></div></form></Modal>}
+    {showBuild && <MapBuildModal bags={bags} busy={busy || !!offlineJob} onClose={() => setShowBuild(false)}
+      onStart={request => void run(async () => {
+        await queue('maps/build', request, request.id);
+        setShowBuild(false);
+        notify('cuVSLAM地図作成を開始しました。完了後に作成した地図を開きます');
+      })}/>}
     {vglDialog === 'library' && <VglExportsModal onClose={() => setVglDialog(null)}/>}
     {libraryAction && <Suspense fallback={<p role="status">地図の管理画面を読み込んでいます…</p>}><MapLibraryDialog key={libraryAction.item.id} doc={libraryAction.item} action={libraryAction.operation} busy={busy} onClose={() => setLibraryAction(null)} onSubmit={manageMap}/></Suspense>}
     {vglDialog === 'prepare' && doc && <VglExportsModal key={doc.id} onClose={() => setVglDialog(null)}
       preparation={{ title: doc.title, busy: locked || !!offlineJob, start: modelDir => void run(async () => {
         await queue(`maps/${encodeURIComponent(doc.id)}/vgl`, { model_dir: modelDir }, doc.id);
-        setVglDialog(null); notify('VGL地図の準備を開始しました。完了後に点群を取得できます');
+        setVglDialog(null); notify('VGL地図の準備を開始しました');
       }) }}/>}
     {showCapture && doc && <CaptureModal doc={doc} options={capture} loading={captureLoading} error={captureError} bags={bags} bag={captureBag} modelDir={captureModel} busy={locked || !!offlineJob} onBag={setCaptureBag} onModelDir={setCaptureModel} onClose={() => setShowCapture(false)} onRefresh={() => setCaptureRefresh(value => value + 1)} onStart={startCapture} onVgl={() => { setShowCapture(false); setVglDialog('prepare'); }} onTransfer={() => { setShowCapture(false); onTransfer(); }}/>}
   </div>;

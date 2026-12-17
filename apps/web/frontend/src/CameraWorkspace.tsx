@@ -2,9 +2,11 @@ import {useEffect, useRef, useState} from 'react';
 import {api} from './api';
 import type {Job} from './types';
 import {ACTIVE} from './job_status';
+import {CameraBar, modes, type CameraProps, type CameraSwitch, type Target} from './CameraBar';
+import {GyroWorkspace} from './GyroWorkspace';
 import './camera.css';
 
-type Mode='stereo_calib'|'stereo_rgb_calib';
+type Mode=Exclude<Target,'gyro'>;
 type Point=[number,number];
 type Frame={sharpness?:Record<string,number>;images?:Record<string,string>;points:Record<string,Point[]>;stamps:Record<string,string>;synced?:boolean};
 type Reference={reference:string;first:string;factory?:string;sizes:Record<string,Point>;serial:string|null;mode:Mode};
@@ -15,7 +17,6 @@ type Result={models:Record<string,Model>;scores:Record<string,Score|null>;summar
 type Recording={state:string;bag_path?:string};
 const root='camera-calibration/';
 const names:Record<string,string>={infra1:'左 IR',infra2:'右 IR',color:'RGB'};
-const modes:Record<Mode,string>={stereo_calib:'Stereo',stereo_rgb_calib:'Stereo + RGB'};
 const columns:Record<string,string>={factory:'出荷時（利用者確認）',initial:'初回基準',original:'記録時',candidate:'今回の候補',past:'保存済み候補'};
 const key=(f:Frame)=>f.stamps.infra1;
 const fmt=(v?:number,d=2)=>v!=null && Number.isFinite(v)?v.toFixed(d):'—';
@@ -72,9 +73,15 @@ function Comparison({result,eyes,reference}:{result:Result;eyes:string[];referen
     </tbody></table></details>
     <p>同じ採用画像で左 IR から盤面姿勢を求め、各カメラへの投影誤差を比較します。今回の候補は推定に使った画像での評価です。</p></>;
 }
-export default function CameraWorkspace({jobs,onJob,onDirty}:{jobs:Job[];onJob:()=>void;onDirty:(v:boolean)=>void}){
-  const [live,setLive]=useState(true),[running,setRunning]=useState(false),[auto,setAuto]=useState(true);
-  const [mode,setMode]=useState<Mode>('stereo_calib'),[bag,setBag]=useState(''),[bags,setBags]=useState<string[]>([]);
+export default function CameraWorkspace(props:CameraProps) {
+  const [live,setLive]=useState(true),[mode,setMode]=useState<Target>('stereo_calib');
+  const controls={...props,live,setLive,setMode};
+  return mode==='gyro'?<GyroWorkspace {...controls}/>:<OpticalWorkspace {...controls} mode={mode}/>;
+}
+
+function OpticalWorkspace({jobs,onJob,onDirty,live,setLive,mode,setMode}:CameraProps & CameraSwitch & {mode:Mode}){
+  const [running,setRunning]=useState(false),[auto,setAuto]=useState(true);
+  const [bag,setBag]=useState(''),[bags,setBags]=useState<string[]>([]);
   const [square,setSquare]=useState('25'),[source,setSource]=useState(''),[ref,setRef]=useState<Reference>();
   const [rows,setRows]=useState<Frame[]>([]),[excluded,setExcluded]=useState<string[]>([]),[selected,pick]=useState('');
   const [latest,setLatest]=useState<Frame>(),[recording,setRecording]=useState<Recording>();
@@ -172,12 +179,10 @@ export default function CameraWorkspace({jobs,onJob,onDirty}:{jobs:Job[];onJob:(
   const ready=!!ref&&!locked&&active.length>=12&&+square>0;
   const stale=result&&(active.length!==fitted.length||active.some((f,i)=>key(f)!==fitted[i]));
   const current=displayed?fitted.indexOf(key(displayed)):-1;
-  return <div className="cam-work"><div className="cam-bar"><div><small>REALSENSE D455</small><h2>カメラ校正</h2></div>
-    <div className="cam-tabs">{[true,false].map(v=><button key={String(v)} disabled={locked} className={v===live?'on':''} onClick={()=>{if(v!==live&&clear())setLive(v)}}>{v?'Live':'rosbag'}</button>)}</div>
-    <select aria-label="校正対象" disabled={locked||running} value={mode} onChange={e=>{if(clear())setMode(e.target.value as Mode)}}>{Object.entries(modes).map(([v,n])=><option key={v} value={v}>{n}</option>)}</select>
+  return <div className="cam-work"><CameraBar {...{mode,live,setMode,setLive,locked,running,clear}}>
     <label>マス幅 <input type="number" min="0.1" max="1000" step=".1" value={square} disabled={locked} onChange={e=>{setSquare(e.target.value);invalidate()}}/> mm</label>
     <button className="button" disabled={locked} onClick={clear}>クリア</button>
-    <button className="button primary" disabled={!ready||running} onClick={()=>calculate(true)}>候補を保存</button></div>
+    <button className="button primary" disabled={!ready||running} onClick={()=>calculate(true)}>候補を保存</button></CameraBar>
     <div className="cam-actions">{live?<><button className="button primary" disabled={!!jobId} onClick={()=>{setRunning(!running);pick('');setSaved(false);if(running)setRecording(undefined)}}>{running?'観測を一時停止':'観測開始'}</button>
       <label><input type="checkbox" checked={auto} onChange={e=>setAuto(e.target.checked)}/> 自動採用</label>
       <button className="button" disabled={!running||!latest||!valid(latest)||rows.length>=120} onClick={()=>{if(latest&&ref)add(latest,ref.sizes.infra1[0],true)}}>今の姿勢を採用</button>

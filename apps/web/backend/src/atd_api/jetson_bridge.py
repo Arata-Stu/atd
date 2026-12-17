@@ -87,7 +87,7 @@ STATUS_READER = r'''
 import http.client, json, sys
 port = int(sys.argv[1])
 path = sys.argv[2]
-if path not in ('/camera/calibration', '/propo/status', '/live/monitoring/status', '/live/status'):
+if path not in ('/camera/calibration', '/camera/gyro', '/propo/status', '/live/monitoring/status', '/live/status'):
     raise ValueError('Invalid status path')
 for line in sys.stdin:
     nonce = line.strip()
@@ -183,6 +183,8 @@ _propo = _StatusSession('/propo/status')
 _monitoring = _StatusSession('/live/monitoring/status')
 _live = _StatusSession('/live/status')
 _camera = _StatusSession('/camera/calibration')
+_gyro = _StatusSession('/camera/gyro')
+atexit.register(_gyro.close)
 atexit.register(_camera.close)
 atexit.register(_live.close)
 atexit.register(_propo.close)
@@ -202,7 +204,7 @@ def request(connection: dict, path: str, method: str = 'GET', body: dict | None 
         raise BridgeUnavailable('Bridge port が不正です')
     nonce = uuid.uuid4().hex
     command = ['ssh', '-T']
-    if path in ('/live/status', '/live/monitoring/status'):
+    if path in ('/live/status', '/live/monitoring/status', '/camera/gyro'):
         # 速度・PWM 履歴の JSON は同じフィールドが多く、Wi-Fi の転送量を抑えられる。
         command.append('-C')
     command.extend(['-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes',
@@ -212,6 +214,8 @@ def request(connection: dict, path: str, method: str = 'GET', body: dict | None 
         return _live.read(command, bridge_port, nonce)
     if path == '/camera/calibration' and method == 'GET' and body is None:
         return _camera.read(command, bridge_port, nonce)
+    if path == '/camera/gyro' and method == 'GET' and body is None:
+        return _gyro.read(command, bridge_port, nonce)
     if path == '/propo/status' and method == 'GET' and body is None:
         return _propo.read(command, bridge_port, nonce)
     if path == '/live/monitoring/status' and method == 'GET' and body is None:

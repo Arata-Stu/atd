@@ -67,18 +67,33 @@ def _source(results_root, map_id):
     if not isinstance(fingerprint, dict) or not any(k.endswith('.mdb') and _sha(v) for k, v in fingerprint.items()):
         raise ValueError('cuVSLAM 地図の内容 hash が未記録です')
     map_hash = hashlib.sha256(json.dumps(fingerprint, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
+    gyro_map_limit = 300
     # If an HDMap background is published, it must have been captured in this map.
     if source.get('capture_relative') or source.get('pointcloud_status') == 'ready':
         relative = source.get('capture_relative')
         if not isinstance(relative, str) or not relative.startswith('hdmap/captures/'):
             raise ValueError('HDMap 点群の出典情報がありません')
         capture, _ = _object(_path(folder, Path(relative) / 'manifest.json'))
-        if (capture.get('schema') != 'atd.capture.v1' or capture.get('map_id') != map_id
-                or capture.get('source_map_sha256') != fingerprint
-                or capture.get('bag_metadata_sha256') != source['metadata_sha256']
-                or not profile.get('transaction_id') or capture.get('vgl_transaction') != profile['transaction_id']):
+        if source.get('pointcloud_method') == 'map_extractor':
+            # Direct extraction predates VGL. Bind it to the same saved map and optimized trajectory.
+            tum = _path(folder, 'nvidia/poses/keyframe_pose_optimized.tum')
+            if (capture.get('schema') != 'atd.landmarks.v1' or capture.get('map_id') != map_id
+                    or capture.get('method') != 'map_extractor'
+                    or capture.get('localized_in_existing_map') is not False
+                    or not _sha(capture.get('source_mdb_sha256'))
+                    or capture['source_mdb_sha256'] != fingerprint.get('data.mdb')
+                    or not tum.is_file() or capture.get('trajectory_sha256') != digest(tum)):
+                raise ValueError('HDMap 特徴点と選択した cuVSLAM 地図・最適化済み軌跡の出典が一致しません')
+            # The open-source SLAM loader rejects a saved graph larger than its node limit.
+            keys = capture.get('keyframes')
+            if type(keys) is int and keys > 0:
+                gyro_map_limit = keys + 300
+        elif (capture.get('schema') != 'atd.capture.v1' or capture.get('map_id') != map_id
+              or capture.get('source_map_sha256') != fingerprint
+              or capture.get('bag_metadata_sha256') != source['metadata_sha256']
+              or not profile.get('transaction_id') or capture.get('vgl_transaction') != profile['transaction_id']):
             raise ValueError('HDMap 点群と選択した cuVSLAM・VGL 地図の出典が一致しません')
-    metadata = dict(map_id=map_id, map_sha256=map_hash, hdmap_sha256=hdmap_hash, workflow=workflow,
+    metadata = dict(map_id=map_id, gyro_map_limit=gyro_map_limit, map_sha256=map_hash, hdmap_sha256=hdmap_hash, workflow=workflow,
                     input_shape=shape, source_bag=source['bag'], source_metadata_sha256=source['metadata_sha256'])
     return root, folder, metadata, profile
 
@@ -198,6 +213,15 @@ def prepare_runtime(results_root, map_id, engine_dir, working_dir, hardware=None
     config = _path(folder, 'vgl_runtime_config')
     if digest(require_file(_path(nvidia, 'map_frames/rectified/frames_meta.json'))) != profile.get('frames_meta_sha256'):
         raise ValueError('VGL 地図の作成元の保存画像・姿勢情報が一致しません')
+    if metadata['gyro_map_limit'] == 300:
+        # Legacy captures may not include a direct feature manifest.
+        try:
+            frames, _ = _object(nvidia / 'map_frames/rectified/frames_meta.json')
+        except (ValueError, UnicodeError):
+            frames = {}
+        keys = frames.get('keyframes_metadata')
+        if isinstance(keys, (list, dict)):
+            metadata['gyro_map_limit'] += len(keys)
     _verify_tree(vgl, profile.get('cuvgl_sha256'))
     _verify_tree(config, profile.get('config_sha256'))
     for relative in ('keyframes/frames_meta.json', 'bow_index.pb'):

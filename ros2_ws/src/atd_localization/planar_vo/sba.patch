@@ -1,0 +1,473 @@
+--- a/libs/sba/sba_config.h
++++ b/libs/sba/sba_config.h
+@@ -25,6 +25,7 @@
+ enum Mode { Disabled, OriginalCPU, OriginalGPU, InertialCPU, InertialGPU };
+ 
+ struct Settings {
++  bool planar = false;
+   bool async = true;
+ 
+   // number of key frames in new SBA
+--- a/libs/sba/bundle_adjustment_problem.h
++++ b/libs/sba/bundle_adjustment_problem.h
+@@ -32,6 +32,7 @@
+ // - all observations are ordered by key frame
+ // - within each key frame observations are ordered by point id
+ struct BundleAdjustmentProblem {
++  bool planar = false;
+   // last num_fixed_points points are not allowed to move
+   std::vector<Vector3T> points;
+   int32_t num_fixed_points = 0;
+--- a/libs/pipelines/service_sba.h
++++ b/libs/pipelines/service_sba.h
+@@ -164,6 +164,7 @@
+   }
+ 
+   problem.max_iterations = sba_settings.num_sba_iterations;
++  problem.planar = sba_settings.planar;
+   problem.robustifier_scale = sba_settings.robustifier_scale;
+   bool res = bundler.solve(problem);
+ 
+--- a/libs/cuda_modules/cuda_kernels/cuda_sba_v1.h
++++ b/libs/cuda_modules/cuda_kernels/cuda_sba_v1.h
+@@ -47,6 +47,7 @@
+   float *__restrict__ pose_rhs;
+   Matf33 *__restrict__ point_block;  // inverse_point_block in reduced
+   float *__restrict__ point_rhs;
++  bool planar = false;
+ };
+ 
+ struct GPUParameterUpdateMeta {
+--- a/libs/cuda_modules/cuda_kernels/sba_v1.cu
++++ b/libs/cuda_modules/cuda_kernels/sba_v1.cu
+@@ -28,9 +28,8 @@
+  * This number was obtained experimentally
+  * We use this constant to enable some smart optimization on xavier for matrix multiplication.
+  * This constant is related to the amount of allocated shared memory, which is hardware limmited.
+- * Please have a look at 2 kernels, that exploit such optimization:
+- * 1. calc_point_update_kernel_xavier_special
+- * 2. v1T_x_M_T_x_v2_kernel
++ * See the optimized kernel:
++ * calc_point_update_kernel_xavier_special
+  * */
+ #define MAX_OPTIMAL_POSES 22
+ 
+@@ -630,9 +629,10 @@
+   }
+ }
+ 
++// One block per scalar LM objective. The order of contributions to the
++// accept/reject decision must not depend on the order blocks finish.
+ __global__ void evaluate_cost_kernel(float *cost, int *num_skipped, GPUBundleAdjustmentProblemMeta problem,
+                                      GPUParameterUpdateMeta update, float robustifier_scale) {
+-  int idx = threadIdx.x + blockIdx.x * blockDim.x;
+   float value = 0;
+   int skipped_value = 0;
+ 
+@@ -642,7 +642,7 @@
+   }
+   __syncthreads();
+ 
+-  if (idx < problem.num_observations) {
++  for (int idx = threadIdx.x; idx < problem.num_observations; idx += blockDim.x) {
+     Observation obs = problem.observations[idx];
+     int point_id = obs.point_id;
+     int pose_id = obs.pose_id;
+@@ -674,9 +674,9 @@
+       const Matf22 &info = obs.info;
+       float error =
+           (info.d_[0][0] * r.x + info.d_[0][1] * r.y) * r.x + (info.d_[1][0] * r.x + info.d_[1][1] * r.y) * r.y;
+-      value = ComputeStudentLoss(error, robustifier_scale);
++      value += ComputeStudentLoss(error, robustifier_scale);
+     } else {
+-      skipped_value = 1;
++      ++skipped_value;
+     }
+   }
+ 
+@@ -705,8 +705,8 @@
+       skipped_value += __shfl_down_sync(0xffffffff, skipped_value, offset);
+     }
+     if (lane == 0) {
+-      atomicAdd(cost, value);
+-      atomicAdd(num_skipped, skipped_value);
++      *cost = value;
++      *num_skipped = skipped_value;
+     }
+   }
+ }
+@@ -852,20 +852,19 @@
+   poses[idx] = temp;
+ }
+ 
+-// 1 block per row
++// Same fixed reduction for the pose and landmark cross terms in the
++// predicted LM reduction. The caller accumulates into an existing sum.
+ __global__ void v1T_x_M_x_v2_kernel(float *v1, float *matrix, size_t pitch, int rows, int cols, float *v2,
+                                     float *result, bool use_M_transposed) {
+-  int row_id = blockIdx.x;
+-  if (row_id >= rows) {
+-    return;
+-  }
+-  float row_dot = 0;
+-  for (int i = threadIdx.x; i < cols; i += blockDim.x) {
+-    if (use_M_transposed) {
+-      row_dot += *GET_ELEMENT(matrix, pitch, i, row_id) * v2[i];
+-    } else {
+-      row_dot += *GET_ELEMENT(matrix, pitch, row_id, i) * v2[i];
+-    }
++  float partial = 0.f;
++  for (int row = threadIdx.x; row < rows; row += blockDim.x) {
++    float dot = 0.f;
++    for (int col = 0; col < cols; ++col) {
++      const float entry = use_M_transposed ? *GET_ELEMENT(matrix, pitch, col, row)
++                                           : *GET_ELEMENT(matrix, pitch, row, col);
++      dot += entry * v2[col];
++    }
++    partial += dot * v1[row];
+   }
+   // reduce
+   static __shared__ float shared[8];  // Shared mem for 8 partial sums
+@@ -874,53 +873,22 @@
+   int wid = threadIdx.x / warpSize;
+ 
+   for (int offset = warpSize / 2; offset > 0; offset /= 2) {
+-    row_dot += __shfl_down_sync(0xffffffff, row_dot, offset);
++    partial += __shfl_down_sync(0xffffffff, partial, offset);
+   }
+   if (lane == 0) {
+-    shared[wid] = row_dot;
++    shared[wid] = partial;
+   }
+   __syncthreads();
+ 
+-  row_dot = lane < 8 ? shared[lane] : 0;
++  partial = lane < 8 ? shared[lane] : 0;
+ 
+   if (wid == 0) {
+     for (int offset = warpSize / 2; offset > 0; offset /= 2) {
+-      row_dot += __shfl_down_sync(0xffffffff, row_dot, offset);
++      partial += __shfl_down_sync(0xffffffff, partial, offset);
+     }
+     if (lane == 0) {
+-      atomicAdd(result, row_dot * v1[row_id]);
+-    }
+-  }
+-}
+-
+-__global__ void v1T_x_M_T_x_v2_kernel(float *v1, float *matrix, size_t pitch, int rows /*6 * num_poses*/,
+-                                      int cols /*3 * num_points */, float *v2, float *result) {
+-  // blockDim.y = rows
+-  // blockDim.x = CALC_POINT_SHARED_WIDTH
+-
+-  // shared_size = CALC_POINT_SHARED_WIDTH * (rows)
+-  extern __shared__ float shared_v2[];
+-  float *shared_matrix_T = shared_v2 + rows;
+-
+-  int col = threadIdx.x + blockIdx.x * blockDim.x;
+-  int row = threadIdx.y;  // one Y-axis block with 6 * num_poses dim
+-
+-  if (col >= cols || row >= rows) {
+-    return;
+-  }
+-
+-  if (threadIdx.x == 0) {
+-    shared_v2[threadIdx.y] = v2[threadIdx.y];
+-  }
+-  shared_matrix_T[threadIdx.x * rows + threadIdx.y] = *GET_ELEMENT(matrix, pitch, row, col);
+-  __syncthreads();
+-
+-  if (threadIdx.y == 0) {
+-    float out = 0;
+-    for (int i = 0; i < rows; i++) {
+-      out += shared_matrix_T[threadIdx.x * rows + i] * shared_v2[i];
+-    }
+-    atomicAdd(result, out * v1[col]);
++      *result += partial;
++    }
+   }
+ }
+ 
+@@ -961,16 +929,15 @@
+ }
+ 
+ __global__ void point_term_kernel(float3 *vector, Matf33 *blocks, int num_blocks, bool is_scaling, float *res) {
+-  int idx = threadIdx.x + blockIdx.x * blockDim.x;
+   float partial_res = 0;
+-  if (idx < num_blocks) {
++  for (int idx = threadIdx.x; idx < num_blocks; idx += blockDim.x) {
+     float3 v_value = vector[idx];
+     Matf33 mat = blocks[idx];
+     if (is_scaling) {
+-      partial_res = v_value.x * mat.d_[0][0] * v_value.x + v_value.y * mat.d_[1][1] * v_value.y +
++      partial_res += v_value.x * mat.d_[0][0] * v_value.x + v_value.y * mat.d_[1][1] * v_value.y +
+                     v_value.z * mat.d_[2][2] * v_value.z;
+     } else {
+-      partial_res = v_value.x * (mat.d_[0][0] * v_value.x + mat.d_[0][1] * v_value.y + mat.d_[0][2] * v_value.z) +
++      partial_res += v_value.x * (mat.d_[0][0] * v_value.x + mat.d_[0][1] * v_value.y + mat.d_[0][2] * v_value.z) +
+                     v_value.y * (mat.d_[1][0] * v_value.x + mat.d_[1][1] * v_value.y + mat.d_[1][2] * v_value.z) +
+                     v_value.z * (mat.d_[2][0] * v_value.x + mat.d_[2][1] * v_value.y + mat.d_[2][2] * v_value.z);
+     }
+@@ -997,7 +964,7 @@
+       partial_res += __shfl_down_sync(0xffffffff, partial_res, offset);
+     }
+     if (lane == 0) {
+-      atomicAdd(res, partial_res);
++      *res += partial_res;
+     }
+   }
+ }
+@@ -1113,6 +1080,14 @@
+   }
+ }
+ 
++// ATD: left perturbation in base_link after the camera adjoint. The Schur
++// solve keeps its six-slot storage but only [wz,vx,vy] are variables. The
++// unit equations for the other slots give exact zeros in back-substitution.
++__device__ __forceinline__ bool is_planar_component(int index) {
++  const int axis = index % 6;
++  return axis >= 2 && axis <= 4;
++}
++
+ // HZ: S_jj = U_j - Y_ij * transp(W)
+ // reduced_system.pose_block = full_system.pose_block - temp * full_system.point_pose_block;
+ // grid_size = (6 * num_poses, 6 * num_poses)
+@@ -1120,6 +1095,15 @@
+                                               int num_points, float lambda) {
+   int out_row = blockIdx.x;
+   int out_col = blockIdx.y;
++
++  // The branch is uniform across the block, before the warp reductions.
++  if (reduced_system.planar && (!is_planar_component(out_row) || !is_planar_component(out_col))) {
++    if (threadIdx.x == 0) {
++      *GET_ELEMENT(reduced_system.pose_block, reduced_system.pose_block_pitch, out_row, out_col) =
++          out_row == out_col ? 1.f : 0.f;
++    }
++    return;
++  }
+ 
+   float row_dot_col = 0;
+   for (int i = threadIdx.x; i < 3 * num_points; i += blockDim.x) {
+@@ -1170,6 +1154,13 @@
+                                               int num_points) {
+   int out_row = blockIdx.x;
+ 
++  if (reduced_system.planar && !is_planar_component(out_row)) {
++    if (threadIdx.x == 0) {
++      reduced_system.pose_rhs[out_row] = 0.f;
++    }
++    return;
++  }
++
+   float row_dot_col = 0;
+   for (int i = threadIdx.x; i < 3 * num_points; i += blockDim.x) {
+     float Y_ij = *GET_ELEMENT(reduced_system.point_pose_block_transposed,
+@@ -1283,20 +1274,8 @@
+ 
+ cudaError_t evaluate_cost(float *cost, int *num_skipped, GPUBundleAdjustmentProblemMeta problem_meta,
+                           GPUParameterUpdateMeta update, float robustifier_scale, cudaStream_t s) {
+-  size_t num_blocks = (problem_meta.num_observations + MAX_THREADS - 1) / MAX_THREADS;
+-
+-  cudaError_t error = cudaMemsetAsync(cost, 0, sizeof(float), s);
+-  if (error != cudaSuccess) {
+-    return error;
+-  }
+-  error = cudaMemsetAsync(num_skipped, 0, sizeof(int), s);
+-  if (error != cudaSuccess) {
+-    return error;
+-  }
+-
+   size_t shared_size = problem_meta.num_cameras * sizeof(Pose);
+-  evaluate_cost_kernel<<<num_blocks, MAX_THREADS, shared_size, s>>>(cost, num_skipped, problem_meta, update,
+-                                                                    robustifier_scale);
++  evaluate_cost_kernel<<<1, MAX_THREADS, shared_size, s>>>(cost, num_skipped, problem_meta, update, robustifier_scale);
+   return cudaGetLastError();
+ }
+ 
+@@ -1338,20 +1317,10 @@
+ 
+ cudaError_t v1T_x_M_x_v2(float *v1, float *matrix, size_t pitch, int rows, int cols, float *v2, float *result,
+                          bool use_M_transposed, cudaStream_t s) {
+-  if (!use_M_transposed) {
+-    v1T_x_M_x_v2_kernel<<<rows, MAX_THREADS, 0, s>>>(v1, matrix, pitch, rows, cols, v2, result, use_M_transposed);
+-    return cudaGetLastError();
+-  }
+-
+-  if (USE_XAVIER_OPTIMIZATION && rows <= 6 * MAX_OPTIMAL_POSES) {
+-    dim3 threads(CALC_POINT_SHARED_WIDTH, rows);
+-    dim3 blocks((cols + CALC_POINT_SHARED_WIDTH - 1) / CALC_POINT_SHARED_WIDTH, 1);
+-    size_t shared_size = rows * (CALC_POINT_SHARED_WIDTH + 1) * sizeof(float);
+-
+-    v1T_x_M_T_x_v2_kernel<<<blocks, threads, shared_size, s>>>(v1, matrix, pitch, rows, cols, v2, result);
+-  } else {
+-    v1T_x_M_x_v2_kernel<<<cols, MAX_THREADS, 0, s>>>(v1, matrix, pitch, cols, rows, v2, result, use_M_transposed);
+-  }
++  const int output_size = use_M_transposed ? cols : rows;
++  const int input_size = use_M_transposed ? rows : cols;
++  v1T_x_M_x_v2_kernel<<<1, MAX_THREADS, 0, s>>>(v1, matrix, pitch, output_size, input_size, v2, result,
++                                               use_M_transposed);
+   return cudaGetLastError();
+ }
+ 
+@@ -1363,9 +1332,7 @@
+ }
+ 
+ cudaError_t point_term(float3 *vector, Matf33 *blocks, int num_blocks, int is_scaling, float *res, cudaStream_t s) {
+-  size_t cuda_blocks = (num_blocks + MAX_THREADS - 1) / MAX_THREADS;
+-
+-  point_term_kernel<<<cuda_blocks, MAX_THREADS, 0, s>>>(vector, blocks, num_blocks, is_scaling, res);
++  point_term_kernel<<<1, MAX_THREADS, 0, s>>>(vector, blocks, num_blocks, is_scaling, res);
+   return cudaGetLastError();
+ }
+ 
+--- a/libs/sba/schur_complement_bundler_gpu.cpp
++++ b/libs/sba/schur_complement_bundler_gpu.cpp
+@@ -179,8 +179,10 @@
+ 
+     {
+       const float threshold = 1e-6f;
++      auto reduced = gpu_reduced_system_.meta();
++      reduced.planar = problem.planar;
+       RETURN_IF_FAILED(build_reduced_system(
+-          gpu_full_system_.meta(), gpu_reduced_system_.meta(), gpu_problem_.num_points() - problem.num_fixed_points,
++          gpu_full_system_.meta(), reduced, gpu_problem_.num_points() - problem.num_fixed_points,
+           gpu_problem_.num_poses() - problem.num_fixed_key_frames, lambda, threshold, stream_.get_stream()));
+     }
+ 
+--- a/libs/sba/schur_complement_bundler_cpu.h
++++ b/libs/sba/schur_complement_bundler_cpu.h
+@@ -58,6 +58,7 @@
+ };
+ 
+ struct ReducedSystem {
++  bool planar = false;
+   Eigen::MatrixXf pose_block;
+   Eigen::VectorXf pose_rhs;
+   Eigen::VectorXf point_rhs;
+--- a/libs/sba/schur_complement_bundler_cpu.cpp
++++ b/libs/sba/schur_complement_bundler_cpu.cpp
+@@ -281,6 +281,15 @@
+ 
+   // dampening
+   for (int i = 0; i < reduced_system.pose_block.cols(); ++i) {
++    // ATD: mirror OriginalGPU's constrained rig-space Schur solve.
++    const int axis = i % 6;
++    if (reduced_system.planar && (axis < 2 || axis > 4)) {
++      reduced_system.pose_block.row(i).setZero();
++      reduced_system.pose_block.col(i).setZero();
++      reduced_system.pose_block(i, i) = 1.f;
++      reduced_system.pose_rhs[i] = 0.f;
++      continue;
++    }
+     // HZ: S_jj* = S_jj + lambda * U_j
+     reduced_system.pose_block(i, i) += lambda * full_system.pose_block(i, i);
+   }
+@@ -344,6 +353,11 @@
+   usv.setThreshold(1e-6f);
+ 
+   Eigen::VectorXf dpose = usv.solve(reduced_system.pose_rhs);
++  // Remove SVD roundoff on the constrained axes before landmark back-substitution.
++  for (int i = 0; reduced_system.planar && i < dpose.size(); i += 6) {
++    dpose.segment<2>(i).setZero();
++    dpose[i + 5] = 0.f;
++  }
+ 
+   Eigen::VectorXf dpoint = reduced_system.point_rhs - reduced_system.camera_backsub_block.transpose() * dpose;
+ 
+@@ -470,6 +484,7 @@
+ 
+   FullSystem full_system;
+   ReducedSystem reduced_system;
++  reduced_system.planar = problem.planar;
+ 
+   BuildFullSystem_(full_system, model, problem);
+ 
+--- a/libs/sba/test/CMakeLists.txt
++++ b/libs/sba/test/CMakeLists.txt
+@@ -14,6 +14,7 @@
+ 
+ set(SOURCES
+         sba_config_test.cpp
++        planar_sba_test.cpp
+         )
+ set(LIBS
+         sba
+--- /dev/null
++++ b/libs/sba/test/planar_sba_test.cpp
+@@ -0,0 +1,76 @@
++// ATD Notebook 版の平面 SBA の回帰テスト。
++#include "common/include_gtest.h"
++#include "sba/schur_complement_bundler_cpu.h"
++#ifdef USE_CUDA
++#include "sba/schur_complement_bundler_gpu.h"
++#endif
++
++namespace cuvslam::sba {
++namespace {
++
++template <class Bundler>
++void CheckPlanarSba(bool planar = true) {
++  BundleAdjustmentProblem problem;
++  problem.planar = planar;
++  problem.rig.num_cameras = 2;
++  for (int i = 0; i < 2; ++i) {
++    auto& camera = problem.rig.camera_from_rig[i];
++    camera.setIdentity();
++    camera.linear() << 0, -1, 0, 0, 0, -1, 1, 0, 0;
++    camera.translation() = Vector3T(i == 0 ? 0.05f : -0.05f, 0.25f, -0.3f);
++  }
++  problem.num_fixed_key_frames = 1;
++  problem.rig_from_world.resize(3, Isometry3T::Identity());
++  constexpr int count = 48;
++  for (int i = 0; i < count; ++i) {
++    problem.points.emplace_back(2.f + (i % 7) * 0.5f, (i % 6 - 2.5f) * 0.3f, (i / 6 - 3) * 0.15f);
++  }
++
++  // 末尾を固定。自由な二姿勢には面外変位を含む観測を与え、6DoF なら面外に動くようにする。
++  for (int frame = 0; frame < 3; ++frame) {
++    const float sign = frame == 0 ? 1.f : (frame == 1 ? -1.f : 0.f);
++    Isometry3T truth = Isometry3T::Identity();
++    truth.rotate(Eigen::AngleAxisf(0.04f * sign, Vector3T::UnitZ()));
++    truth.translation() = Vector3T(0.08f, 0.03f, 0.01f) * sign;
++    for (int i = 0; i < count; ++i) {
++      for (int8_t cam = 0; cam < 2; ++cam) {
++        const Vector3T p = problem.rig.camera_from_rig[cam] * (truth * problem.points[i]);
++        problem.observation_xys.push_back(p.head<2>() / p.z());
++        problem.observation_infos.push_back(Matrix2T::Identity() * 100.f);
++        problem.pose_ids.push_back(frame);
++        problem.camera_ids.push_back(cam);
++        problem.point_ids.push_back(i);
++      }
++    }
++  }
++
++  problem.points[0].z() += 0.05f;
++  const float initial_height = problem.points[0].z();
++  Bundler bundler;
++  ASSERT_TRUE(bundler.solve(problem));
++  EXPECT_LT(problem.last_cost, 0.25f * problem.initial_cost);
++  EXPECT_LT(problem.points[0].z(), initial_height - 0.01f);
++  EXPECT_TRUE(problem.rig_from_world.back().matrix().isIdentity());
++  for (int frame = 0; frame < 2; ++frame) {
++    const auto& pose = problem.rig_from_world[frame];
++    const float sign = frame == 0 ? 1.f : -1.f;
++    EXPECT_GT(sign * pose.linear()(1, 0), 0.02f);
++    EXPECT_GT(sign * pose.translation().x(), 0.02f);
++    if (!planar) {
++      EXPECT_GT(sign * pose.translation().z(), 0.002f);
++      continue;
++    }
++    EXPECT_NEAR(pose.translation().z(), 0.f, 1e-7f);
++    EXPECT_NEAR((pose.linear().col(2) - Vector3T::UnitZ()).norm(), 0.f, 1e-6f);
++  }
++}
++
++TEST(SpatialSba, Cpu) { CheckPlanarSba<SchurComplementBundlerCpu>(false); }
++TEST(PlanarSba, Cpu) { CheckPlanarSba<SchurComplementBundlerCpu>(); }
++#ifdef USE_CUDA
++TEST(SpatialSba, Gpu) { CheckPlanarSba<SchurComplementBundlerGpu>(false); }
++TEST(PlanarSba, Gpu) { CheckPlanarSba<SchurComplementBundlerGpu>(); }
++#endif
++
++}  // namespace
++}  // namespace cuvslam::sba

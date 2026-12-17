@@ -38,7 +38,7 @@ const PAGES: { id: Page; icon: string; title: string; subtitle: string }[] = [
   { id: 'map', icon: 'map', title: '地図とライン', subtitle: '地図作成・HDMap編集' },
   { id: 'transfer', icon: 'transfer', title: 'データ転送', subtitle: 'bag受信・地図送信' },
   { id: 'bag-analysis', icon: 'folder', title: 'rosbag解析', subtitle: '走行記録・センサ診断' },
-  { id: 'camera', icon: 'live', title: 'カメラ校正', subtitle: 'D455・Stereo / RGB' },
+  { id: 'camera', icon: 'live', title: 'カメラ校正', subtitle: 'D455・画像 / ジャイロ' },
   { id: 'calibration', icon: 'chart', title: '車両校正', subtitle: '速度・加速度・操舵応答' },
   { id: 'closed-loop', icon: 'chart', title: '走行評価', subtitle: 'Gazebo・2D・自己位置' },
   { id: 'live', icon: 'live', title: 'ライブ', subtitle: '自動走行・自己位置' },

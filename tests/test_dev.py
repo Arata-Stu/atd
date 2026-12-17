@@ -40,7 +40,7 @@ if sys.argv[1:2] == ["activate"]:
     real_sense = generated / "Dockerfile.realsense455"
     if real_sense.exists():
         entry["generated_realsense_dockerfile"] = real_sense.read_text()
-    entry["generated_context"] = str((generated / "../../../docker").resolve())
+    entry["realsense_context"] = str((generated / "../../../docker").resolve())
     # 上流 loader と同じ変数展開を行い、shell=True に渡る引数を字句解析する。
     entry["mount_args"] = [
         shlex.split(os.path.expandvars(line))
@@ -441,6 +441,10 @@ class DevScriptTests(unittest.TestCase):
         (project / "ros2_ws/src").mkdir(parents=True)
         (project / 'ros2_ws/src/README.md').write_text('ROS package source fixture\n')
         shutil.copytree(PROJECT / 'scripts/lib', project / 'scripts/lib')
+        shutil.copytree(PROJECT / 'ros2_ws/src/atd_localization', project / 'ros2_ws/src/atd_localization',
+                        ignore=shutil.ignore_patterns('__pycache__'))
+        (project / 'scripts/tools').mkdir()
+        shutil.copy2(PROJECT / 'scripts/tools/build_planar_vo.sh', project / 'scripts/tools')
         script = project / "scripts" / "dev.sh"
         script.write_text(DEV_SCRIPT.read_text())
         # 本体には test hook を入れず、コピー上で実 detector の root 引数を差し替える。
@@ -538,9 +542,21 @@ class DevScriptTests(unittest.TestCase):
                 generated = PROJECT / '.cache/docker' / (activation['runtime'] + ('-zero-copy' if host == 'jetson' else ''))
                 self.assertEqual(activation['generated_directory'], str(generated))
                 self.assertEqual(activation['docker_args_file'], str(generated / f'dev.{host}.dockerargs'))
-                self.assertEqual(activation["generated_context"], str(PROJECT / "docker"))
+                self.assertEqual(activation["realsense_context"], str(PROJECT / "docker"))
                 self.assertTrue(activation["generated_dockerfile"].startswith(
                     (PROJECT / "docker/Dockerfile.atd").read_text()))
+                context = generated / "atd-context"
+                self.assertIn('atd: atd-context', (PROJECT / 'docker/isaac_ros/build_image_layers.yaml').read_text())
+                self.assertEqual((context / 'Dockerfile.atd').read_bytes(),
+                                 (PROJECT / 'docker/Dockerfile.atd').read_bytes())
+                for relative in ('scripts/lib/vehicle.cmake', 'scripts/lib/full.cmake', 'python/ros/uv.lock'):
+                    self.assertEqual((context / relative).read_bytes(), (PROJECT / 'docker' / relative).read_bytes())
+                for relative in ('scripts/tools/build_planar_vo.sh', 'ros2_ws/src/atd_localization/planar_vo/gyro_node.cpp',
+                                 'ros2_ws/src/atd_localization/src/typed_bag_message.hpp',
+                                 'ros2_ws/src/atd_localization/test/gyro_stream_test.cpp'):
+                    self.assertEqual((context / 'cuvslam' / relative).read_bytes(), (PROJECT / relative).read_bytes())
+                for forbidden in ('dev.dockerargs', 'data', 'cuvslam/.cache', 'cuvslam/ros2_ws/install'):
+                    self.assertFalse((context / forbidden).exists())
 
     def test_one_invocation_environment_overrides_selected_host(self):
         record = self.root / "override record"
@@ -675,7 +691,7 @@ class DevScriptTests(unittest.TestCase):
                 self.assertIn('test -f "${ROS_ROOT}/share/realsense2_camera/atd-emitter-split-v1"', driver_dockerfile)
                 self.assertNotIn("git apply", driver_dockerfile)
                 self.assertNotIn("COPY patches/", driver_dockerfile)
-                self.assertEqual(activation["generated_context"], str(PROJECT / "docker"))
+                self.assertEqual(activation["realsense_context"], str(PROJECT / "docker"))
                 self.reset_calls()
 
     def test_interactive_jetson_selects_realsense_mode_and_skips_menu_on_reconnect(self):
@@ -902,6 +918,11 @@ class DevScriptTests(unittest.TestCase):
 
         current = activate()
         for relative, runtime_changed, image_changed in (
+            ("ros2_ws/src/atd_localization/planar_vo/gyro_node.cpp", True, True),
+            ("ros2_ws/src/atd_localization/planar_vo/vo.patch", True, True),
+            ("ros2_ws/src/atd_localization/src/camera_info_frame.hpp", True, True),
+            ("scripts/tools/build_planar_vo.sh", True, True),
+            ("ros2_ws/src/atd_localization/launch/localization.launch.py", False, False),
             ("docker/scripts/atd-web.sh", False, False),
             ("docker/scripts/atd-shell.sh", False, False),
             ("tools/vgl/cli.py", False, False),

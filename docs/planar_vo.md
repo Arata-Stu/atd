@@ -51,6 +51,10 @@ atd dev --build
 
 保存地図での自己位置推定で、姿勢グラフ最適化（PGO）後のキーフレームを出力側の保持姿勢に反映する条件を選べる。Gyro Z と cuVSLAM の組み合わせで使う。変更後のイメージを一度ビルドすれば、条件の切り替えに再ビルドは不要。
 
+保存地図を使う Gyro Z ＋ cuVSLAM では、初期位置合わせ後、走行用のキーフレームを追加する前に読み込んだキーフレームの 6 自由度の姿勢を固定する。平面拘束による移動やノード削減による保存キーフレームの統合も防ぐ。走行中に追加する姿勢は最適化し、特徴点の観測関係は更新する。保存ファイルの形式、地図作成時のループ閉じ込み、VO の処理は変わらない。
+
+地面拘束付き最適化では、疎行列が縮小したときに余分な確保領域を解放して再配置の負荷を抑える。固定と高速化は Notebook・Jetson のイメージビルドに含まれる。更新時は各ホストで一度 `atd dev --build` を実行する。保存地図を使った検証で `fixed_map_poses` の診断がない旧コンポーネントを検出した場合は停止する。
+
 | `--slam-correction` | 反映条件 |
 |---|---|
 | `legacy`（既定） | 従来の 4×4 姿勢行列の相対比較 `isApprox(0.01f)` で一致しないとき |
@@ -62,10 +66,10 @@ atd dev --build
 B〜D は同じキーフレームの保持姿勢と最適化後の姿勢で、3 次元の並進距離と最短回転角を比較する。高さをゼロにする前の値を使うため、ピッチやロールの差だけでも反映される。両方がしきい値未満なら保持姿勢を引き続き使う。しきい値は補正開始の条件で、1 回の補正量には上限を設けていない。VO、初期位置合わせ、ループ照合と最適化は共通で、平滑化も加えない。
 
 ```bash
-atd replay --validate-map 7f-gyro-z --bag "$BAG" --rate 1 --slam-correction C
+atd replay --validate-map 7f-gyro-z --bag "$BAG" --rate 1
 ```
 
-`BAG` には `/data/record/rosbags` から見た対象 bag の相対パスを指定する。省略して対話的に選ぶときは `--bag "$BAG"` ごと外す。選択値は検証結果の `report.json` の `slam_correction` と起動ログに残る。`localization.launch.py` を直接使う場合は `slam_correction:=C` と指定する。`--tracking visual` または `--map-correction-source vgl` と組み合わせる場合は指定できない。
+`BAG` には `/data/record/rosbags` から見た対象 bag の相対パスを指定する。省略して対話的に選ぶときは `--bag "$BAG"` ごと外す。上の例では `legacy` を使う。検証結果の `report.json` には反映条件が `slam_correction`、保存姿勢の固定が `fixed_map_poses` として残る。比較時だけ `--slam-correction` で反映条件を指定する。`localization.launch.py` を直接使う場合も省略時は `legacy` になる。`--tracking visual` または `--map-correction-source vgl` と組み合わせる場合は指定できない。
 
 ## Notebook で VO 比較を実行する
 

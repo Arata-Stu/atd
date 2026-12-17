@@ -52,9 +52,12 @@ def choose(label, choices, *, preserve_order=False):
 
 
 def check_slam_correction(requested, diagnostic):
-    # Older images ignore the parameter and always use the relative matrix comparison.
-    actual = diagnostic.get('slam_correction', 'legacy')
-    if requested is not None and requested != actual:
+    if requested is None:
+        return
+    if diagnostic.get('fixed_map_poses') != 'true':
+        raise ValueError('Gyro Z の保存地図固定を確認できません。atd dev --build でイメージを更新してください')
+    actual = diagnostic.get('slam_correction')
+    if requested != actual:
         raise ValueError(f'SLAM 補正の指定 {requested} と Gyro Z の実行設定 {actual} が異なります。'
                          'atd dev --build でイメージを更新してください')
 
@@ -309,6 +312,9 @@ def run_ros(args, meta, bag, topics, duration, report, output, *, trace=None, rv
             if not gyro.get('applied_intervals'):
                 raise ValueError('Gyro Z の適用を確認できません。静止区間と入力を確認してください')
             evidence['gyro_z'] = gyro
+            if args.slam_correction is not None:
+                # Every received Gyro Z diagnostic passed check_slam_correction above.
+                evidence['fixed_map_poses'] = True
         if trace is None:
             evidence['processed_frames_observed'] = len(cu_frames)
             print(f'cuVSLAM の処理完了通知 {len(cu_frames)} 時刻', flush=True)

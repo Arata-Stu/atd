@@ -53,12 +53,13 @@ if [[ ! -f cuvslam.tar.gz ]]; then
     mv cuvslam.tar.gz.part cuvslam.tar.gz
 fi
 echo "$sha  cuvslam.tar.gz" | sha256sum -c -
-id="$({ printf '%s\n' "$revision" atd-cmake-v1; cat "$vo"/{vo,sba}.patch; } | sha256sum | cut -c1-16)"
+patches=("$vo"/{vo,sba,fixed_map}.patch)
+id="$({ printf '%s\n' "$revision" atd-cmake-v1; cat "${patches[@]}"; } | sha256sum | cut -c1-16)"
 src="$cache/src-$id"
 if [[ ! -d "$src" ]]; then
     staging="$(mktemp -d "$cache/extract.XXXXXXXX")"
     tar -xzf cuvslam.tar.gz --strip-components=1 -C "$staging"
-    for change in "$vo"/{vo,sba}.patch; do
+    for change in "${patches[@]}"; do
         patch -d "$staging" -p1 --batch --fuzz=0 < "$change"
     done
     # アーカイブの親にある ATD の git hash を NVIDIA の版として表示しない。
@@ -74,8 +75,8 @@ cmake "${extra[@]}" -S "$src" -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_CUDA_ARCHITECTURES="$arch" -DUSE_CUDA=ON -DUSE_CUNLS=OFF -DUSE_TENSORRT=OFF \
     -DCUVSLAM_BUILD_ANYLOC_ENGINE=OFF -DCUVSLAM_BUILD_SHARED_LIB=OFF \
     -DFETCHCONTENT_UPDATES_DISCONNECTED=ON -DATD_PLANAR_VO="$vo" -DATD_BUILD_OFFLINE_TOOLS="$offline"
-targets=(atd_gyro_z ground_constraint_test gyro_prior_test gyro_stream_test planar_alignment_test)
-tests='ground_constraint|gyro_prior|gyro_stream|planar_alignment'
+targets=(atd_gyro_z fixed_map_test ground_constraint_test gyro_prior_test gyro_stream_test planar_alignment_test)
+tests='fixed_map|ground_constraint|gyro_prior|gyro_stream|planar_alignment'
 outputs=(build/gyro_z/lib/libatd_gyro_z.so)
 if [[ "$offline" == ON ]]; then
     targets+=(planar_vo_bag map_extractor)

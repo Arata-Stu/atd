@@ -23,7 +23,7 @@ vo = package / 'planar_vo'
 builder = Path('scripts/tools/build_planar_vo.sh')
 vo_paths = [builder, package / 'src/typed_bag_message.hpp', package / 'src/camera_info_frame.hpp']
 vo_paths.extend(package / 'test' / (name + '_test.cpp') for name in
-                ('ground_constraint', 'gyro_prior', 'gyro_stream', 'planar_alignment', 'planar_pnp'))
+                ('fixed_map', 'ground_constraint', 'gyro_prior', 'gyro_stream', 'planar_alignment', 'planar_pnp'))
 vo_paths.extend(path.relative_to(root) for path in sorted((root / vo).glob('*'))
                 if path.name in ('CMakeLists.txt', 'LICENSE.cuVSLAM') or path.suffix in ('.cpp', '.hpp', '.cu', '.patch'))
 if (root / vo).is_dir() or (root / builder).is_file() or sys.argv[3]:

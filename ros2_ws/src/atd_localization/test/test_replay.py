@@ -426,8 +426,9 @@ def test_slam_correction_only_for_gyro_z_with_cuvslam(mode, monkeypatch):
 
 def test_slam_correction_checks_running_component():
     replay.check_slam_correction(None, {})
-    replay.check_slam_correction('legacy', {})
-    replay.check_slam_correction('B', {'slam_correction': 'B'})
-    for diagnostic in ({}, {'slam_correction': 'D'}):
+    replay.check_slam_correction('legacy', {'slam_correction': 'legacy', 'fixed_map_poses': 'true'})
+    replay.check_slam_correction('B', {'slam_correction': 'B', 'fixed_map_poses': 'true'})
+    for diagnostic in ({}, {'slam_correction': 'B'}, {'slam_correction': 'B', 'fixed_map_poses': 'false'},
+                       {'slam_correction': 'D', 'fixed_map_poses': 'true'}):
         with pytest.raises(ValueError, match='atd dev --build'):
             replay.check_slam_correction('B', diagnostic)

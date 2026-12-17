@@ -156,7 +156,7 @@ public:
     diagnostics_ = create_publisher<Diagnostics>("/diagnostics", 30);
     status_ = create_publisher<Status>("visual_slam/status", 30);
     if (!folder_.empty()) {
-      RCLCPP_INFO(get_logger(), "Gyro Z SLAM correction profile: %s", correction_profile_.c_str());
+      RCLCPP_INFO(get_logger(), "Gyro Z SLAM correction profile: %s (fixed saved poses)", correction_profile_.c_str());
       retry_ = create_publisher<Hint>("visual_slam/trigger_hint", 10);
       subscriptions_.push_back(create_subscription<Hint>("visual_slam/initial_pose", 10,
         [this](Hint::ConstSharedPtr msg) {
@@ -373,7 +373,9 @@ private:
     initial.translation = {float(guess.translation().x()), float(guess.translation().y()), float(guess.translation().z())};
     initial.rotation = {float(rot.x()), float(rot.y()), float(rot.z()), float(rot.w())};
     request_ = std::make_shared<std::atomic<int>>(0);
-    slam_->LocalizeInMap(folder_, t, &initial, images, {1.5f, .5f, .5f, .25f, .1745f},
+    Slam::LocalizationSettings settings{1.5f, .5f, .5f, .25f, .1745f};
+    settings.freeze_loaded_poses = true;
+    slam_->LocalizeInMap(folder_, t, &initial, images, settings,
       [] {}, [response = request_, logger = get_logger()](const cuvslam::Result<cuvslam::Pose> & result) {
         if (!result.data) {RCLCPP_WARN(logger, "cuVSLAM: %s", result.error_message.c_str());}
         response->store(result.data ? 1 : -1);
@@ -496,7 +498,10 @@ private:
     add("gyro_bias_rad_s", decimal(*gyro_.bias()));
     add("gyro_intervals", std::to_string(applied_));
     add("gyro_pairs", std::to_string(pairs_));
-    if (!folder_.empty()) {add("slam_correction", correction_profile_);}
+    if (!folder_.empty()) {
+      add("slam_correction", correction_profile_);
+      add("fixed_map_poses", "true");
+    }
     diagnostics_->publish(diag);
     status.node_callback_execution_time = std::chrono::duration<double>(Clock::now() - start).count();
     status_->publish(status);

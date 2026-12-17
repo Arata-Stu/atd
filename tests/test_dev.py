@@ -920,6 +920,8 @@ class DevScriptTests(unittest.TestCase):
         for relative, runtime_changed, image_changed in (
             ("ros2_ws/src/atd_localization/planar_vo/gyro_node.cpp", True, True),
             ("ros2_ws/src/atd_localization/planar_vo/vo.patch", True, True),
+            ("ros2_ws/src/atd_localization/planar_vo/fixed_map.patch", True, True),
+            ("ros2_ws/src/atd_localization/test/fixed_map_test.cpp", True, True),
             ("ros2_ws/src/atd_localization/src/camera_info_frame.hpp", True, True),
             ("scripts/tools/build_planar_vo.sh", True, True),
             ("ros2_ws/src/atd_localization/launch/localization.launch.py", False, False),

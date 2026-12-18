@@ -50,11 +50,11 @@
 
 保存校正は Jetson の結果保存先の `runs/camera_calibration/gyro/` にある Web 校正 JSON から、個体番号と車体 Z 軸の校正値を確認できる候補を表示する。選択した個体番号を D455 の起動にも指定する。Notebook からの自動転送は行わない。手入力と `--gyro-bias-rad-s` の単位は rad/s。静止推定を選んだ場合はジャイロ受信開始から 1 秒間静止する。
 
-非対話、`--dry-run`、または起動引数を指定した場合は追跡方式の質問を省く。例外として地図使用時に `map_correction_source` だけを指定した対話起動では補正元に合った質問を表示する。地図使用時の既定は `gyro_z`、地面拘束あり、保存姿勢固定、反映条件 `legacy`。画像のみの推定器と VGL 補正には保存姿勢固定を指定できない。地面拘束の切り替えは VO と、有効な場合は SLAM の両方に適用する。地図自体は従来どおり平面拘束付きで作成したものを使う。
+非対話、`--dry-run`、または起動引数を指定した場合は追跡方式の質問を省く。例外として地図使用時に `map_correction_source` だけを指定した対話起動では補正元に合った質問を表示する。地図使用時の既定は `gyro_z`、地面拘束あり、保存姿勢固定、反映条件 `C`（並進 2 cm 以上または回転 0.2° 以上）。これは反映を始める条件で、1 回の補正量の上限ではない。従来条件との比較には `--slam-correction legacy` を指定する。画像のみの推定器と VGL 補正には保存姿勢固定を指定できない。地面拘束の切り替えは VO と、有効な場合は SLAM の両方に適用する。地図自体は従来どおり平面拘束付きで作成したものを使う。
 
 ```bash
 atd bringup localization --tracking gyro_z --ground-constraint true --fixed-map-poses true
-atd bringup localization --slam-correction C
+atd bringup localization --slam-correction legacy
 atd bringup localization --tracking visual --ground-constraint false
 ```
 

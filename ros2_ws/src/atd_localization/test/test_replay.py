@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import pytest
 import yaml
 
-from atd_localization import assets, replay
+from atd_localization import assets, bag_source, replay
 from atd_mapping.replay_dds import select_replay_dds
 from atd_localization.replay_inputs import camera_signature, independent_bag, stereo_window
 from atd_localization.replay_report import TrackingReport
@@ -122,7 +122,7 @@ def test_coverage_only_counts_distinct_fresh_samples_in_same_episode():
     (['--ekf-dropout', '0', '--rviz'], 'cuvslam', None),
     (['--map-correction-source', 'vgl', '--rviz'], 'vgl', 1.),
     (['--tracking', 'gyro_z'], 'cuvslam', None),
-    (['--tracking', 'gyro_z', '--slam-correction', 'C'], 'cuvslam', None),
+    (['--tracking', 'gyro_z', '--slam-correction', 'legacy'], 'cuvslam', None),
     (['--tracking', 'gyro_z', '--map-correction-source', 'vgl'], 'vgl', 1.),
 ])
 def test_cli_runs_common_launch_and_persists_outcome(tmp_path, monkeypatch, status, code,
@@ -130,9 +130,9 @@ def test_cli_runs_common_launch_and_persists_outcome(tmp_path, monkeypatch, stat
     gyro = 'gyro_z' in mode_args
     correction = None
     if gyro:
-        monkeypatch.setattr('atd_localization.bag_source.gyro_topic', lambda _: '/camera/camera/gyro/sample')
+        monkeypatch.setattr(bag_source, 'gyro_topic', lambda _: '/camera/camera/gyro/sample')
         if source == 'cuvslam':
-            correction = 'C' if '--slam-correction' in mode_args else 'legacy'
+            correction = 'legacy' if '--slam-correction' in mode_args else 'C'
     project = Path(__file__).resolve().parents[4]
     monkeypatch.setenv('ATD_PROJECT_DIR', str(project))
     monkeypatch.delenv('ATD_REPLAY_DDS', raising=False)
@@ -408,10 +408,18 @@ def test_saved_map_replay_uses_gyro_z_by_default_and_accepts_explicit_zero():
     args = ('/results', 'course', '', '/bags/test', 1., 'player')
     default = replay.launch_command(*args)
     assert 'tracking:=gyro_z' in default
-    assert 'slam_correction:=legacy' in default
+    assert 'slam_correction:=C' in default
+    assert 'slam_correction:=legacy' in replay.launch_command(*args, slam_correction='legacy')
     assert not any(a.startswith('gyro_bias_rad_s:=') for a in default)
     assert 'gyro_bias_rad_s:=0.0' in replay.launch_command(*args, gyro_bias_rad_s=0.)
     assert 'tracking:=visual' in replay.launch_command(*args, tracking='visual')
+
+
+def test_default_correction_only_applies_to_gyro_z_with_cuvslam(monkeypatch):
+    monkeypatch.setattr(replay, 'validate', lambda args, _: args.slam_correction)
+    assert replay.main([]) == 'C'
+    assert replay.main(['--tracking', 'visual']) is None
+    assert replay.main(['--map-correction-source', 'vgl']) is None
 
 
 @pytest.mark.parametrize('mode', ['legacy', 'A', 'B', 'C', 'D'])

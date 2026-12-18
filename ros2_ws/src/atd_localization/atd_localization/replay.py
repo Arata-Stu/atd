@@ -20,6 +20,7 @@ from atd_mapping.capture_snapshot import publisher_signature, stop
 from atd_mapping.frames import stamp_ns
 from atd_mapping.replay_dds import select_replay_dds
 
+from .gyro_launch import DEFAULT_SLAM_CORRECTION, SLAM_CORRECTIONS
 from .replay_dds import replay_dds_profile
 from .replay_inputs import independent_bag, inspect_inputs
 from .replay_report import TrackingReport
@@ -70,7 +71,7 @@ def launch_command(results, map_id, engine, bag, rate, player_name, *, map_corre
             'replay_bag:=' + str(bag), 'replay_rate:=' + str(rate), 'replay_player_name:=' + player_name,
             'map_correction_source:=' + map_correction_source, 'tracking:=' + tracking]
     if tracking == 'gyro_z' and map_correction_source == 'cuvslam':
-        args.append('slam_correction:=' + (slam_correction or 'legacy'))
+        args.append('slam_correction:=' + (slam_correction or DEFAULT_SLAM_CORRECTION))
     elif slam_correction is not None:
         raise ValueError('slam_correction は gyro_z と cuvslam の組み合わせでのみ指定できます')
     if gyro_bias_rad_s is not None:
@@ -336,8 +337,8 @@ def main(argv=None):
     parser.add_argument('--gyro-bias-rad-s', type=float, help='車体 Z バイアス。省略時は先頭 1 秒の静止が必要')
     parser.add_argument('--map-correction-source', choices=('cuvslam', 'vgl'), default='cuvslam',
                         help='map → odom の補正元（既定 cuvslam）')
-    parser.add_argument('--slam-correction', choices=('legacy', 'A', 'B', 'C', 'D'),
-                        help='Gyro Z と cuVSLAM 併用時の SLAM 補正方式（既定 legacy）')
+    parser.add_argument('--slam-correction', choices=SLAM_CORRECTIONS,
+                        help=f'Gyro Z と cuVSLAM 併用時の SLAM 補正方式（既定 {DEFAULT_SLAM_CORRECTION}）')
     parser.add_argument('--vgl-frequency', type=float, help='vgl 方式の照合頻度 [Hz]（既定1、0は初回成功後に手動）')
     parser.add_argument('--run-id', help='Web ジョブが指定する新規 run ID（日時付きまたは従来の32桁）')
     parser.add_argument('--rate', type=float, default=1., help='bag 再生倍率（0.05〜4）')
@@ -353,7 +354,7 @@ def main(argv=None):
                         help='型付き画像の発行通知・cuVSLAM 処理完了・地図照合の時刻を記録する')
     args = parser.parse_args(argv)
     if args.tracking == 'gyro_z' and args.map_correction_source == 'cuvslam':
-        args.slam_correction = args.slam_correction or 'legacy'
+        args.slam_correction = args.slam_correction or DEFAULT_SLAM_CORRECTION
     elif args.slam_correction is not None:
         parser.error('--slam-correction は --tracking gyro_z と --map-correction-source cuvslam の組み合わせでのみ指定できます')
     if args.gyro_bias_rad_s is not None and (args.tracking != 'gyro_z' or not math.isfinite(args.gyro_bias_rad_s)):

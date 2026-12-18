@@ -5,7 +5,7 @@ from pathlib import Path
 
 # 地図を使う Gyro Z ＋ cuVSLAM の起動と bag 検証で共通。
 SLAM_CORRECTIONS = ('legacy', 'A', 'B', 'C', 'D')
-DEFAULT_SLAM_CORRECTION = 'legacy'
+DEFAULT_SLAM_CORRECTION = 'C'
 
 
 def gyro_environment():

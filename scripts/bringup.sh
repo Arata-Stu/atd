@@ -18,7 +18,7 @@ usage() {
   --tracking gyro_z|visual  車体基準の 6DoF 追跡。gyro_z は左右 IR と車体 Z 軸の角速度、visual は左右 IR のみ
   --ground-constraint true|false  車体基準の地面拘束（既定 true）
   --fixed-map-poses true|false    地図使用時の gyro_z ＋ cuvslam で保存姿勢を固定（既定 true）
-  --slam-correction legacy|A|B|C|D  地図使用時の gyro_z ＋ cuvslam の補正反映条件（既定 legacy）
+  --slam-correction legacy|A|B|C|D  地図使用時の gyro_z ＋ cuvslam の補正反映条件（既定 C、2 cm または 0.2°）
   --gyro-bias-rad-s VALUE   gyro_z に指定する車体 Z 軸のバイアス [rad/s]。省略時はジャイロ受信開始から 1 秒間、車両を静止させてください
   ftg           左右IR・Depthで地図なしFTGの目標を計算（車両出力なし）
   ftg-depth     FTG評価＋Depth可視化（車両出力なし）

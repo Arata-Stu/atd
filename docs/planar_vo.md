@@ -59,10 +59,10 @@ Jetson の [追跡方式の選択](bringup.md#jetson-の追跡方式を選ぶ) �
 
 | `--slam-correction` | 反映条件 |
 |---|---|
-| `legacy`（既定） | 従来の 4×4 姿勢行列の相対比較 `isApprox(0.01f)` で一致しないとき |
+| `legacy` | 従来の 4×4 姿勢行列の相対比較 `isApprox(0.01f)` で一致しないとき |
 | `A` | 毎回 |
 | `B` | 1 cm 以上、または 0.1° 以上 |
-| `C` | 2 cm 以上、または 0.2° 以上 |
+| `C`（既定） | 2 cm 以上、または 0.2° 以上 |
 | `D` | 5 cm 以上、または 0.5° 以上 |
 
 B〜D は同じキーフレームの保持姿勢と最適化後の姿勢で、3 次元の並進距離と最短回転角を比較する。高さをゼロにする前の値を使うため、ピッチやロールの差だけでも反映される。両方がしきい値未満なら保持姿勢を引き続き使う。しきい値は補正開始の条件で、1 回の補正量には上限を設けていない。VO、初期位置合わせ、ループ照合と最適化は共通で、平滑化も加えない。
@@ -71,7 +71,7 @@ B〜D は同じキーフレームの保持姿勢と最適化後の姿勢で、3 
 atd replay --validate-map 7f-gyro-z --bag "$BAG" --rate 1
 ```
 
-`BAG` には `/data/record/rosbags` から見た対象 bag の相対パスを指定する。省略して対話的に選ぶときは `--bag "$BAG"` ごと外す。上の例では `legacy` を使う。検証結果の `report.json` には反映条件が `slam_correction`、保存姿勢の固定が `fixed_map_poses` として残る。比較時だけ `--slam-correction` で反映条件を指定する。`localization.launch.py` を直接使う場合も省略時は `legacy` になる。`--tracking visual` または `--map-correction-source vgl` と組み合わせる場合は指定できない。
+`BAG` には `/data/record/rosbags` から見た対象 bag の相対パスを指定する。省略して対話的に選ぶときは `--bag "$BAG"` ごと外す。上の例では `C` を使う。検証結果の `report.json` には反映条件が `slam_correction`、保存姿勢の固定が `fixed_map_poses` として残る。Jetson の地図走行、Web からの地図検証、`localization.launch.py` の直接起動でも既定は `C`。従来条件との比較には `atd bringup` または `atd replay` で `--slam-correction legacy`、ROS 2 の直接起動で `slam_correction:=legacy` を指定する。`--tracking visual` または `--map-correction-source vgl` と組み合わせる場合は指定できない。
 
 ## Notebook で VO 比較を実行する
 

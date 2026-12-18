@@ -291,7 +291,9 @@ class CompositionTests(unittest.TestCase):
                 self.assertNotIn('visual_slam/imu', dict(vgl.remappings))
                 self.assertTrue(gyro.parameters[0]['estimate_start_bias'])
                 self.assertTrue(gyro.parameters[0]['fixed_map_poses'])
-                self.assertEqual(gyro.parameters[0]['slam_correction'], 'legacy')
+                self.assertEqual(gyro.parameters[0]['slam_correction'], 'C')
+                _, legacy = launch['setup'](dict(gyro_context, slam_correction='legacy'))
+                self.assertEqual(legacy.composable_node_descriptions[0].parameters[0]['slam_correction'], 'legacy')
                 for mode in ('visual', 'gyro_z'):
                     options = dict(gyro_context, tracking=mode, ground_constraint='false',
                                    fixed_map_poses='false' if mode == 'gyro_z' else '')
@@ -301,7 +303,7 @@ class CompositionTests(unittest.TestCase):
                     self.assertFalse(params['enable_ground_constraint_in_slam'])
                     if mode == 'gyro_z':
                         self.assertFalse(params['fixed_map_poses'])
-                        self.assertEqual(params['slam_correction'], 'legacy')
+                        self.assertEqual(params['slam_correction'], 'C')
                     else:
                         self.assertNotIn('fixed_map_poses', params)
                 for args in (dict(tracking='visual'), dict(map_correction_source='vgl')):

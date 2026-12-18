@@ -74,7 +74,7 @@ RViz では cuVSLAM の直近の推定姿勢を橙の矢印で表示します。
 通常の再生は ROS domain 75（ATD_REPLAY_ROS_DOMAIN_ID で変更可能）、保存地図の検証は既定 95 です。
 保存地図の検証: atd replay --validate-map MAP_ID --bag BAG --rate 1 [--tracking gyro_z|visual] [--gyro-bias-rad-s VALUE] [--map-correction-source cuvslam|vgl] [--slam-correction legacy|A|B|C|D] [--rviz]
 gyro_z と cuvslam の組み合わせでは、--slam-correction で最適化結果を反映する条件を選択できます。
-既定の legacy は行列の相対比較、A は毎回、B は 1 cm または 0.1°、C は 2 cm または 0.2°、D は 5 cm または 0.5° です。
+既定の C は 2 cm または 0.2°、A は毎回、B は 1 cm または 0.1°、D は 5 cm または 0.5°、legacy は従来の行列の相対比較です。
 実車の保存地図検証では既定の gyro_z が左右 IR と車体 Z 軸の角速度を使い、visual は左右 IR のみを使います。
 gyro_z は車体 Z 軸のバイアス [rad/s] を指定しない場合、記録開始時の 1 秒間に車両が静止している必要があります。
 --select-map で保存地図を、--bag を省略すると別走行の bag を対話的に選びます。保存地図の検証は既定で等速です。

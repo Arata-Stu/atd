@@ -1,4 +1,8 @@
-import type { Cloud, GenerationSettings, Job, LineKind, MapDocument } from './types';
+import type { Cloud, DenseDepthSource, DepthSelection, GenerationSettings, Job, LineKind, MapDocument } from './types';
+
+export function depthOptions(source: DenseDepthSource, selection: DepthSelection): Record<string, string> {
+  return source === 'realsense' ? { depth_source: source, depth_selection: selection } : { depth_source: source };
+}
 
 export const DEFAULT_GENERATION_SETTINGS: GenerationSettings = {
   centerline_method: 'region', region_resolution: .02, centerline_max_points: 800,

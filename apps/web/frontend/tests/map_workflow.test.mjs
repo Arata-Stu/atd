@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { captureCloudNotes, completionUpdate, editingIssue, generationIssue, preparationJobs, restoredSettings } from '../src/map_workflow.ts';
+import { captureCloudNotes, completionUpdate, depthOptions, editingIssue, generationIssue, preparationJobs, restoredSettings } from '../src/map_workflow.ts';
 
 const blank = { id: 'course', title: 'course', revision: 2, frame: 'map', closed: true, left: [], right: [], custom: [], lines: {}, source: {} };
 const cloud = { points: [[0, 0, 0]], frame: 'map', source_count: 1, truncated: false };
@@ -86,4 +86,11 @@ test('direct landmarks work independently of VGL and never imply replay verifica
   const doc = { ...blank, source: { kind: 'nvidia_offline', pointcloud_status: 'ready', pointcloud_method: 'map_extractor' } };
   assert.equal(editingIssue(doc, { ...cloud, provenance }), '');
   assert.notEqual(editingIssue(doc, null), '');
+});
+
+test('D455 creation and downloads use the same selection, independent of FoundationStereo', () => {
+  for (const selection of ['cuvslam', 'motion_10cm_5deg', 'motion_5cm_2deg', 'all']) {
+    assert.deepEqual(depthOptions('realsense', selection), {depth_source: 'realsense', depth_selection: selection});
+    assert.deepEqual(depthOptions('foundationstereo', selection), {depth_source: 'foundationstereo'});
+  }
 });

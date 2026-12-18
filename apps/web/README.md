@@ -137,9 +137,18 @@ Notebook ホストで `atd gazebo bag --course odaiba --speed 3 --laps 2` を実
 5. **Occupancy Grid（任意）**: 右側の「05 Occupancy Grid（任意）」から、保存したステレオ画像と姿勢を使って FoundationStereo 深度推定と Nvblox のグリッド生成を実行する。地面合わせ前の `map` 座標のラスタを使用し、同じ処理で得た地面合わせ前のメッシュも `occupancy/` に保存する。生成後は Canvas 下部の「点群」「Occupancy Grid」を個別に切り替えられる。グリッドは既定で非表示で、手順 03 の編集開始・ライン生成の条件に含まれない。
 6. **NDT 用 3D 点群（任意）**。「05 Occupancy Grid」の下にある **Nvblox 統合距離 [m]** を指定して、「06 NDT 用 3D 点群」で作成する。既定は **4 m**。同じ設定は新規 Occupancy Grid にも使う。設定値と入力姿勢が一致する保存済みメッシュは再利用し、一致を確認できない場合は FoundationStereo と Nvblox で再構築する。
 
-   「NDT 地図の深度ソース」から、保存した左右画像を使う FoundationStereo（既定）または元 bag の記録済み RealSense D455 Depth を選ぶ。D455 版では `/camera/camera/depth/image_rect_raw`、対応する `/camera/camera/depth/camera_info`、光学フレーム間の `/tf_static` が必要。Depth を保存キーフレームに最大 10 ms の差で対応付け、静的 TF で左カメラの姿勢を Depth カメラの姿勢に変換して統合する。対応件数と最大時刻差はジョブログおよび D455 版のメタデータに記録する。
+   「NDT 地図の深度ソース」から、保存した左右画像を使う FoundationStereo（既定）または元 bag の記録済み RealSense D455 Depth を選ぶ。D455 版では `/camera/camera/depth/image_rect_raw`、対応する `/camera/camera/depth/camera_info`、光学フレーム間の `/tf_static` が必要。「NDT に使う Depth 画像」で次の選択方式を指定できる。cuVSLAM のキーフレームや VGL 地図は変更しない。
 
-   点群は地面合わせ前のメッシュから `map` 座標の XYZ PCD を作り、5 cm ボクセルで間引く。FoundationStereo の 4 m 版は `/data/results/maps/<id>/dense_pointcloud/pointcloud_map.pcd`、例えば 8 m 版は `/data/results/maps/<id>/dense_pointcloud_ranges/8m/pointcloud_map.pcd` に保存する。D455 の 4 m 版は `/data/results/maps/<id>/dense_pointcloud_realsense/4m/pointcloud_map.pcd` に保存する。ソースと距離を選ぶと、対応する PCD を作成・ダウンロードできる。各成果物の `metadata.json` に深度ソース、統合距離と点数を保存する。
+   | 選択方式 | 採用条件 | 保存先の例（統合距離 4 m） |
+   |---|---|---|
+   | A（D455 の既定） | 左 IR キーフレームごとに時刻差 10 ms 以内の最も近い有効画像 | `dense_pointcloud_realsense/4m/` |
+   | B | 直前の採用時から平面移動 10 cm 以上、またはヨー角の変化 5°以上 | `dense_pointcloud_realsense/4m-motion_10cm_5deg/` |
+   | C | 直前の採用時から平面移動 5 cm 以上、またはヨー角の変化 2°以上 | `dense_pointcloud_realsense/4m-motion_5cm_2deg/` |
+   | D | 姿勢を求められる全ての有効画像 | `dense_pointcloud_realsense/4m-all/` |
+
+   B〜D は保存地図の `nvidia/poses/keyframe_pose_optimized.tum` から Depth の撮影時刻の車体姿勢を取得する。時刻が一致しなければ前後の姿勢の間隔が 60 ms 以内のときだけ補間する。範囲外への外挿は行わない。左 IR の取り付け姿勢と静的 TF を使い、Depth カメラの姿勢に変換する。採用枚数の分母は、A ではキーフレーム数、B〜D では記録された Depth 枚数。D は保存する中間画像が多くなるため、作業用の空き容量を確認する。
+
+   点群は地面合わせ前のメッシュから `map` 座標の XYZ PCD を作り、5 cm ボクセルで間引く。保存先は `/data/results/maps/<id>/` 配下で、FoundationStereo の 4 m 版は `dense_pointcloud/`、例えば 8 m 版は `dense_pointcloud_ranges/8m/` を使う。ソース、選択方式、距離の組み合わせごとに `pointcloud_map.pcd` を保存し、画面からダウンロードできる。`metadata.json` に深度ソース、統合距離、点数、D455 の選択条件と対応結果を記録する。B〜D は姿勢の補間件数と軌跡の SHA-256 も記録する。
 
    遠い形状も取り込みたい場合は地図の統合距離を広げ、D455 入力を照合する距離は `atd replay ndt --max-depth` で別に指定する。既定は 4 m。統合距離を広げた地図と、入力を短距離に絞った照合を組み合わせられる。
 

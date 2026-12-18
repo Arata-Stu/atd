@@ -80,10 +80,16 @@ def test_realsense_jobs_use_recorded_depth_and_keep_foundationstereo_pcd(tmp_pat
         if args[0] == '/usr/bin/python3':
             assert ros and Path(args[1]).name == 'realsense_map_depth.py'
             assert args[2:4] == [str(bag), str(frames)]
-            assert args[5:] == ['camera_infra1_optical_frame', 'mcap']
+            assert args[5:7] == ['camera_infra1_optical_frame', 'mcap']
             run = Path(args[4])
             assert (run / 'poses' / 'keyframe_pose_optimized.tum').is_file()
-            atomic_json(run / 'realsense_depth.json', {'matched_keyframes': 3})
+            association = {'matched_keyframes': 3}
+            if queued['depth_selection'] == 'cuvslam':
+                assert not args[7:]
+            else:
+                assert args[7:] == [queued['depth_selection']]
+                association.update(selection=args[7], interpolated=1)
+            atomic_json(run / 'realsense_depth.json', association)
         else:
             assert args[-2:] == ['--steps_to_run', 'occupancy']
             assert not any('foundationstereo' in arg for arg in args)
@@ -101,6 +107,35 @@ def test_realsense_jobs_use_recorded_depth_and_keep_foundationstereo_pcd(tmp_pat
     assert client.get(route + '/file').content == b'foundationstereo'
     assert client.get(route + '/file', params={'depth_source': 'realsense'}).content.startswith(b'# .PCD')
     assert read_json(frames) == {'original': 'saved keyframes'}
+    assert client.get(route, params={'depth_selection': '../outside'}).status_code == 422
+    assert client.post(route, json={'revision': 1, 'depth_selection': 'all'}).status_code == 400
+    selection = {'depth_source': 'realsense', 'depth_selection': 'all'}
+    assert '最適化済み軌跡' in client.get(route, params=selection).json()['issue']
+    trajectory = nvidia / 'poses' / 'keyframe_pose_optimized.tum'
+    trajectory.write_text('1.0 0 0 0 0 0 0 1\n')
+    for mode in ('motion_10cm_5deg', 'motion_5cm_2deg', 'all'):
+        selection['depth_selection'] = mode
+        before = client.get(route, params=selection).json()
+        assert before['ready'] and not before['available_distances_m']
+        assert client.get(route + '/file', params=selection).status_code == 404
+        assert client.post(route, json={'revision': 1, **selection}).status_code == 200
+        assert queued['depth_selection'] == mode
+        worker.execute(store, task, 'dense_pointcloud', queued)
+        status = client.get(route, params=selection).json()
+        assert status['available_distances_m'] == [4.]
+        assert status['cloud']['depth_association']['selection'] == status['cloud']['depth_selection'] == mode
+        assert status['cloud']['trajectory_sha256'] == sha256(trajectory.read_bytes()).hexdigest()
+        variant = folder / 'dense_pointcloud_realsense' / ('4m-' + mode) / occupancy.PCD
+        assert client.get(route + '/file', params=selection).content == variant.read_bytes()
+        assert client.post(route, json={'revision': 1, **selection}).status_code == 400
+        assert client.get(route, params={**selection, 'integration_distance_m': 8}).json()['ready']
+    assert client.get(route + '/file').content == b'foundationstereo'
+    # Existing A metadata without the new field remains readable.
+    old = folder / 'dense_pointcloud_realsense/4m/metadata.json'
+    doc = read_json(old)
+    doc.pop('depth_selection')
+    atomic_json(old, doc)
+    assert client.get(route, params={'depth_source': 'realsense'}).json()['cloud'] == doc
 
 
 def test_nvblox_ascii_mesh_keeps_surface_vertices_in_metric_voxels(tmp_path):

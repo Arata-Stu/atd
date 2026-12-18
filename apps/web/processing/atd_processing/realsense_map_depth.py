@@ -1,4 +1,4 @@
-"""Prepare recorded D455 keyframe depth for Isaac ROS 5.0's offline fuser."""
+"""Prepare recorded D455 depth for Isaac ROS 5.0's offline fuser."""
 from bisect import bisect_left, bisect_right
 import json
 import math
@@ -125,24 +125,110 @@ def depth_mm(image, camera):
     return np.rint(np.where(valid, pixels, 0.) * 1000.).astype(np.uint16)
 
 
-def stage_depth(frames, images, camera_infos, depth_to_left, rectified, depths, *, imwrite, rodrigues):
-    """Write the closest usable capture per keyframe without buffering the bag."""
+# 最後に採用した車体姿勢からの平面移動量 [m] または向きの変化 [deg]。
+MOTION_LIMITS = {'motion_10cm_5deg': (.10, 5.), 'motion_5cm_2deg': (.05, 2.), 'all': (0., 0.)}
+MAX_POSE_INTERVAL_NS = 60_000_000
+
+
+def read_trajectory(path):
+    """Read optimized world_from_base poses without rounding epoch timestamps to float."""
+    stamps, poses = [], []
+    with path.open(encoding='utf-8') as stream:
+        for line in stream:
+            if not line.strip() or line.lstrip().startswith('#'):
+                continue
+            time, *fields = line.split()
+            sec, _, ns = time.partition('.')
+            if not sec.isdigit() or len(ns) > 9 or (ns and not ns.isdigit()) or len(fields) != 7:
+                raise ValueError('最適化済み姿勢の TUM 形式が不正です')
+            stamp = int(sec) * 1_000_000_000 + int(ns.ljust(9, '0'))
+            if stamp <= 0 or (stamps and stamp <= stamps[-1]):
+                raise ValueError('最適化済み姿勢の時刻が昇順ではありません')
+            values = np.asarray(fields, dtype=np.float64)
+            norm = np.linalg.norm(values[3:])
+            if not np.isfinite(values).all() or abs(norm - 1.) > .01:
+                raise ValueError('最適化済み姿勢の位置または回転が不正です')
+            stamps.append(stamp)
+            poses.append(rigid_matrix(*values[:3], *(values[3:] / norm)))
+    if not stamps:
+        raise ValueError('最適化済み姿勢が空です')
+    return stamps, poses
+
+
+def _base_at(trajectory, stamp, rodrigues):
+    stamps, poses = trajectory
+    i = bisect_left(stamps, stamp)
+    if i < len(stamps) and stamps[i] == stamp:
+        return poses[i], 0
+    if i == 0 or i == len(stamps):
+        return None
+    span = stamps[i] - stamps[i - 1]
+    if span > MAX_POSE_INTERVAL_NS:
+        return None
+    fraction = (stamp - stamps[i - 1]) / span
+    before, after = poses[i - 1], poses[i]
+    # Interpolate translation and follow the shortest relative rotation on SO(3).
+    transform = np.eye(4)
+    transform[:3, 3] = before[:3, 3] + fraction * (after[:3, 3] - before[:3, 3])
+    delta = rodrigues(before[:3, :3].T @ after[:3, :3])[0].ravel()
+    transform[:3, :3] = before[:3, :3] @ rodrigues(delta * fraction)[0]
+    return transform, min(stamp - stamps[i - 1], stamps[i] - stamp)
+
+
+def _enough_motion(previous, current, limits):
+    if previous is None:
+        return True
+    distance, angle = limits
+    if math.hypot(*(current[:2, 3] - previous[:2, 3])) >= distance:
+        return True
+    yaw = math.atan2(current[1, 0], current[0, 0])
+    old = math.atan2(previous[1, 0], previous[0, 0])
+    return abs(math.remainder(yaw - old, math.tau)) >= math.radians(angle)
+
+
+def stage_depth(frames, images, camera_infos, depth_to_left, rectified, depths, *, imwrite,
+                rodrigues, selection='cuvslam', trajectory=None):
+    """Stream either nearest captures for saved keyframes or independent NDT views."""
+    independent = selection != 'cuvslam'
+    if independent:
+        if selection not in MOTION_LIMITS or trajectory is None:
+            raise ValueError('NDT 用の選択方式と最適化済み姿勢を確認してください')
+        sensor = frames[0][2]
+        if any(f[2] != sensor for f in frames):
+            raise ValueError('左 IR のセンサー設定が途中で変わっています')
+        left_to_base = _pose_matrix(sensor['sensor_to_vehicle_transform'], rodrigues)
     for folder in (rectified, depths):
         (folder / DEPTH_SENSOR).mkdir()
     frame_stamps = [frame[0] for frame in frames]
     info_stamps = sorted(camera_infos)
     best, cameras, profiles = {}, {}, {}
+    previous, last_stamp, total = None, 0, 0
     for image in images:
+        total += 1
         stamp = stamp_ns(image.header)
-        start = bisect_left(frame_stamps, stamp - MAX_OFFSET_NS)
-        end = bisect_right(frame_stamps, stamp + MAX_OFFSET_NS)
-        candidates = [(abs(stamp - frame_stamps[i]), i) for i in range(start, end)
-                      if i not in best or abs(stamp - frame_stamps[i]) < best[i][0]]
-        if stamp <= 0 or not candidates:
-            continue
         info_index = bisect_right(info_stamps, stamp) - 1
-        if info_index < 0:
+        if stamp <= 0 or info_index < 0:
             continue
+        if independent:
+            if stamp < last_stamp:
+                raise ValueError('Depth の画像時刻が逆転しています')
+            if stamp == last_stamp:
+                continue
+            last_stamp = stamp
+            pose = _base_at(trajectory, stamp, rodrigues)
+            if pose is None:
+                continue
+            base, delta = pose
+            if not _enough_motion(previous, base, MOTION_LIMITS[selection]):
+                continue
+            candidates = [(delta, len(best))]
+        else:
+            start = bisect_left(frame_stamps, stamp - MAX_OFFSET_NS)
+            end = bisect_right(frame_stamps, stamp + MAX_OFFSET_NS)
+            candidates = [(abs(stamp - frame_stamps[i]), i) for i in range(start, end)
+                          if i not in best or abs(stamp - frame_stamps[i]) < best[i][0]]
+            if not candidates:
+                continue
         camera = camera_infos[info_stamps[info_index]]
         depth = depth_mm(image, camera)
         if not depth.any():
@@ -152,7 +238,13 @@ def stage_depth(frames, images, camera_infos, depth_to_left, rectified, depths, 
         camera_id = profiles[camera]
         tf = depth_to_left(camera[0])
         for delta, i in candidates:
-            _, left_pose, left_sensor = frames[i]
+            if independent:
+                world_from_left = base @ left_to_base
+                previous = base
+                left_sensor = sensor
+            else:
+                _, left_pose, left_sensor = frames[i]
+                world_from_left = _pose_matrix(left_pose, rodrigues)
             name = f'{DEPTH_SENSOR}/{i:010d}.png'
             # fuse_cusfm expects an image for the color layer; the exported PCD is XYZ.
             if not imwrite(str(depths / name), depth) or not imwrite(
@@ -167,14 +259,19 @@ def stage_depth(frames, images, camera_infos, depth_to_left, rectified, depths, 
                                                 projection_matrix=dict(data=camera[3])))
             best[i] = (delta, dict(timestamp_microseconds=str(stamp // 1000),
                                    image_name=name, camera_params_id=camera_id,
-                                   camera_to_world=_pose_json(_pose_matrix(left_pose, rodrigues) @ tf, rodrigues)))
+                                   camera_to_world=_pose_json(world_from_left @ tf, rodrigues)))
+    if not best and independent:
+        raise ValueError('最適化済み姿勢に対応する有効な Depth がありません')
     if not best:
         raise ValueError('元 bag の D455 Depth と保存姿勢を 10 ms 以内で対応づけられません')
     metadata = dict(keyframes_metadata=[best[i][1] for i in sorted(best)],
                     camera_params_id_to_camera_params=cameras)
     (rectified / 'frames_meta.json').write_text(json.dumps(metadata, allow_nan=False), encoding='utf-8')
-    return dict(keyframes=len(frames), matched_keyframes=len(best),
-                max_timestamp_offset_ms=max(delta for delta, _ in best.values()) / 1e6)
+    report = dict(keyframes=total if independent else len(frames), matched_keyframes=len(best),
+                  max_timestamp_offset_ms=max(delta for delta, _ in best.values()) / 1e6)
+    if independent:
+        report.update(selection=selection, interpolated=sum(delta > 0 for delta, _ in best.values()))
+    return report
 
 
 def depth_inputs(bag, left_frame, storage):
@@ -233,24 +330,28 @@ def depth_inputs(bag, left_frame, storage):
     return (image for _, image in messages({DEPTH_TOPIC: Image})), camera_infos, depth_to_left
 
 
-def run(bag, frames_path, output, left_frame, storage):
+def run(bag, frames_path, output, left_frame, storage, selection='cuvslam'):
     import cv2
     frames = read_keyframes(frames_path)
+    trajectory = None
+    if selection != 'cuvslam':
+        trajectory = read_trajectory(output / 'poses/keyframe_pose_optimized.tum')
     images, camera_infos, depth_to_left = depth_inputs(bag, left_frame, storage)
     rectified, depths = (output / 'map_frames' / name for name in ('rectified', 'depth'))
     rectified.mkdir(parents=True)
     depths.mkdir()
     report = stage_depth(frames, images,
                          camera_infos, depth_to_left, rectified, depths,
-                         imwrite=cv2.imwrite, rodrigues=cv2.Rodrigues)
+                         imwrite=cv2.imwrite, rodrigues=cv2.Rodrigues,
+                         selection=selection, trajectory=trajectory)
     (output / 'realsense_depth.json').write_text(json.dumps(report), encoding='utf-8')
     print(f'D455 Depth を対応付けました {report["matched_keyframes"]}/{report["keyframes"]} 枚'
           f' · 最大時刻差 {report["max_timestamp_offset_ms"]:.3f} ms', flush=True)
 
 
 if __name__ == '__main__':
-    bag, metadata, output, left_frame, storage = sys.argv[1:]
+    bag, metadata, output, left_frame, storage, *options = sys.argv[1:]
     try:
-        run(Path(bag), Path(metadata), Path(output), left_frame, storage)
+        run(Path(bag), Path(metadata), Path(output), left_frame, storage, *options)
     except (OSError, ValueError, KeyError, TypeError, RuntimeError) as error:
         raise SystemExit(f'D455 地図入力: {error}') from error

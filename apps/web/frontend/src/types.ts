@@ -29,10 +29,11 @@ export interface OccupancyOverlay {
 }
 export interface OccupancyStatus { ready: boolean; overlay: OccupancyOverlay | null; issue?: string }
 export type DenseDepthSource = 'foundationstereo' | 'realsense';
+export type DepthSelection = 'cuvslam' | 'motion_10cm_5deg' | 'motion_5cm_2deg' | 'all';
 export interface DensePointCloudStatus {
   ready: boolean; issue?: string;
   cloud: {point_count: number; voxel_size_m: number; integration_distance_m?: number;
-    depth_association?: {matched_keyframes: number; keyframes: number; max_timestamp_offset_ms: number}} | null;
+    depth_association?: {matched_keyframes: number; keyframes: number; max_timestamp_offset_ms: number; interpolated?: number}} | null;
   reuse_occupancy_mesh?: boolean;
   available_distances_m?: number[];
 }

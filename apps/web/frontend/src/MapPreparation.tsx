@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
-import type { Bag, CaptureOptions, DenseDepthSource, DensePointCloudStatus, Job, MapDocument, OccupancyStatus } from './types';
+import type { Bag, CaptureOptions, DenseDepthSource, DensePointCloudStatus, DepthSelection, Job, MapDocument, OccupancyStatus } from './types';
+import { depthOptions } from './map_workflow';
 import { STATUS } from './job_status';
 import { Field, Icon, Modal } from './ui';
 
@@ -35,13 +36,15 @@ interface PreparationProps {
   occupancy: OccupancyStatus | null; onOccupancy: () => void;
   densePointCloud: DensePointCloudStatus | null; onDensePointCloud: () => void;
   denseDepthSource: DenseDepthSource; onDenseDepthSource: (source: DenseDepthSource) => void;
+  depthSelection: DepthSelection; onDepthSelection: (selection: DepthSelection) => void;
   integrationDistance: number | null; integrationDistanceText: string; availableDistances: number[];
   onIntegrationDistance: (value: string) => void;
   onBuild: () => void; onVgl: () => void; onCapture: () => void; onLandmarks: () => void; onEdit: () => void; onRefresh: () => void;
 }
 export function PreparationPanel({ doc, options, loading, error, pointcloudReady, dirty, busy, stageJob, offlineJob,
   occupancy, onOccupancy, densePointCloud, onDensePointCloud, integrationDistance, integrationDistanceText,
-  denseDepthSource, onDenseDepthSource, availableDistances, onIntegrationDistance, onBuild, onVgl, onCapture, onLandmarks, onEdit, onRefresh }: PreparationProps) {
+  denseDepthSource, onDenseDepthSource, depthSelection, onDepthSelection, availableDistances, onIntegrationDistance,
+  onBuild, onVgl, onCapture, onLandmarks, onEdit, onRefresh }: PreparationProps) {
   const workLocked = busy || !!offlineJob;
   const vglReady = options?.vgl_ready === true;
   const checked = !!options && !loading && !error;
@@ -56,6 +59,9 @@ export function PreparationPanel({ doc, options, loading, error, pointcloudReady
   const hdmapState = !pointcloudReady ? 'blocked' : hasEdits && !dirty ? 'complete' : 'ready';
   const pcd = densePointCloud?.cloud;
   const association = pcd?.depth_association;
+  const downloadQuery = pcd && integrationDistance !== null ? new URLSearchParams({
+    integration_distance_m: String(integrationDistance), ...depthOptions(denseDepthSource, depthSelection),
+  }) : null;
 
   return <section className="property-section preparation-panel" aria-label="地図を編集する準備">
     <div className="section-top"><h3>地図を編集する準備</h3>{doc && <button className="icon-button"
@@ -106,16 +112,31 @@ export function PreparationPanel({ doc, options, loading, error, pointcloudReady
         job={stageJob?.action === 'dense_pointcloud' ? stageJob : undefined}
         action={pcd ? undefined : '3D 点群を作成'} onAction={onDensePointCloud}
         disabled={workLocked || !densePointCloud?.ready || integrationDistance === null}
-        downloadHref={pcd && doc && integrationDistance !== null ? `/api/maps/${encodeURIComponent(doc.id)}/dense-pointcloud/file?${new URLSearchParams({ integration_distance_m: String(integrationDistance), depth_source: denseDepthSource })}` : undefined}
-        controls={doc && <Field label="NDT 地図の深度ソース">
-          <select value={denseDepthSource} disabled={workLocked}
-            onChange={event => onDenseDepthSource(event.target.value === 'realsense' ? 'realsense' : 'foundationstereo')}>
-            <option value="foundationstereo">FoundationStereo（保存した左右画像）</option>
-            <option value="realsense">RealSense D455（記録済み Depth）</option>
-          </select>
-        </Field>}
+        downloadHref={doc && downloadQuery ? `/api/maps/${encodeURIComponent(doc.id)}/dense-pointcloud/file?${downloadQuery}` : undefined}
+        controls={doc && <>
+          <Field label="NDT 地図の深度ソース">
+            <select value={denseDepthSource} disabled={workLocked}
+              onChange={event => onDenseDepthSource(event.target.value === 'realsense' ? 'realsense' : 'foundationstereo')}>
+              <option value="foundationstereo">FoundationStereo（保存した左右画像）</option>
+              <option value="realsense">RealSense D455（記録済み Depth）</option>
+            </select>
+          </Field>
+          {denseDepthSource === 'realsense' && <Field label="NDT に使う Depth 画像"
+            hint={depthSelection === 'cuvslam' ? 'キーフレームと時刻差 10 ms 以内の画像を使います。'
+              : depthSelection === 'all' ? '最適化済み姿勢が得られる全画像を処理します。時間と空き容量が必要です。'
+              : '直前に採用した画像からの移動距離か旋回角が基準に達した画像を使います。'}>
+            <select value={depthSelection} disabled={workLocked}
+              onChange={event => onDepthSelection(event.target.value as DepthSelection)}>
+              <option value="cuvslam">A · cuVSLAM キーフレーム</option>
+              <option value="motion_10cm_5deg">B · 10 cm または 5°</option>
+              <option value="motion_5cm_2deg">C · 5 cm または 2°</option>
+              <option value="all">D · 有効な全画像</option>
+            </select>
+          </Field>}
+        </>}
         detail={pcd ? `${pcd.point_count.toLocaleString()} 点 · ボクセル ${pcd.voxel_size_m} m · 統合距離 ${pcd.integration_distance_m === undefined ? '記録なし' : `${pcd.integration_distance_m} m`}`
-          + (association ? ` · Depth 対応 ${association.matched_keyframes}/${association.keyframes} 枚` : '')
+          + (association ? ` · ${depthSelection === 'cuvslam' ? 'キーフレーム対応' : 'Depth 採用'} ${association.matched_keyframes.toLocaleString()}/${association.keyframes.toLocaleString()} 枚` : '')
+          + (association?.interpolated ? ' · 姿勢補間 ' + association.interpolated + ' 枚' : '')
           : densePointCloud?.issue || (densePointCloud?.reuse_occupancy_mesh
             ? 'Occupancy Grid 作成時のメッシュを XYZ の PCD に変換します。'
             : denseDepthSource === 'realsense'

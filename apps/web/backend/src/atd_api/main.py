@@ -92,6 +92,7 @@ class Reconstruction(MapRevision):
 
 class DenseReconstruction(Reconstruction):
     depth_source: occupancy.DepthSource = occupancy.DEFAULT_DEPTH_SOURCE
+    depth_selection: occupancy.DepthSelection = occupancy.DEFAULT_DEPTH_SELECTION
 
 
 class CalibrationRun(Strict):
@@ -367,21 +368,24 @@ def create_app(record_root=None, result_root=None, static_dir=None):
 
     @app.get('/api/maps/{key}/dense-pointcloud')
     def dense_pointcloud_status(key: str, depth_source: occupancy.DepthSource = occupancy.DEFAULT_DEPTH_SOURCE,
+                                depth_selection: occupancy.DepthSelection = occupancy.DEFAULT_DEPTH_SELECTION,
                                 integration_distance_m: float = Query(
             occupancy.DEFAULT_INTEGRATION_DISTANCE_M, gt=0, allow_inf_nan=False)):
-        return occupancy.dense_status(store, key, integration_distance_m, depth_source)
+        return occupancy.dense_status(store, key, integration_distance_m, depth_source, depth_selection)
 
     @app.post('/api/maps/{key}/dense-pointcloud')
     def dense_pointcloud_generate(key: str, body: DenseReconstruction):
-        payload = occupancy.dense_payload(store, key, body.revision, body.integration_distance_m, body.depth_source)
+        payload = occupancy.dense_payload(store, key, body.revision, body.integration_distance_m,
+                                          body.depth_source, body.depth_selection)
         return jobs.start('dense_pointcloud', payload, ['map:' + key, f'ros-domain:{occupancy.DOMAIN}', 'offline-mapping'],
                           'NDT 用 3D 点群を作成: ' + key)
 
     @app.get('/api/maps/{key}/dense-pointcloud/file')
     def dense_pointcloud_file(key: str, depth_source: occupancy.DepthSource = occupancy.DEFAULT_DEPTH_SOURCE,
+                              depth_selection: occupancy.DepthSelection = occupancy.DEFAULT_DEPTH_SELECTION,
                               integration_distance_m: float = Query(
             occupancy.DEFAULT_INTEGRATION_DISTANCE_M, gt=0, allow_inf_nan=False)):
-        saved = occupancy.dense_assets(store.folder(key), integration_distance_m, depth_source)
+        saved = occupancy.dense_assets(store.folder(key), integration_distance_m, depth_source, depth_selection)
         if saved is None:
             raise HTTPException(status_code=404, detail='3D 点群地図は未作成です')
         return FileResponse(saved[1], media_type='application/octet-stream', filename=occupancy.PCD)

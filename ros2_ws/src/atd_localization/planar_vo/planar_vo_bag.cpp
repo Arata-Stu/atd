@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <future>
@@ -16,6 +17,8 @@
 #include "bag_input.hpp"
 #include "ground_constraint.hpp"
 #include "landmark_frames.hpp"
+#include "mapping_distance.hpp"
+#include "mapping_yaw.hpp"
 #include "stereo_vo.hpp"
 #include "cuvslam/cuvslam2.h"
 #include "cuvslam/cuvslam2_internal.h"
@@ -208,7 +211,7 @@ public:
     slam_ = std::make_unique<cuvslam::Slam>(slam_rig(frame), vo.GetPrimaryCameras(), config);
   }
 
-  void update(
+  bool update(
     const Odometry & vo, const Frame & frame, const Row & row,
     const cuvslam::Pose & odom, const cuvslam::Pose * ground, bool solved)
   {
@@ -239,6 +242,7 @@ public:
     const auto pose = ok ? atd_vo::slam_to_base(slam_->GetPose()) : cuvslam::Pose{};
     current_.write(row, ok ? &pose : nullptr, true);
     frames_.push_back({row, ok, state.keyframe, loop, ms});
+    return state.keyframe;
   }
 
   void finish()
@@ -295,6 +299,7 @@ int run(int argc, char ** argv)
   bool ground = false;
   bool planar = true;
   double sigma = .01;
+  std::optional<double> yaw_degrees, distance_m;
   for (int i = 1; i < argc; i += 2) {
     const std::string key = argv[i];
     if (i + 1 >= argc) {throw std::invalid_argument("引数に値が必要です: " + key);}
@@ -314,6 +319,8 @@ int run(int argc, char ** argv)
     else if (key == "--bias-rad-s") {options.bias_rad_s = number(value);}
     else if (key == "--bias-x-rad-s") {options.bias_x_rad_s = number(value);}
     else if (key == "--bias-y-rad-s") {options.bias_y_rad_s = number(value);}
+    else if (key == "--mapping-kf-distance-m") {distance_m = number(value);}
+    else if (key == "--mapping-kf-yaw-deg") {yaw_degrees = number(value);}
     else if (key == "--gyro-topic") {options.gyro_topic = value;}
     else if (key == "--gyro-axes" && (value == "xyz" || value == "z")) {
       options.gyro_xyz = value == "xyz";
@@ -341,6 +348,21 @@ int run(int argc, char ** argv)
   if (save_frames && !map) {
     throw std::invalid_argument("--save-frames true には --slam planar が必要です");
   }
+  if (map && !yaw_degrees) {
+    if (const auto * env = std::getenv("ATD_MAPPING_KF_YAW_DEG")) {yaw_degrees = number(env);}
+  }
+  if (map && !distance_m) {
+    if (const auto * env = std::getenv("ATD_MAPPING_KF_DISTANCE_M")) {distance_m = number(env);}
+  }
+  if (!map && distance_m) {
+    throw std::invalid_argument("--mapping-kf-distance-m requires --slam planar");
+  }
+  if (!map && yaw_degrees) {
+    throw std::invalid_argument("--mapping-kf-yaw-deg requires --slam planar");
+  }
+  atd_vo::MappingYaw mapping_yaw(yaw_degrees.value_or(0.));
+  atd_vo::MappingDistance mapping_distance(distance_m.value_or(0.));
+  size_t yaw_requests = 0, distance_requests = 0, both_requests = 0;
   options.require_d455_frames = save_frames;
   Trajectory result, raw;
   result.open(output, !planar, planar || ground);
@@ -377,6 +399,15 @@ int run(int argc, char ** argv)
         tuning.vo_delta_pitch = frame.gyro_delta_xyz.value().y();
       }
     }
+    // A disengaged override leaves cuVSLAM's own keyframe selector active.
+    const bool force_yaw = map && previous_valid && mapping_yaw.request(frame.gyro_delta_rad);
+    const bool force_distance = map && previous_valid && mapping_distance.request(frame.stamp_ns);
+    if (force_yaw || force_distance) {
+      tuning.kf_override_frame_selection = true;
+      yaw_requests += force_yaw;
+      distance_requests += force_distance;
+      both_requests += force_yaw && force_distance;
+    }
     const auto start = Clock::now();
     const auto estimate = odometry->Track(images, {}, {}, &tuning);
     const double ms = std::chrono::duration<double, std::milli>(Clock::now() - start).count();
@@ -403,7 +434,15 @@ int run(int argc, char ** argv)
       const auto & raw_pose = estimate.world_from_rig->pose;
       // 初期化中の姿勢を出力する際も、従来の VO 積分器の状態を変えない。
       if (ground && !ok) {projected = atd_vo::GroundTrack{}.update(raw_pose);}
-      slam->update(*odometry, frame, row, raw_pose, ground ? &projected : nullptr, ok);
+      const bool keyframe = slam->update(
+        *odometry, frame, row, raw_pose, ground ? &projected : nullptr, ok);
+      const auto & vehicle = ground ? projected : raw_pose;
+      mapping_distance.observe(frame.stamp_ns, vehicle.translation[0], vehicle.translation[1], keyframe);
+      if (yaw_degrees.value_or(0.) > 0.) {
+        const auto & r = vehicle.rotation;
+        const auto rotation = Eigen::Quaterniond(r[3], r[0], r[1], r[2]).normalized().toRotationMatrix();
+        mapping_yaw.observe(std::atan2(rotation(1, 0), rotation(0, 0)), keyframe);
+      }
     }
     previous_valid = ok;
     solved += ok;
@@ -417,6 +456,10 @@ int run(int argc, char ** argv)
     if (options.gyro && !used) {
       throw std::runtime_error("ジャイロを一度も適用できませんでした。トピックと画像との時刻差を確認してください");
     }
+    std::clog << "mapping_kf_yaw_deg=" << yaw_degrees.value_or(0.)
+              << " yaw_requests=" << yaw_requests
+              << " mapping_kf_distance_m=" << distance_m.value_or(0.)
+              << " distance_requests=" << distance_requests << " both_requests=" << both_requests << '\n';
     slam->finish();
   }
   std::clog << "frames=" << n << " solved=" << solved << " gyro_used=" << used

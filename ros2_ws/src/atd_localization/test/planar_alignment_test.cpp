@@ -1,3 +1,5 @@
+#include "../planar_vo/mapping_distance.hpp"
+#include "../planar_vo/mapping_yaw.hpp"
 #include "../planar_vo/sample_alignment.hpp"
 
 #include <cmath>
@@ -11,11 +13,88 @@ void check(bool ok, const char * reason)
 {
   if (!ok) {throw std::runtime_error(reason);}
 }
+
+void check_mapping_distance()
+{
+  using atd_vo::MappingDistance;
+  MappingDistance off(0.);
+  off.observe(1, 0., 0., true);
+  off.observe(2, 3., 4., false);
+  check(!off.request(3), "0 m で距離条件を無効化");
+
+  MappingDistance distance(.5);
+  check(!distance.request(1), "基準がない間は自動選択");
+  distance.observe(10, 4., -3., true);
+  check(!distance.request(20), "初期化直後に加速を仮定しない");
+  distance.observe(20, 4., -3.25, false);
+  check(!distance.request(29) && distance.request(30), "画像間隔に応じて予測し閾値で選択");
+  distance.observe(30, 4., -3.5, true);
+  check(!distance.request(40), "直前の距離採用で基準更新");
+  distance.observe(40, 4., -3.625, true);
+  check(!distance.request(200), "通常採用でも基準更新し長い欠測では外挿を制限");
+  distance.observe(50, 4., -3.375, false);
+  check(distance.request(60), "逆方向でも距離で採用");
+  distance.observe(60, 4., -3.625, false);
+  check(!distance.request(70), "累積走行距離ではなく前回の採用位置から測る");
+
+  MappingDistance diagonal(5.);
+  diagonal.observe(1, 0., 0., true);
+  diagonal.observe(2, -1.5, 2., false);
+  check(diagonal.request(3), "XY 平面距離を使う");
+  for (double invalid : {-1., std::numeric_limits<double>::infinity(),
+      std::numeric_limits<double>::quiet_NaN()})
+  {
+    try {
+      (void)MappingDistance(invalid);
+      check(false, "無効な距離を拒否");
+    } catch (const std::invalid_argument &) {}
+  }
+  try {
+    diagonal.observe(2, 0., 0., true);
+  } catch (const std::runtime_error &) {return;}
+  throw std::logic_error("重複タイムスタンプを受理");
+}
+
+void check_mapping_yaw()
+{
+  using atd_vo::MappingYaw;
+  const double deg = std::acos(-1.) / 180.;
+  MappingYaw disabled(0.);
+  disabled.observe(0., true);
+  check(!disabled.request(90. * deg), "0 度で追加を無効化");
+
+  MappingYaw yaw(5.);
+  check(!yaw.request(8. * deg), "最初のキーフレームは自動選択");
+  yaw.observe(0., true);
+  check(yaw.request(5. * deg) && yaw.request(-5. * deg), "左右とも閾値ちょうどで採用");
+  yaw.observe(4. * deg, false);
+  check(!yaw.request(-2. * deg), "切り返しは符号付きで予測");
+  check(!yaw.request({}), "ジャイロ欠測時は直前の VO 方位だけで判定");
+  check(yaw.request(2. * deg), "直前の VO と最新区間のジャイロを合成");
+  yaw.observe(6. * deg, true);
+  check(!yaw.request(2. * deg), "強制採用された視点から再開");
+  yaw.observe(8. * deg, true);
+  check(!yaw.request(4. * deg), "通常のキーフレームでも基準を更新");
+  yaw.observe(14. * deg, false);
+  check(yaw.request({}), "ジャイロ欠測時も VO で閾値に到達");
+
+  yaw.observe(179. * deg, true);
+  yaw.observe(-179. * deg, false);
+  check(!yaw.request({}) && yaw.request(4. * deg), "±180 度をまたぐときも最短角を使う");
+  for (double invalid : {-1., 181., std::numeric_limits<double>::quiet_NaN()}) {
+    try {
+      (void)MappingYaw(invalid);
+      check(false, "無効な閾値を拒否");
+    } catch (const std::invalid_argument &) {}
+  }
+}
 }  // namespace
 
 int main()
 {
   using namespace atd_vo;
+  check_mapping_yaw();
+  check_mapping_distance();
   check(stereo_match(20, 20, {}, false) == Match::pair, "同時刻");
   check(stereo_match(20, 21, {}, false) == Match::wait, "先行画像の次を待つ");
   check(stereo_match(20, 999'999 + 20, {}, true) == Match::pair, "末尾の有効な対");

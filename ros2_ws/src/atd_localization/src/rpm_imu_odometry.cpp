@@ -1,5 +1,6 @@
 #include "atd_monitoring/monitor.hpp"
 #include "rpm_imu_filter.hpp"
+#include "rpm_gyro_bias.hpp"
 #include <algorithm>
 #include <Eigen/Geometry>
 #include <cstdint>
@@ -25,10 +26,9 @@ class RpmImuOdometry : public rclcpp::Node
   using Imu = sensor_msgs::msg::Imu;
   using Speed = geometry_msgs::msg::TwistStamped;
   using Odom = nav_msgs::msg::Odometry;
-  struct Gyro {int64_t time; double rate;};
-  struct Wheel {int64_t time; uint64_t board; uint32_t edges; std::string session;};
+  struct Pending {SpeedInterval interval; bool publish;};
+  struct Wheel {int64_t time; uint64_t board; uint32_t edges; std::string session; bool seen;};
   static constexpr int64_t max_gap = 200000000;
-  static constexpr int64_t gyro_gap = 30000000;
 
 public:
   explicit RpmImuOdometry(const rclcpp::NodeOptions & options)
@@ -37,6 +37,10 @@ public:
         get_node_logging_interface(), get_node_parameters_interface(), get_node_topics_interface()), false)
   {
     const auto model_topic = declare_parameter<std::string>("model_speed_topic", "");
+    calibrate_ = declare_parameter<bool>("startup_gyro_bias", true) && model_topic.empty();
+    if (calibrate_) {
+      RCLCPP_INFO(get_logger(), "RPM EKF: waiting for 1 s at rest to calibrate gyro Z");
+    }
     speed_sd_ = positive("speed_std_mps", 0.10);
     gyro_sd_ = positive("gyro_std_rps", 0.03);
     speed_walk_ = positive("speed_walk", 2.);
@@ -81,6 +85,7 @@ private:
 
   void reset_segment()
   {
+    startup_bias_.reset_window();
     filter_ = RpmImuFilter();
     frame_.clear();
   }
@@ -93,9 +98,9 @@ private:
     try {
       auto q = buffer_.lookupTransform("base_link", msg.header.frame_id, tf2::TimePointZero).transform.rotation;
       const auto & v = msg.angular_velocity;
-      const double rate = (Eigen::Quaterniond(q.w, q.x, q.y, q.z) *
-        Eigen::Vector3d(v.x, v.y, v.z)).z();
-      if (!std::isfinite(rate)) {return;}
+      const Eigen::Vector3d rate = Eigen::Quaterniond(q.w, q.x, q.y, q.z) *
+        Eigen::Vector3d(v.x, v.y, v.z);
+      if (!rate.allFinite()) {return;}
       if (!gyro_.empty() && t <= gyro_.back().time) {return;}
       gyro_.push_back({t, rate});
       while (gyro_.size() > 1024) {gyro_.pop_front();}
@@ -111,8 +116,10 @@ private:
       RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 5000, "RPM calibration Pico serial mismatch");
       return;
     }
-    Wheel w{rclcpp::Time(msg.header.stamp).nanoseconds(), msg.board_us, msg.rpm_edges, msg.instance_id};
-    if (w.time <= 0 || w.session.empty() || !msg.rpm_seen) {return;}
+    Wheel w{rclcpp::Time(msg.header.stamp).nanoseconds(), msg.board_us, msg.rpm_edges, msg.instance_id, msg.rpm_seen};
+    if (w.time <= 0 || w.session.empty()) {return;}
+    // Before the first pulse, telemetry is useful for calibration only.
+    if (!w.seen && (!calibrate_ || startup_bias_.value())) {return;}
     if (wheel_) {
       const Wheel p = *wheel_;
       if (w.session != p.session || w.time < p.time || w.board < p.board ||
@@ -121,7 +128,8 @@ private:
       } else if (w.time == p.time || w.board == p.board) {
         return;
       } else {
-        observe(SpeedInterval::from_edges(p.time, w.time, p.edges, w.edges, w.board-p.board, pulses_));
+        observe(SpeedInterval::from_edges(p.time, w.time, p.edges, w.edges, w.board-p.board, pulses_),
+                p.seen && w.seen);
       }
     }
     wheel_ = w;
@@ -151,9 +159,9 @@ private:
     if (!gyro_.empty() && gyro_.back().time > t + max_gap) {gyro_.clear();}
   }
 
-  void observe(const SpeedInterval & interval)
+  void observe(const SpeedInterval & interval, bool publish_odom = true)
   {
-    intervals_.push_back(interval);
+    intervals_.push_back({interval, publish_odom});
     if (intervals_.size() > 32) {intervals_.pop_front(); reset_segment();}
     process();
   }
@@ -161,7 +169,7 @@ private:
   void process()
   {
     while (!intervals_.empty() && !gyro_.empty()) {
-      const auto interval = intervals_.front();
+      const auto [interval, publish_odom] = intervals_.front();
       if (gyro_.back().time < interval.end) {return;}
       intervals_.pop_front();
       while (gyro_.size() > 1 && gyro_[1].time <= interval.start) {gyro_.pop_front();}
@@ -171,15 +179,21 @@ private:
       for (size_t i = 1; i < gyro_.size(); ++i) {
         const auto & g = gyro_[i - 1];
         const auto & h = gyro_[i];
-        if (h.time - g.time > gyro_gap) {covered = false; break;}
+        if (h.time - g.time > StartupGyroBias::gyro_gap_ns) {covered = false; break;}
         const auto left = std::max(interval.start, g.time), right = std::min(interval.end, h.time);
         const double mid_fraction = (0.5 * ((left - g.time) + (right - g.time))) / (h.time - g.time);
-        angle += (g.rate + mid_fraction * (h.rate - g.rate)) * ((right - left) * 1e-9);
+        angle += (g.rate.z() + mid_fraction * (h.rate.z() - g.rate.z())) * ((right - left) * 1e-9);
         if (h.time >= interval.end) {break;}
       }
       if (!covered) {reset_segment(); continue;}
+      if (calibrate_ && startup_bias_.observe(interval.start, interval.end, interval.speed == 0., gyro_)) {
+        RCLCPP_INFO(get_logger(), "RPM EKF: stationary gyro Z bias %.9f rad/s at %ld ns",
+                    *startup_bias_.value(), static_cast<long>(interval.end));
+      }
+      if (!publish_odom) {continue;}
       const double dt = (interval.end - interval.start) * 1e-9;
-      filter_.step(dt, interval.speed, angle / dt, speed_sd_ * speed_sd_ + interval.variance,
+      const double rate = angle / dt - startup_bias_.value().value_or(0.);
+      filter_.step(dt, interval.speed, rate, speed_sd_ * speed_sd_ + interval.variance,
                    gyro_sd_ * gyro_sd_, speed_walk_, rate_walk_);
       if (frame_.empty()) {
         frame_ = "rpm_imu_odom_" + std::to_string(interval.start) + "_" + std::to_string(++segment_);
@@ -219,13 +233,15 @@ private:
   double pulses_{0.}, speed_sd_, gyro_sd_, speed_walk_, rate_walk_;
   std::string frame_, pico_serial_;
   uint64_t segment_{0};
+  bool calibrate_;
+  StartupGyroBias startup_bias_;
   RpmImuFilter filter_;
   tf2_ros::Buffer buffer_;
   tf2_ros::StaticTransformListener listener_;
-  std::deque<Gyro> gyro_;
+  std::deque<BodyGyro> gyro_;
   std::optional<Wheel> wheel_;
   std::optional<std::pair<int64_t, double>> last_speed_;
-  std::deque<SpeedInterval> intervals_;
+  std::deque<Pending> intervals_;
   rclcpp::Subscription<Speed>::SharedPtr speed_sub_;
   rclcpp::Publisher<Odom>::SharedPtr output_;
   rclcpp::Subscription<Imu>::SharedPtr gyro_sub_;

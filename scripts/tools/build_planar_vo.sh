@@ -91,6 +91,7 @@ ctest --test-dir build -R "^($tests)_test$" --output-on-failure --no-tests=error
 printf 'cuVSLAM %s + ATD %s · %s · SM %s\n' "$revision" "$id" "$(uname -m)" "$arch"
 sha256sum "${outputs[@]}"
 
+printf 'cuVSLAM=%s\npatches=%s\nsm=%s\ntracking_options=1\n' "$revision" "$id" "$arch" > build/build-info
 if $image; then
     prefix=/opt/atd/planar_vo
     # /workspaces/atd は起動時に checkout で隠れる。実行に必要なファイルだけを残す。
@@ -98,6 +99,6 @@ if $image; then
         install -D -m 0755 "$item" "$prefix/${item#build/}"
     done
     install -m 0644 "$vo/LICENSE.cuVSLAM" build/THIRD_PARTY_NOTICES.txt "$prefix/"
-    printf 'cuVSLAM=%s\npatches=%s\nsm=%s\n' "$revision" "$id" "$arch" > "$prefix/build-info"
+    install -m 0644 build/build-info "$prefix/"
     (cd "$prefix"; sha256sum "${outputs[@]#build/}" > SHA256SUMS)
 fi

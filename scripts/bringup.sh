@@ -12,10 +12,13 @@ usage() {
   d455       D455・車両TF（bridgeなし）
   joy-drive  DualSense で手動走行（操作権スイッチで切替、カメラなし）・入力記録待機
   manual     D455・車両TF・DualSense 手動走行・地図用記録待機
-  vslam      保存地図なしの相対位置推定（tracking:=vo|vio、infra_profile:=640x480x30|640x480x60|640x480x90）
+  vslam      保存地図なしの相対位置推定（tracking:=gyro_z|visual|vo|vio、infra_profile:=640x480x30|640x480x60|640x480x90）
   localization  地図と参照ラインを選び、手動走行中の自己位置・前方軌道・操舵計算・速度 FF＋PID を監視
   autonomous    対話メニューで地図走行／FTG評価／FTG低速走行を選択。地図走行ではプロポ／DualSense・記録プロファイル・地図・走行ラインを選択
-  --tracking gyro_z|visual  localization / 地図走行の 6DoF 追跡。既定 gyro_z は左右 IR と車体 Z 軸の角速度、visual は左右 IR のみ
+  --tracking gyro_z|visual  車体基準の 6DoF 追跡。gyro_z は左右 IR と車体 Z 軸の角速度、visual は左右 IR のみ
+  --ground-constraint true|false  車体基準の地面拘束（既定 true）
+  --fixed-map-poses true|false    地図使用時の gyro_z ＋ cuvslam で保存姿勢を固定（既定 true）
+  --slam-correction legacy|A|B|C|D  地図使用時の gyro_z ＋ cuvslam の補正反映条件（既定 legacy）
   --gyro-bias-rad-s VALUE   gyro_z に指定する車体 Z 軸のバイアス [rad/s]。省略時はジャイロ受信開始から 1 秒間、車両を静止させてください
   ftg           左右IR・Depthで地図なしFTGの目標を計算（車両出力なし）
   ftg-depth     FTG評価＋Depth可視化（車両出力なし）
@@ -105,7 +108,7 @@ task_dry_run=false
 task_list=false
 task_configure=false
 task_gazebo_dds=
-task_map_options=false
+task_tracking_options=false
 task_launch_arguments=()
 task_menu=false
 while (($#)); do
@@ -114,9 +117,9 @@ while (($#)); do
         --dry-run) task_dry_run=true; shift ;;
         --list) task_list=true; shift ;;
         --configure) task_configure=true; shift ;;
-        --tracking|--gyro-bias-rad-s)
+        --tracking|--gyro-bias-rad-s|--ground-constraint|--fixed-map-poses|--slam-correction)
             [[ -n "${2:-}" ]] || fail "$1 に値を指定してください"
-            task_map_options=true
+            task_tracking_options=true
             task_key="${1#--}"
             task_launch_arguments+=("${task_key//-/_}:=$2")
             shift 2 ;;
@@ -153,25 +156,111 @@ if [[ "$task_profile" == autonomous && "$task_current_host" == jetson && -t 0 &&
 fi
 task_target="$(atd_bringup_lookup "$task_profile")" || fail "未登録の起動構成: ${task_profile}（--list を参照）"
 IFS=$'\t' read -r task_host task_package task_launch task_setup <<< "$task_target"
-if $task_map_options && [[ "$task_setup" != map ]]; then
-    fail '--tracking / --gyro-bias-rad-s は localization / autonomous の地図走行で指定してください'
+if $task_tracking_options && [[ "$task_setup" != map && "$task_profile" != vslam ]]; then
+    fail '追跡設定は vslam / localization / autonomous の地図走行で指定してください'
 fi
 [[ -z "$task_gazebo_dds" || "$task_setup" == simulation ]] || fail '--dds は gazebo 構成で指定してください'
 if ! $task_dry_run && [[ "$task_current_host" != "$task_host" ]]; then
     fail "${task_profile} は ${task_host} 上で起動してください"
+fi
+task_prompt_tracking=false
+if [[ "$task_profile" == vslam || "$task_setup" == map ]]; then
+    task_source=cuvslam
+    if ! $task_dry_run && ! $task_configure && [[ -t 0 && -t 1 ]]; then
+        if ((${#task_launch_arguments[@]} == 0)); then
+            task_prompt_tracking=true
+        elif ((${#task_launch_arguments[@]} == 1)) && [[ "$task_setup" == map && "${task_launch_arguments[0]}" == map_correction_source:=* ]]; then
+            task_source="${task_launch_arguments[0]#*:=}"
+            task_prompt_tracking=true
+        fi
+    fi
+    if $task_prompt_tracking; then
+        atd_bringup_tracking_menu "$task_profile" "$task_source" || exit 0
+    fi
+    task_source_seen=false
+    task_tracking=
+    task_gyro_bias=
+    task_gyro_conflict=false
+    task_ground=
+    task_fixed=
+    task_correction=
+    for task_arg in "${task_launch_arguments[@]}"; do
+        case "$task_arg" in
+            tracking:=*)
+                [[ -z "$task_tracking" ]] || fail 'tracking が重複しています'
+                task_tracking="${task_arg#*:=}"
+                case "$task_tracking" in
+                    gyro_z|visual) ;;
+                    vo|vio) [[ "$task_profile" == vslam ]] || fail '地図使用時は gyro_z / visual を指定してください' ;;
+                    *) fail 'tracking の指定が不正です' ;;
+                esac ;;
+            gyro_bias_rad_s:=*)
+                [[ -z "$task_gyro_bias" ]] || fail 'gyro_bias_rad_s が重複しています'
+                task_gyro_bias="${task_arg#*:=}"
+                [[ "$task_gyro_bias" =~ ^[+-]?([0-9]+([.][0-9]*)?|[.][0-9]+)([eE][+-]?[0-9]+)?$ ]] || fail 'gyro_bias_rad_s に数値を指定してください' ;;
+            enable_gyro:=true|unite_imu_method:=0) ;;
+            enable_gyro:=*|unite_imu_method:=*) task_gyro_conflict=true ;;
+            ground_constraint:=*)
+                [[ -z "$task_ground" ]] || fail 'ground_constraint が重複しています'
+                task_ground="${task_arg#*:=}"
+                [[ "$task_ground" == true || "$task_ground" == false ]] || fail 'ground_constraint は true / false です' ;;
+            fixed_map_poses:=*)
+                [[ -z "$task_fixed" ]] || fail 'fixed_map_poses が重複しています'
+                task_fixed="${task_arg#*:=}"
+                [[ "$task_fixed" == true || "$task_fixed" == false ]] || fail 'fixed_map_poses は true / false です' ;;
+            slam_correction:=*)
+                [[ -z "$task_correction" ]] || fail 'slam_correction が重複しています'
+                task_correction="${task_arg#*:=}"
+                case "$task_correction" in
+                    legacy|A|B|C|D) ;;
+                    *) fail 'slam_correction は legacy / A / B / C / D です' ;;
+                esac ;;
+            map_correction_source:=*)
+                $task_source_seen && fail 'map_correction_source が重複しています'
+                task_source_seen=true
+                task_source="${task_arg#*:=}"
+                [[ "$task_source" == cuvslam || "$task_source" == vgl ]] || fail 'map_correction_source は cuvslam / vgl です' ;;
+        esac
+    done
+    if [[ -z "$task_tracking" ]]; then
+        if [[ "$task_profile" == vslam ]]; then task_tracking=vo; else task_tracking=gyro_z; fi
+    fi
+    if [[ "$task_tracking" != gyro_z ]]; then
+        [[ -z "$task_gyro_bias" ]] || fail 'gyro_bias_rad_s は gyro_z 専用です'
+    else
+        $task_gyro_conflict && fail 'gyro_z には enable_gyro:=true と unite_imu_method:=0 が必要です'
+        if $task_dry_run && [[ -z "$task_gyro_bias" ]]; then
+            printf '[dry-run] gyro_z ではジャイロ受信開始から 1 秒間、車両を静止させてください。\n'
+        fi
+    fi
+    if [[ "$task_setup" != map || "$task_tracking" != gyro_z || "$task_source" != cuvslam ]]; then
+        [[ -z "$task_fixed" ]] || fail 'fixed_map_poses は地図使用時の gyro_z ＋ cuvslam 専用です'
+        [[ -z "$task_correction" ]] || fail 'slam_correction は地図使用時の gyro_z ＋ cuvslam 専用です'
+    fi
+    if [[ -n "$task_ground" && "$task_tracking" != gyro_z && "$task_tracking" != visual ]]; then
+        fail '地面拘束は車体基準の gyro_z / visual で指定してください'
+    fi
+fi
+if [[ "$task_profile" == vslam && "$task_prompt_tracking" == true ]]; then
+    task_fps="$(atd_bringup_pick $'30\t30 Hz（既定）\n60\t60 Hz\n90\t90 Hz' 'D455 · 左右IR 640×480')" || exit 0
+    task_launch_arguments+=("infra_profile:=640x480x$task_fps")
+    task_menu=true
 fi
 task_monitoring=
 task_emitter_seen=false
 for task_arg in ${task_launch_arguments[@]+"${task_launch_arguments[@]}"}; do
     if [[ "$task_profile" == vslam ]]; then
         case "$task_arg" in
-            tracking:=vo|tracking:=vio|infra_profile:=640x480x30|infra_profile:=640x480x60|infra_profile:=640x480x90|\
+            tracking:=vo|tracking:=vio|tracking:=gyro_z|tracking:=visual|gyro_bias_rad_s:=*|ground_constraint:=*|\
+            infra_profile:=640x480x30|infra_profile:=640x480x60|infra_profile:=640x480x90|\
             camera_serial:=*|camera_config:=/*|monitoring:=*|monitoring_config:=*|monitoring_discovery:=*|\
             jtop:=true|jtop:=false|jtop_config:=/*|recording:=false) ;;
             *) fail "vslam で使用できない引数です: $task_arg" ;;
         esac
     fi
     case "$task_arg" in
+        slam_correction:=*)
+            [[ "$task_setup" == map ]] || fail 'slam_correction は地図使用時の gyro_z ＋ cuvslam 専用です' ;;
         monitoring:=*|monitoring_config:=*|monitoring_discovery:=*)
             [[ "$task_profile" != bridge && "$task_profile" != esc-trial ]] || fail 'この構成は通信・性能監視に対応していません'
             case "$task_arg" in
@@ -226,13 +315,6 @@ for task_arg in ${task_launch_arguments[@]+"${task_launch_arguments[@]}"}; do
             [[ "$task_setup" == ftg-drive ]] || fail '目標車速とスロットル上限は ftg-drive 構成で指定してください' ;;
     esac
 done
-if ! $task_dry_run && ! $task_configure && [[ "$task_profile" == vslam && -t 0 && -t 1 ]] &&
-    ((${#task_launch_arguments[@]} == 0)); then
-    task_tracking="$(atd_bringup_pick $'vo\tVO · 左右IRのみ（既定）\nvio\tVIO · 左右IR＋D455 IMU' 'cuVSLAM · 追跡方式')" || exit 0
-    task_fps="$(atd_bringup_pick $'30\t30 Hz（既定）\n60\t60 Hz\n90\t90 Hz' 'D455 · 左右IR 640×480')" || exit 0
-    task_launch_arguments+=("tracking:=$task_tracking" "infra_profile:=640x480x$task_fps")
-    task_menu=true
-fi
 if ! $task_dry_run && ! $task_configure && [[ "$task_launch" == ftg.launch.py && -t 0 && -t 1 ]] &&
     ((${#task_launch_arguments[@]} == 0)); then
     task_emitter="$(atd_bringup_choose_ftg_emitter)" || exit 0
@@ -312,25 +394,12 @@ elif [[ "$task_setup" == simulation ]]; then
 elif [[ "$task_setup" == trial ]]; then
     task_command+=(ros run -- ros2 run "$task_package" "$task_launch")
 elif [[ "$task_setup" == map ]]; then
-    task_tracking=
-    task_gyro_bias=
-    task_gyro_conflict=false
     task_has_map=false
     task_has_line=false
     task_has_joy_modes=false
     task_has_recording=false
     for task_arg in ${task_launch_arguments[@]+"${task_launch_arguments[@]}"}; do
         case "$task_arg" in
-            tracking:=*)
-                [[ -z "$task_tracking" ]] || fail 'tracking が重複しています'
-                task_tracking="${task_arg#*:=}"
-                case "$task_tracking" in gyro_z|visual) ;; *) fail 'tracking は gyro_z / visual を指定してください' ;; esac ;;
-            gyro_bias_rad_s:=*)
-                [[ -z "$task_gyro_bias" ]] || fail 'gyro_bias_rad_s が重複しています'
-                task_gyro_bias="${task_arg#*:=}"
-                [[ "$task_gyro_bias" =~ ^[+-]?([0-9]+([.][0-9]*)?|[.][0-9]+)([eE][+-]?[0-9]+)?$ ]] || fail 'gyro_bias_rad_s に数値を指定してください' ;;
-            enable_gyro:=true|unite_imu_method:=0) ;;
-            enable_gyro:=*|unite_imu_method:=*) task_gyro_conflict=true ;;
             recording:=*|recording_profile:=*|recording_config:=*) task_has_recording=true ;;
             map_id:=) fail 'map_id に地図 ID を指定してください' ;;
             map_id:=*) $task_has_map && fail 'map_id が重複しています'; task_has_map=true ;;
@@ -347,14 +416,6 @@ elif [[ "$task_setup" == map ]]; then
             --autonomous) fail '自動走行には autonomous 起動構成を指定してください' ;;
         esac
     done
-    if [[ "$task_tracking" == visual ]]; then
-        [[ -z "$task_gyro_bias" ]] || fail 'gyro_bias_rad_s は gyro_z 専用です'
-    else
-        $task_gyro_conflict && fail 'gyro_z には enable_gyro:=true と unite_imu_method:=0 が必要です'
-        if $task_dry_run && [[ -z "$task_gyro_bias" ]]; then
-            printf '[dry-run] gyro_z ではジャイロ受信開始から 1 秒間、車両を静止させてください。\n'
-        fi
-    fi
     if [[ "$task_profile" == autonomous && -t 0 && -t 1 ]] && ! $task_dry_run && ! $task_has_joy_modes; then
         task_joy_modes="$(atd_bringup_choose_joy_modes)" || exit 0
         case "$task_joy_modes" in

@@ -18,7 +18,7 @@
 | --- | --- | --- |
 | `joy-drive` | DualSense 手動走行、入力監視、入力記録待機、bridge。カメラ不要 | `atd_bringup joy_drive.launch.py` |
 | `manual` | DualSense 手動走行、D455、車体static TF、Joy・Pico入力、校正済みの場合は RPM＋IMU オドメトリ、地図用記録待機、bridge | `atd_bringup manual.launch.py` |
-| `vslam` | D455 の左右 IR からカメラの相対移動を推定。保存地図・車両入力不要 | `atd_bringup vslam.launch.py` |
+| `vslam` | D455 で車体またはカメラの相対移動を推定。保存地図・車両入力不要 | `atd_bringup vslam.launch.py` |
 | `localization` | センサ・入力と cuVGL・cuVSLAM・前方軌道・制御計算を監視。DualSense 走行は `joy_drive:=true` で有効 | `atd_bringup localization.launch.py` |
 | `autonomous` | 低速・前進限定の自動走行。プロポ／DualSenseの切替操作を選択 | `atd_bringup autonomous.launch.py` |
 | `ftg` | 地図なしFTGの実機センサー評価。車両はプロポで手動操作 | `atd_bringup ftg.launch.py` |
@@ -37,7 +37,28 @@
 
 実車の記録 manager は待機しており、Joy・プロポの割当操作で記録を開始・停止する。プロポの基本走行は Pico 内で完結する。Notebook のシミュレーションはホストで `atd gazebo serve --wait-for-stereo`、別端末で `atd bringup gazebo` を実行する。[シミュレーションの起動と時刻の確認](gazebo_monza.md#gazebo-の時刻で-cuvslam-を起動する)
 
-保存地図を使う Jetson の `localization` と `autonomous` は **6DoF ＋ Gyro Z** が既定。Jetson ホストで初回と推定器の更新時に `atd dev --build` でイメージを用意する。以後の起動は同梱の推定器を使う。起動後、ジャイロ受信開始から 1 秒間は車体を静止させる。校正値は `--gyro-bias-rad-s` で指定できる。画像のみの比較は `atd bringup localization --tracking visual` を使う。[ビルド・校正と地図補正](planar_vo.md#保存地図での自己位置推定)
+### Jetson の追跡方式を選ぶ
+
+`atd bringup vslam`、`atd bringup localization`、`atd bringup autonomous` の「地図走行」で追跡方式を選ぶ。選択は今回の起動だけに適用する。FTG にはこのメニューを表示しない。選択をキャンセルすると起動を中止する。
+
+| 選択内容 | 表示条件 |
+|---|---|
+| 車体基準の 6DoF ＋ Gyro Z または 6DoF 画像のみ、それぞれ地面拘束あり／なし | 3 構成共通。先頭は Gyro Z ＋ 地面拘束 |
+| カメラ基準 VO または VIO | 地図なしの `vslam` のみ |
+| 起動時の静止 1 秒から推定、保存済み校正、手入力 | Gyro Z のみ |
+| 保存キーフレームの姿勢を固定する（既定）／固定しない（比較用） | 地図使用かつ Gyro Z ＋ cuVSLAM 補正のときのみ |
+
+保存校正は Jetson の結果保存先の `runs/camera_calibration/gyro/` にある Web 校正 JSON から、個体番号と車体 Z 軸の校正値を確認できる候補を表示する。選択した個体番号を D455 の起動にも指定する。Notebook からの自動転送は行わない。手入力と `--gyro-bias-rad-s` の単位は rad/s。静止推定を選んだ場合はジャイロ受信開始から 1 秒間静止する。
+
+非対話、`--dry-run`、または起動引数を指定した場合は追跡方式の質問を省く。例外として地図使用時に `map_correction_source` だけを指定した対話起動では補正元に合った質問を表示する。地図使用時の既定は `gyro_z`、地面拘束あり、保存姿勢固定、反映条件 `legacy`。画像のみの推定器と VGL 補正には保存姿勢固定を指定できない。地面拘束の切り替えは VO と、有効な場合は SLAM の両方に適用する。地図自体は従来どおり平面拘束付きで作成したものを使う。
+
+```bash
+atd bringup localization --tracking gyro_z --ground-constraint true --fixed-map-poses true
+atd bringup localization --slam-correction C
+atd bringup localization --tracking visual --ground-constraint false
+```
+
+Jetson ホストで初回と推定器の更新時に `atd dev --build` でイメージを更新し、コンテナ内で `atd build --packages-up-to atd_bringup` を実行する。以後は選択を切り替えても再ビルドは不要。[ビルド・校正と地図補正](planar_vo.md#保存地図での自己位置推定)
 
 Jetson の `localization` と `autonomous` は D455、cuVSLAM、cuVGL を `/atd_localization_container` にロードする。ステレオ画像は同じプロセス内で渡し、rosbag など別プロセスの購読者には loopback UDP で配信する。保存地図の補正元は `map_correction_source:=cuvslam`（既定）または `map_correction_source:=vgl` で選ぶ。後者は `vgl_frequency:=1.0` で毎秒1回を目安に照合し、`0` で初回成功後は手動要求を待つ。
 
@@ -55,7 +76,7 @@ ATD Studio の「ライブ → 走行モニター」では、配信中の RPM＋
 
 ## 保存地図なしで cuVSLAM を試す
 
-Jetson で他の D455 使用中の bringup を終了し、`atd bringup` →「地図なし cuVSLAM」→ VO / VIO → 左右 IR の周波数 → 通信・性能監視の順に選ぶ。`atd bringup vslam` でも対話端末では追跡方式から選べる。引数を付けると選択を省略し、未指定時は VO・640×480 30 Hz・監視 OFF で起動する。
+Jetson で他の D455 使用中の bringup を終了し、`atd bringup` →「地図なし cuVSLAM」→ 追跡方式 → Gyro Z の場合はバイアス補正 → 左右 IR の周波数 → 通信・性能監視の順に選ぶ。`atd bringup vslam` でも対話端末では追跡方式から選べる。非対話・起動引数ありの場合の既定は従来どおりカメラ基準 VO・640×480 30 Hz・監視 OFF。
 
 ```bash
 atd bringup vslam monitoring:=light
@@ -63,7 +84,7 @@ atd bringup vslam monitoring:=light
 atd bringup vslam tracking:=vio infra_profile:=640x480x60 monitoring:=diagnostic
 ```
 
-左右 IR は 30 / 60 / 90 Hz から選択する。VIO だけ加速度 200 Hz とジャイロ 400 Hz を有効化し、D455 で統合した IMU を使う。RGB・Depth・投光器は OFF。設定ファイルは上書きしない。カメラと cuVSLAM を同じコンテナに置き、`odom → camera_link` を推定する。車体 TF、VGL、保存地図は使わず、地図作成・車両制御・Pico 入力・rosbag 記録は起動しない。
+左右 IR は 30 / 60 / 90 Hz から選択する。Gyro Z ではジャイロ 400 Hz、VIO では加速度 200 Hz とジャイロ 400 Hz の統合 IMU を使う。RGB・Depth・投光器は OFF。車体基準では車両の取付 TF を読み込んで `odom → base_link`、カメラ基準では `odom → camera_link` を推定する。VGL、地図作成、車両制御、Pico 入力、rosbag 記録は起動しない。
 
 停止中は模様のある静止物が左右カメラに映る状態で、Notebook の「ライブ → 通信・性能」で [出力周期と処理時間](communication_monitor.md) を確認する。追跡未成立時は出力が途切れることがある。停止試験から走行中の推定精度や地図照合性能は評価できない。
 

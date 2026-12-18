@@ -1,7 +1,6 @@
 """Shared ATD stereo localization for a live camera or isolated bag clock."""
 import atexit
 import math
-import os
 from pathlib import Path
 import tempfile
 
@@ -15,6 +14,7 @@ from launch_ros.parameter_descriptions import ParameterValue
 
 from atd_mapping.capture_config import component_configuration
 from atd_localization.assets import prepare_runtime
+from atd_localization.gyro_launch import DEFAULT_SLAM_CORRECTION, SLAM_CORRECTIONS, bias_parameters, gyro_environment
 from atd_localization.bag_source import stereo_bag_input
 from atd_localization.rpm_calibration import load_calibration
 
@@ -35,24 +35,25 @@ def setup(context):
         raise ValueError('Gazebo の統合 IMU にはシミュレーション時刻が必要です')
     gyro = value('tracking') == 'gyro_z'
     source = value('map_correction_source')
+    planar = value('ground_constraint') == 'true'
+    fixed = value('fixed_map_poses')
+    if fixed and (not gyro or source != 'cuvslam'):
+        raise ValueError('fixed_map_poses は gyro_z と cuvslam の組み合わせでのみ指定できます')
     correction = value('slam_correction')
     if correction and (not gyro or source != 'cuvslam'):
         raise ValueError('slam_correction は gyro_z と cuvslam の組み合わせでのみ指定できます')
     bias = value('gyro_bias_rad_s')
-    if bias and (not gyro or not math.isfinite(float(bias))):
+    if bias and not gyro:
         raise ValueError('gyro_bias_rad_s は gyro_z のときに有限値を指定してください')
     if gazebo_imu_frequency and gyro:
         raise ValueError('Gazebo の VIO と Gyro Z は同時に指定できません')
+    bias_params = bias_parameters(bias) if gyro else {}
     env = {}
     imu = '/camera/camera/imu' if gazebo_imu_frequency else ''
     if gyro:
         from atd_localization.bag_source import gyro_topic
         imu = gyro_topic(bag) if bag else '/camera/camera/gyro/sample'
-        legacy = Path(os.environ.get('ATD_PROJECT_DIR', '/workspaces/atd')) / '.cache/planar_vo/build'
-        prefix = Path(os.environ.get('ATD_PLANAR_VO_DIR', legacy)) / 'gyro_z'
-        if not (prefix / 'lib/libatd_gyro_z.so').is_file():
-            raise ValueError('Gyro Z 版 cuVSLAM が見つかりません。ホストで atd dev --build を実行してイメージを更新してください')
-        env['AMENT_PREFIX_PATH'] = str(prefix) + os.pathsep + os.environ.get('AMENT_PREFIX_PATH', '')
+        env = gyro_environment()
     frequency = float(value('vgl_frequency'))
     work = tempfile.TemporaryDirectory(prefix='atd-localization-')
     try:
@@ -68,17 +69,17 @@ def setup(context):
         assets['map_dir'], assets['map_root'], assets['model_dir'], assets['config_dir'],
         namespace='/localization', use_sim_time=sim_time, capture_visualization=value('visualize_landmarks') == 'true',
         map_correction_source=source, vgl_frequency=frequency)
+    params = tracking['parameters']['cuvslam']
+    params.update(enable_ground_constraint_in_odometry=planar, enable_ground_constraint_in_slam=planar)
     if gazebo_imu_frequency:
-        tracking['parameters']['cuvslam'].update(tracking_mode=1, imu_frame='camera_gyro_optical_frame',
-                                                calibration_frequency=float(gazebo_imu_frequency))
+        params.update(tracking_mode=1, imu_frame='camera_gyro_optical_frame',
+                      calibration_frequency=float(gazebo_imu_frequency))
         tracking['remaps']['cuvslam'].append(('visual_slam/imu', '/camera/camera/imu'))
     if gyro:
-        params = tracking['parameters']['cuvslam']
-        params.update(estimate_start_bias=not bias, slam_max_map_size=assets['gyro_map_limit'])
+        params.update(**bias_params, slam_max_map_size=assets['gyro_map_limit'])
         if source == 'cuvslam':
-            params['slam_correction'] = correction or 'legacy'
-        if bias:
-            params['gyro_bias_rad_s'] = float(bias)
+            params['slam_correction'] = correction or DEFAULT_SLAM_CORRECTION
+            params['fixed_map_poses'] = fixed != 'false'
         tracking['remaps']['cuvslam'].append(('visual_slam/imu', imu))
     nodes = []
     for kind, package, plugin, name in (
@@ -129,7 +130,7 @@ def setup(context):
                    use_sim_time=sim_time, image_height=assets['input_shape'][2], image_width=assets['input_shape'][3])
     tracking_label = f'VIO (IMU {gazebo_imu_frequency} Hz)' if gazebo_imu_frequency else ('6DoF + Gyro Z' if gyro else 'VO')
     print(f"ATD localization map={assets['map_id']} engine={assets['model_dir']} "
-          f"stereo={assets['input_shape'][2:]} tracking={tracking_label} map→odom={source}",
+          f"stereo={assets['input_shape'][2:]} tracking={tracking_label} ground={planar} map→odom={source}",
           flush=True)
     return [
         Node(package='atd_localization', executable='localization_monitor', name='atd_localization_monitor',
@@ -146,7 +147,9 @@ def generate_launch_description():
         DeclareLaunchArgument('engine_dir', default_value=''), DeclareLaunchArgument('use_sim_time', default_value='false'),
         DeclareLaunchArgument('map_correction_source', default_value='cuvslam', choices=['cuvslam', 'vgl']),
         DeclareLaunchArgument('tracking', default_value='gyro_z', choices=['gyro_z', 'visual']),
-        DeclareLaunchArgument('slam_correction', default_value='', choices=['', 'legacy', 'A', 'B', 'C', 'D']),
+        DeclareLaunchArgument('ground_constraint', default_value='true', choices=['true', 'false']),
+        DeclareLaunchArgument('fixed_map_poses', default_value='', choices=['', 'true', 'false']),
+        DeclareLaunchArgument('slam_correction', default_value='', choices=['', *SLAM_CORRECTIONS]),
         DeclareLaunchArgument('gyro_bias_rad_s', default_value=''),
         DeclareLaunchArgument('vgl_frequency', default_value='1.0'),
         DeclareLaunchArgument('rpm_pulses_per_meter', default_value=''),

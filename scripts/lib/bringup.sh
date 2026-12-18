@@ -7,7 +7,7 @@ atd_bringup_profiles() {
         $'bridge\tjetson\tatd_web_bridge\tbridge.launch.py\t観測・設定bridgeのみ（入力は別途起動）\tplain' \
         $'d455\tjetson\tatd_bringup\td455.launch.py\tカメラのみ（D455・車両TF）\tcamera' \
         $'manual\tjetson\tatd_bringup\tmanual.launch.py\t手動走行・地図用の記録\tcamera' \
-        $'vslam\tjetson\tatd_bringup\tvslam.launch.py\t地図なし cuVSLAM（左右IR・VO/VIO、車両出力なし）\tplain' \
+        $'vslam\tjetson\tatd_bringup\tvslam.launch.py\t地図なし cuVSLAM（6DoF・Gyro Z・VO/VIO、車両出力なし）\tplain' \
         $'localization\tjetson\tatd_bringup\tlocalization.launch.py\t手動走行・自己位置確認\tmap' \
         $'esc-trial\tjetson\tatd_bringup\tesc_trial_session\tESC 試験・Web UI で予約と開始\ttrial' \
         $'joy-drive\tjetson\tatd_bringup\tjoy_drive.launch.py\tDualSense手動（カメラなし）\tplain' \
@@ -107,4 +107,53 @@ atd_bringup_pick() {
     task_number=$((10#$task_number))
     ((task_number >= 1 && task_number <= task_index)) || return 1
     printf '%s\n' "$task_choices" | awk -F '\t' -v item="$task_number" 'NR==item {print $1}'
+}
+
+# 選択値は今回の ros2 launch にだけ渡す。キャンセル時は起動しない。
+atd_bringup_gyro_choices() (
+    local storage="${ATD_STORAGE_CONFIG:-$task_root/config/storage.env}"
+    if [[ -f "$storage" ]]; then source "$storage"; fi
+    local results="${ATD_RESULT_DIR:-${ATD_JETSON_RESULT_DIR:-$task_root/data/results}}"
+    python3 "$task_root/scripts/tools/gyro_choices.py" "$results/runs/camera_calibration/gyro"
+)
+
+atd_bringup_tracking_menu() {
+    local profile="$1" source="$2" selected modes bias saved fixed
+    modes=$'gyro_ground\t6DoF ＋ Gyro Z ＋ 地面拘束（既定）\nvisual_ground\t6DoF 画像のみ ＋ 地面拘束\ngyro_free\t6DoF ＋ Gyro Z（地面拘束なし）\nvisual_free\t6DoF 画像のみ（地面拘束なし）'
+    if [[ "$profile" == vslam ]]; then
+        modes+=$'\nvo\tカメラ基準 VO · 左右 IR のみ\nvio\tカメラ基準 VIO · 左右 IR ＋ 統合 IMU'
+    fi
+    selected="$(atd_bringup_pick "$modes" 'cuVSLAM · 追跡方式（6DoF は車体基準）')" || return 1
+    case "$selected" in
+        vo|vio) task_launch_arguments+=("tracking:=$selected"); return 0 ;;
+        gyro_ground|gyro_free) task_launch_arguments+=(tracking:=gyro_z) ;;
+        visual_ground|visual_free) task_launch_arguments+=(tracking:=visual) ;;
+        *) return 1 ;;
+    esac
+    if [[ "$selected" == *_ground ]]; then
+        task_launch_arguments+=(ground_constraint:=true)
+    else
+        task_launch_arguments+=(ground_constraint:=false)
+    fi
+    if [[ "$selected" == gyro_* ]]; then
+        saved="$(atd_bringup_gyro_choices)" || return 1
+        bias=$'auto\t起動時の静止 1 秒から推定（既定）'
+        if [[ -n "$saved" ]]; then bias+=$'\n'"$saved"; fi
+        bias+=$'\nmanual\t校正値を手入力（車体 Z 軸、rad/s）'
+        bias="$(atd_bringup_pick "$bias" 'Gyro Z · バイアス補正（保存値は同じカメラ・近い温度を選択）')" || return 1
+        case "$bias" in
+            auto) printf 'ジャイロ受信開始から 1 秒間は車体を静止させてください。\n' >&2 ;;
+            manual)
+                read -r -p '車体 Z 軸のバイアス [rad/s]（空欄で中止）: ' bias || return 1
+                [[ -n "$bias" ]] || return 1
+                task_launch_arguments+=("gyro_bias_rad_s:=$bias") ;;
+            *,*) task_launch_arguments+=("camera_serial:=${bias%%,*}" "gyro_bias_rad_s:=${bias#*,}") ;;
+            *) return 1 ;;
+        esac
+        if [[ "$profile" != vslam && "$source" == cuvslam ]]; then
+            fixed="$(atd_bringup_pick $'true\t固定する（既定）\nfalse\t固定しない（比較用）' 'cuVSLAM · 保存地図のキーフレーム姿勢')" || return 1
+            [[ "$fixed" == true || "$fixed" == false ]] || return 1
+            task_launch_arguments+=("fixed_map_poses:=$fixed")
+        fi
+    fi
 }

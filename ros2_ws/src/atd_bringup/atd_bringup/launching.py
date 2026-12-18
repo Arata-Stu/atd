@@ -83,12 +83,14 @@ def description(manual=False, localization=False, camera=True, autonomous=False,
     if localization:
         from atd_control.core import LookaheadConfig
         from atd_control.speed import DEFAULT_FEEDFORWARD_PATH, MAP_DRIVE_DEFAULT_SPEED_MPS, PIDConfig
+        from atd_localization.gyro_launch import SLAM_CORRECTIONS
         from atd_planning.core import DEFAULT_HORIZON_M
         tuning = ('min_lookahead_m', 'lookahead_time_s', 'max_lookahead_m')
         controller = LookaheadConfig()
         defaults.update(map_id='', results_root='/data/results', engine_dir='', line='raceline',
                         map_correction_source='cuvslam', vgl_frequency='1.0', rpm_pulses_per_meter='',
-                        rpm_gyro_topic='/camera/camera/gyro/sample', tracking='gyro_z', gyro_bias_rad_s='')
+                        rpm_gyro_topic='/camera/camera/gyro/sample', tracking='gyro_z', gyro_bias_rad_s='',
+                        ground_constraint='true', fixed_map_poses='', slam_correction='')
         defaults.update({key: str(getattr(controller, key)) for key in tuning})
         pid = PIDConfig()
         speed_arguments = {'feedforward_path': DEFAULT_FEEDFORWARD_PATH,
@@ -107,11 +109,13 @@ def description(manual=False, localization=False, camera=True, autonomous=False,
     elif camera:
         defaults['camera_emitter'] = 'false'
     arguments = {key: LaunchConfiguration(key) for key in defaults}
-    boolean_choices = ('joy_drive', 'joy_modes', 'receiverless', 'ftg_depth_preview',
+    boolean_choices = ('ground_constraint', 'joy_drive', 'joy_modes', 'receiverless', 'ftg_depth_preview',
                        'ftg_depth_filter', 'ftg_vertical_scan', 'ftg_eye_level', 'ftg_floor_imu')
     actions = [DeclareLaunchArgument(key, default_value=value,
                                      choices=(['true'] if key in ftg_streams else
                                               ['gyro_z', 'visual'] if key == 'tracking' else
+                                              ['', 'true', 'false'] if key == 'fixed_map_poses' else
+                                              ['', *SLAM_CORRECTIONS] if key == 'slam_correction' else
                                               ['false', 'true', 'alternating'] if key == 'ftg_emitter' or
                                               (manual_camera and key == 'camera_emitter') else
                                               ['false', 'alternating'] if key == 'camera_emitter' else
@@ -210,7 +214,7 @@ def description(manual=False, localization=False, camera=True, autonomous=False,
     if localization:
         actions.append(include('atd_localization', 'localization.launch.py',
                                {key: arguments[key] for key in ('map_id', 'results_root', 'engine_dir', 'map_correction_source', 'vgl_frequency',
-                                                               'tracking', 'gyro_bias_rad_s',
+                                                               'tracking', 'gyro_bias_rad_s', 'ground_constraint', 'fixed_map_poses', 'slam_correction',
                                                                'rpm_pulses_per_meter', 'rpm_calibration_path', 'rpm_gyro_topic')}))
         actions.append(Node(package='atd_localization', executable='vgl_operator_trigger', output='screen'))
 

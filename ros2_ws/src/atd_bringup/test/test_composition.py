@@ -126,6 +126,35 @@ class CompositionTests(unittest.TestCase):
                     self.assertEqual(config[key], 'false')
                 self.assertIn('bridge.launch.py', bridge.actions[0].args[0].args[0])
 
+    def test_vslam_vehicle_tracking_without_map_or_controls(self):
+        path = Path(__file__).resolve().parents[1] / 'launch/vslam.launch.py'
+        with fake_launch(), patch('atd_localization.gyro_launch.gyro_environment', return_value={'ATD': 'test'}):
+            launch = runpy.run_path(str(path))
+            defaults = {e.args[0]: e.default_value for e in launch['generate_launch_description']().entities
+                        if hasattr(e, 'default_value')}
+            self.assertNotIn('fixed_map_poses', defaults)
+            for mode in ('visual', 'gyro_z'):
+                for ground in ('true', 'false'):
+                    context = dict(defaults, tracking=mode, ground_constraint=ground, monitoring='off')
+                    container, camera, vehicle, bridge = launch['setup'](context)
+                    tracker, = container.composable_node_descriptions
+                    params = tracker.parameters[0]
+                    self.assertEqual(params['enable_ground_constraint_in_odometry'], ground == 'true')
+                    self.assertNotIn('load_map_folder_path', params)
+                    self.assertNotIn('fixed_map_poses', params)
+                    self.assertIn('vehicle.launch.py', vehicle.actions[0].args[0].args[0])
+                    self.assertEqual(dict(vehicle.actions[0].launch_arguments)['target_container'], '/' + container.name)
+                    sensors = dict(camera.actions[0].launch_arguments)
+                    self.assertEqual(sensors['enable_gyro'], 'true' if mode == 'gyro_z' else 'false')
+                    self.assertEqual(sensors['enable_accel'], 'false')
+                    self.assertEqual(sensors['unite_imu_method'], '0')
+                    if mode == 'gyro_z':
+                        self.assertEqual(tracker.plugin, 'atd_vo::GyroNode')
+                        self.assertTrue(params['estimate_start_bias'])
+                        self.assertEqual(dict(tracker.remappings)['visual_slam/imu'], '/camera/camera/gyro/sample')
+                    else:
+                        self.assertEqual(params['base_frame'], 'base_link')
+
     def test_gazebo_closed_loop_loads_saved_map_and_uses_only_simulated_actuators(self):
         path = Path(__file__).resolve().parents[1] / 'launch/gazebo_closed_loop.launch.py'
         metadata = dict(map_id='odaiba', map_sha256='a' * 64, hdmap_sha256='b' * 64)
@@ -252,12 +281,34 @@ class CompositionTests(unittest.TestCase):
                 plugin = Path(directory) / 'gyro_z/lib/libatd_gyro_z.so'
                 plugin.parent.mkdir(parents=True)
                 plugin.touch()
+                with self.assertRaisesRegex(ValueError, 'atd dev --build'):
+                    launch['setup'](gyro_context)
+                (Path(directory) / 'build-info').write_text('tracking_options=1\n')
                 _, container = launch['setup'](gyro_context)
                 gyro, vgl = container.composable_node_descriptions
                 self.assertEqual((gyro.package, gyro.plugin), ('atd_gyro_z', 'atd_vo::GyroNode'))
                 self.assertEqual(dict(gyro.remappings)['visual_slam/imu'], '/camera/camera/gyro/sample')
                 self.assertNotIn('visual_slam/imu', dict(vgl.remappings))
                 self.assertTrue(gyro.parameters[0]['estimate_start_bias'])
+                self.assertTrue(gyro.parameters[0]['fixed_map_poses'])
+                self.assertEqual(gyro.parameters[0]['slam_correction'], 'legacy')
+                for mode in ('visual', 'gyro_z'):
+                    options = dict(gyro_context, tracking=mode, ground_constraint='false',
+                                   fixed_map_poses='false' if mode == 'gyro_z' else '')
+                    _, configured = launch['setup'](options)
+                    params = configured.composable_node_descriptions[0].parameters[0]
+                    self.assertFalse(params['enable_ground_constraint_in_odometry'])
+                    self.assertFalse(params['enable_ground_constraint_in_slam'])
+                    if mode == 'gyro_z':
+                        self.assertFalse(params['fixed_map_poses'])
+                        self.assertEqual(params['slam_correction'], 'legacy')
+                    else:
+                        self.assertNotIn('fixed_map_poses', params)
+                for args in (dict(tracking='visual'), dict(map_correction_source='vgl')):
+                    with self.assertRaisesRegex(ValueError, 'fixed_map_poses'):
+                        launch['setup'](dict(gyro_context, fixed_map_poses='true', **args))
+                    with self.assertRaisesRegex(ValueError, 'slam_correction'):
+                        launch['setup'](dict(gyro_context, slam_correction='C', **args))
                 self.assertEqual(gyro.parameters[0]['slam_max_map_size'], 1073)
                 _, calibrated = launch['setup'](dict(gyro_context, gyro_bias_rad_s='-0.003'))
                 params = calibrated.composable_node_descriptions[0].parameters[0]
@@ -656,6 +707,7 @@ class CompositionTests(unittest.TestCase):
                     entities = description(**{profile: True}).entities
                     defaults = {e.args[0]: e.default_value for e in entities if hasattr(e, 'default_value')}
                     self.assertEqual(defaults['tracking'], 'gyro_z')
+                    self.assertEqual(defaults['slam_correction'], '')
                     setup, = [e.function for e in entities
                               if hasattr(e, 'function') and e.function.__name__ == 'setup_tracking_camera']
                     self.assertEqual([e.args for e in setup(defaults)],
@@ -687,7 +739,8 @@ class CompositionTests(unittest.TestCase):
         self.assertNotIn('ftg_emitter', context)
         self.assertEqual({k: v.name for k, v in included[-3].launch_arguments},
                          {k: k for k in ('map_id', 'results_root', 'engine_dir', 'map_correction_source', 'vgl_frequency',
-                                         'tracking', 'gyro_bias_rad_s', 'rpm_pulses_per_meter', 'rpm_calibration_path', 'rpm_gyro_topic')})
+                                         'tracking', 'gyro_bias_rad_s', 'ground_constraint', 'fixed_map_poses', 'slam_correction',
+                                         'rpm_pulses_per_meter', 'rpm_calibration_path', 'rpm_gyro_topic')})
         self.assertEqual({k: v.name for k, v in included[-2].launch_arguments if k != 'horizon_m'},
                          {k: k for k in ('map_id', 'results_root', 'line')})
         self.assertEqual({k: v.name for k, v in included[-1].launch_arguments}, {

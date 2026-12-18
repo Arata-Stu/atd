@@ -23,6 +23,7 @@ class EntryTests(unittest.TestCase):
         (self.scripts / 'tools').mkdir()
         shutil.copyfile(PROJECT / 'scripts/bringup.sh', self.scripts / 'bringup.sh')
         shutil.copyfile(PROJECT / 'scripts/lib/bringup.sh', self.scripts / 'lib/bringup.sh')
+        shutil.copyfile(PROJECT / 'scripts/tools/gyro_choices.py', self.scripts / 'tools/gyro_choices.py')
         shutil.copy2(PROJECT / 'scripts/webui.sh', self.scripts / 'webui.sh')
         shutil.copyfile(PROJECT / 'scripts/tools/webui.sh', self.scripts / 'tools/webui.sh')
         (self.scripts / 'lib/detect_host.sh').write_text('detect_atd_host() { printf "%s\\n" "${ATD_TEST_HOST:-pc}"; }\n')
@@ -324,6 +325,80 @@ class EntryTests(unittest.TestCase):
         for arg in ('map_id:=track', 'tracking:=slam', 'recording:=true', 'joy_drive:=true', 'infra_profile:=640x480x15'):
             self.assertNotEqual(self.invoke('bringup.sh', '--dry-run', 'vslam', arg).returncode, 0)
 
+    def test_tracking_flags_direct_and_incompatible(self):
+        for profile in ('localization', 'autonomous', 'vslam'):
+            flags = ['--tracking', 'gyro_z', '--gyro-bias-rad-s', '-0.002', '--ground-constraint', 'false']
+            if profile != 'vslam':
+                flags.extend(['--fixed-map-poses', 'false', '--slam-correction', 'legacy'])
+            result = self.invoke('bringup.sh', '--dry-run', profile, *flags)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn('ground_constraint:=false', self.args())
+            self.assertIn('gyro_bias_rad_s:=-0.002', self.args())
+            self.assertEqual('fixed_map_poses:=false' in self.args(), profile != 'vslam')
+            self.assertEqual('slam_correction:=legacy' in self.args(), profile != 'vslam')
+        for args in (('vslam', 'fixed_map_poses:=true'), ('vslam', 'tracking:=vo', 'ground_constraint:=true'),
+                     ('vslam', 'tracking:=vio', 'gyro_bias_rad_s:=0'),
+                     ('manual', 'slam_correction:=C'), ('input', '--slam-correction', 'C'),
+                     ('vslam', 'tracking:=gyro_z', 'slam_correction:=C'),
+                     ('localization', 'tracking:=visual', 'slam_correction:=C'),
+                     ('autonomous', 'map_correction_source:=vgl', 'slam_correction:=C'),
+                     ('localization', '--slam-correction', 'invalid'),
+                     ('autonomous', 'slam_correction:=C', '--slam-correction', 'legacy'),
+                     ('localization', 'tracking:=visual', 'fixed_map_poses:=true'),
+                     ('autonomous', 'map_correction_source:=vgl', 'fixed_map_poses:=true'),
+                     ('localization', 'fixed_map_poses:=x'), ('localization', 'ground_constraint:=no'),
+                     ('autonomous', 'fixed_map_poses:=true', 'fixed_map_poses:=false')):
+            self.assertNotEqual(self.invoke('bringup.sh', '--dry-run', *args).returncode, 0, args)
+
+    def test_tracking_questions_follow_features_and_cancel(self):
+        # The numeric fallback needs only the three host utilities below.
+        tools = self.root / 'bin'
+        tools.mkdir()
+        for name in ('dirname', 'awk', 'python3', 'bash'):
+            (tools / name).symlink_to(shutil.which(name))
+        records = self.root / 'data/results/runs/camera_calibration/gyro'
+        records.mkdir(parents=True)
+        stats = dict(count=400, mean=[0, 0, -.002], issues=[], asic_c=33.5)
+        key = '2026-12-01_gyro_001'
+        doc = dict(schema='atd-gyro-calibration-v1', stationary=True, indices=[0], stats=stats,
+                   summary=dict(id=key, stats=stats, serial='1234', start_ns=1000000000),
+                   measurement=dict(windows=[stats], serial='1234', coordinate_frame='base_link',
+                                    units='rad/s'), bias_rad_s=-.002)
+        (records / (key + '.json')).write_text(json.dumps(doc))
+        (records / 'bad_gyro_001.json').write_text('{}')
+        for profile, answers, expected, fixed, bias in (
+                (['vslam'], '1\n1\n3\n1\n', ['tracking:=gyro_z', 'ground_constraint:=true', 'infra_profile:=640x480x90'], False, True),
+                (['vslam'], '3\n3\n-0.004\n2\n1\n', ['gyro_bias_rad_s:=-0.004', 'ground_constraint:=false'], False, True),
+                (['vslam'], '1\n\n', None, False, True),
+                (['vslam'], '4\n1\n1\n', ['tracking:=visual', 'ground_constraint:=false'], False, False),
+                (['localization'], '3\n2\n2\n', ['tracking:=gyro_z', 'ground_constraint:=false', 'fixed_map_poses:=false',
+                                                  'camera_serial:=1234', 'gyro_bias_rad_s:=-0.002'], True, True),
+                (['localization'], '2\n', ['tracking:=visual', 'ground_constraint:=true'], False, False),
+                (['localization', 'map_correction_source:=vgl'], '1\n1\n', ['tracking:=gyro_z'], False, True),
+                (['autonomous'], '1\n1\n1\n1\n1\n1\n', ['--autonomous', 'fixed_map_poses:=true'], True, True),
+                (['localization'], '1\n1\n\n', None, True, True)):
+            with self.subTest(profile=profile, answers=answers):
+                self.output.unlink(missing_ok=True)
+                master, slave = pty.openpty()
+                try:
+                    os.write(master, answers.encode())
+                    result = subprocess.run(['/bin/bash', str(self.scripts / 'bringup.sh'), *profile],
+                        stdin=slave, stdout=slave, stderr=subprocess.PIPE, text=True, timeout=5,
+                        env={**self.env, 'PATH': str(tools), 'ATD_TEST_HOST': 'jetson',
+                             'ATD_RESULT_DIR': str(self.root / 'data/results')})
+                finally:
+                    os.close(master)
+                    os.close(slave)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual('保存地図のキーフレーム' in result.stderr, fixed, result.stderr)
+                self.assertEqual('バイアス補正' in result.stderr, bias, result.stderr)
+                if expected is None:
+                    self.assertFalse(self.output.exists())
+                else:
+                    for arg in expected:
+                        self.assertIn(arg, self.args())
+                    self.assertEqual(any(arg.startswith('fixed_map_poses:=') for arg in self.args()), fixed)
+
     def test_localization_direct_or_interactive_map_choice(self):
         for args in (('localization',), ('localization', 'map_id:='), ('localization', 'map_id:=A', 'map_id:=B')):
             result = self.invoke('bringup.sh', *args, ATD_TEST_HOST='jetson')
@@ -365,7 +440,9 @@ class EntryTests(unittest.TestCase):
 IFS= read -r first
 case "$first" in
     off*) cat >/dev/null; if [ "$ATD_TEST_PICK" = vslam ]; then echo light; exit 0; fi; printf 'off\\n' ;;
-    vo*) cat >/dev/null; printf 'vio\\n' ;;
+    gyro_ground*) cat >/dev/null; if [ "$ATD_TEST_PICK" = vslam ]; then echo vio; else echo gyro_ground; fi ;;
+    auto[[:space:]]*) cat >/dev/null; echo auto ;;
+    true*) cat >/dev/null; echo true ;;
     30*) cat >/dev/null; printf '60\\n' ;;
     manual*) cat >/dev/null; if [ "$ATD_TEST_PICK" = vslam ]; then echo vslam; exit 0; fi; printf 'autonomous\\n' ;;
     autonomous*)
@@ -400,7 +477,8 @@ esac
 ''')
         picker.chmod(0o755)
         for arguments, selected, expected in (
-                ((), 'true', ['choose_localization_map', '--autonomous', 'joy_modes:=true', 'recording_profile:=inputs']),
+                ((), 'true', ['choose_localization_map', '--autonomous', 'tracking:=gyro_z',
+                               'ground_constraint:=true', 'fixed_map_poses:=true', 'joy_modes:=true', 'recording_profile:=inputs']),
                 ((), 'vslam', ['vslam.launch.py', 'tracking:=vio', 'infra_profile:=640x480x60', 'monitoring:=light']),
                 ((), 'ftg', ['atd_bringup', 'ftg.launch.py', 'ftg_emitter:=false']),
                 (('ftg-eye',), 'cancel', None),

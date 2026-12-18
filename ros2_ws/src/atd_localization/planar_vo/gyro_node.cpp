@@ -109,6 +109,7 @@ class GyroNode : public rclcpp::Node
   bool live_ = false;
   std::string folder_, gyro_frame_;
   int max_nodes_;
+  const bool ground_vo_, ground_slam_, fixed_map_;
   const std::string correction_profile_;
   const std::optional<Slam::CorrectionThreshold> correction_;
   bool show_cloud_;
@@ -141,6 +142,9 @@ public:
       std::optional<double>(declare_parameter("gyro_bias_rad_s", 0.))),
     folder_(declare_parameter<std::string>("load_map_folder_path", "")),
     max_nodes_(declare_parameter("slam_max_map_size", 300)),
+    ground_vo_(declare_parameter("enable_ground_constraint_in_odometry", true)),
+    ground_slam_(declare_parameter("enable_ground_constraint_in_slam", true)),
+    fixed_map_(declare_parameter("fixed_map_poses", true)),
     correction_profile_(declare_parameter<std::string>("slam_correction", "legacy")),
     correction_(correction_threshold(correction_profile_)),
     show_cloud_(declare_parameter("enable_landmarks_view", false))
@@ -156,7 +160,8 @@ public:
     diagnostics_ = create_publisher<Diagnostics>("/diagnostics", 30);
     status_ = create_publisher<Status>("visual_slam/status", 30);
     if (!folder_.empty()) {
-      RCLCPP_INFO(get_logger(), "Gyro Z SLAM correction profile: %s (fixed saved poses)", correction_profile_.c_str());
+      RCLCPP_INFO(get_logger(), "Gyro Z SLAM correction profile: %s, fixed saved poses: %s, SLAM ground: %s",
+        correction_profile_.c_str(), fixed_map_ ? "on" : "off", ground_slam_ ? "on" : "off");
       retry_ = create_publisher<Hint>("visual_slam/trigger_hint", 10);
       subscriptions_.push_back(create_subscription<Hint>("visual_slam/initial_pose", 10,
         [this](Hint::ConstSharedPtr msg) {
@@ -237,7 +242,8 @@ public:
     if (!gyro_.bias()) {
       RCLCPP_WARN(get_logger(), "Gyro Z 校正のため起動時の最初の 1 秒は車体を静止させてください");
     }
-    RCLCPP_INFO(get_logger(), "ATD 6DoF + Gyro Z, ground constraint, SLAM node limit %d", max_nodes_);
+    RCLCPP_INFO(get_logger(), "ATD 6DoF + Gyro Z, VO ground: %s, SLAM node limit %d",
+      ground_vo_ ? "on" : "off", max_nodes_);
   }
 
 private:
@@ -312,7 +318,7 @@ private:
     vo_ = create_odometry(rig_, !folder_.empty());
     if (!folder_.empty()) {
       Slam::Config cfg{};
-      cfg.planar_constraints = true;
+      cfg.planar_constraints = ground_slam_;
       cfg.correction_threshold = correction_;
       cfg.max_map_size = max_nodes_;
       cfg.use_gpu = true;
@@ -374,7 +380,7 @@ private:
     initial.rotation = {float(rot.x()), float(rot.y()), float(rot.z()), float(rot.w())};
     request_ = std::make_shared<std::atomic<int>>(0);
     Slam::LocalizationSettings settings{1.5f, .5f, .5f, .25f, .1745f};
-    settings.freeze_loaded_poses = true;
+    settings.freeze_loaded_poses = fixed_map_;
     slam_->LocalizeInMap(folder_, t, &initial, images, settings,
       [] {}, [response = request_, logger = get_logger()](const cuvslam::Result<cuvslam::Pose> & result) {
         if (!result.data) {RCLCPP_WARN(logger, "cuVSLAM: %s", result.error_message.c_str());}
@@ -457,7 +463,8 @@ private:
         slam_state(state);
         slam_->Track(state);
       }
-      const Pose pose = rigid(ground_.update(estimate.world_from_rig->pose));
+      const auto & raw = estimate.world_from_rig->pose;
+      const Pose pose = rigid(ground_vo_ ? ground_.update(raw) : raw);
       if (ok) {
         if (slam_) {localize(t, images, pose);}
         // Do not expose buffered poses as live measurements during startup calibration.
@@ -498,9 +505,11 @@ private:
     add("gyro_bias_rad_s", decimal(*gyro_.bias()));
     add("gyro_intervals", std::to_string(applied_));
     add("gyro_pairs", std::to_string(pairs_));
+    add("ground_constraint_in_odometry", ground_vo_ ? "true" : "false");
     if (!folder_.empty()) {
       add("slam_correction", correction_profile_);
-      add("fixed_map_poses", "true");
+      add("ground_constraint_in_slam", ground_slam_ ? "true" : "false");
+      add("fixed_map_poses", fixed_map_ ? "true" : "false");
     }
     diagnostics_->publish(diag);
     status.node_callback_execution_time = std::chrono::duration<double>(Clock::now() - start).count();

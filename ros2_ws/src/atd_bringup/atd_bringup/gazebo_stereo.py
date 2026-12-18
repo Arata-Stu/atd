@@ -11,6 +11,15 @@ def sensor_ingress(sim_time):
     )
 
 
+def stereo_remappings():
+    return [
+        ('visual_slam/image_0', '/camera/camera/infra1/image_rect_raw'),
+        ('visual_slam/image_1', '/camera/camera/infra2/image_rect_raw'),
+        ('visual_slam/camera_info_0', '/camera/camera/infra1/camera_info'),
+        ('visual_slam/camera_info_1', '/camera/camera/infra2/camera_info'),
+    ]
+
+
 def stereo_tracker(sim_time, *, base_frame='base_link', planar=True, mapping=False,
                    visualize_landmarks=False, slam_max_map_size=0,
                    tracking_mode=0, imu_frame='camera_gyro_optical_frame', imu_frequency=200.0,
@@ -38,10 +47,7 @@ def stereo_tracker(sim_time, *, base_frame='base_link', planar=True, mapping=Fal
         }],
         remappings=[
             ('visual_slam/imu', '/camera/camera/imu'),
-            ('visual_slam/image_0', '/camera/camera/infra1/image_rect_raw'),
-            ('visual_slam/image_1', '/camera/camera/infra2/image_rect_raw'),
-            ('visual_slam/camera_info_0', '/camera/camera/infra1/camera_info'),
-            ('visual_slam/camera_info_1', '/camera/camera/infra2/camera_info'),
+            *stereo_remappings(),
             *([('visual_slam/depth_0', depth_topic)] if depth_topic else []),
         ],
         extra_arguments=[{'use_intra_process_comms': True}],
